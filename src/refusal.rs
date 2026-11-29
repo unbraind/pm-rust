@@ -69,7 +69,7 @@ fn public_authority(prefix: &str) -> bool {
         .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or_default()
-        .trim_end_matches(|ch| whitespace(ch) || matches!(ch, ',' | ';'));
+        .trim_end_matches([',', ';']);
     if authority.starts_with('[') {
         return completed_authority(authority);
     }
@@ -90,7 +90,7 @@ fn before_quote(text: &str) -> &str {
 }
 
 /// Checks a neighboring network URL's destination without enrolling its userinfo.
-fn has_network_destination(scheme: &str, following: &str) -> bool {
+fn has_network_destination(scheme: &str, following: &str, adjacent: bool) -> bool {
     // These are the network schemes recognized by the identity projection.
     if !["http", "https", "ws", "wss", "ftp"]
         .iter()
@@ -107,12 +107,13 @@ fn has_network_destination(scheme: &str, following: &str) -> bool {
         .map_or(word.len(), |(start, _)| start - 1);
     let token = &word[..end];
     let host = |tail: &str| {
-        completed_authority(
-            tail.split(['/', '\\', '?', '#'])
-                .next()
-                .unwrap_or_default()
-                .trim_end_matches(['\'', '"']),
-        )
+        let authority = tail
+            .split(['/', '\\', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['\'', '"']);
+        completed_authority(authority)
+            || (adjacent && (valid_host_label(authority) || public_authority(authority)))
     };
     host(token) || token.rsplit_once('@').is_some_and(|(_, tail)| host(tail))
 }
@@ -126,18 +127,21 @@ fn separated_public_url(prefix: &str, scheme: &str, following: &str) -> bool {
     if !before_next.ends_with(separator) {
         return false;
     }
-    let authority_end = |ch| whitespace(ch) || matches!(ch, '/' | '\\' | '?' | '#');
     let previous = before_next.trim_end_matches(separator);
     let first_token = previous.split(whitespace).next().unwrap_or_default();
     let first = before_quote(first_token);
+    let adjacent = first_token == previous;
     let quoted_pair = first != first_token && before_next != prefix;
-    let host = first.split(authority_end).next().unwrap_or_default();
+    let host = first
+        .split(['/', '\\', '?', '#'])
+        .next()
+        .unwrap_or_default();
     let port_or_ipv6 = public_authority(first);
     let complete_host = completed_authority(host);
     (port_or_ipv6 || complete_host)
         && (quoted_pair
-            || (port_or_ipv6 && complete_host && first_token == previous)
-            || has_network_destination(scheme, following))
+            || (port_or_ipv6 && complete_host && adjacent)
+            || has_network_destination(scheme, following, adjacent))
 }
 
 /// Recognizes the owner's completed-authority boundary before whitespace in free text.

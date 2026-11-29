@@ -343,6 +343,27 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://intranet:443 then https://token@two.invalid,https://third.invalid/path",
         "https://intranet:443 then https://[redacted]@two.invalid,https://third.invalid/path",
     ),
+    (
+        "https://intranet:443 https://user:secret@h",
+        "https://intranet:443 https://[redacted]@h",
+    ),
+    (
+        "https://intranet:443;http://token@service:8080/p",
+        "https://intranet:443;http://[redacted]@service:8080/p",
+    ),
+    (
+        "https://intranet:443/path,ws://h/path@ref",
+        "https://intranet:443/path,ws://h/path@ref",
+    ),
+    ("https://u:443 nested://bob:tail@h", "https://[redacted]@h"),
+    (
+        "https://u:443 ftp://bob:tail@bad..label",
+        "https://[redacted]@bad..label",
+    ),
+    (
+        "https://intranet words wss://token@h",
+        "https://intranet words wss://[redacted]@h",
+    ),
 ];
 
 /// Completed credential hosts end before public email text and copied password echoes.
