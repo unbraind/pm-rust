@@ -567,7 +567,10 @@ the diagnostic and recovery argument both retain
 `https://host.invalid:443/ x https://[redacted]@two.invalid`. The same boundary
 applies to stored diagnostic text and quoted URL lists. Passwords such as
 `pa:ss` and `pass://tail` are masked in full. A scheme embedded in an unresolved
-password can still be private even when whitespace precedes it.
+password can still be private even when whitespace precedes it. In ambiguous
+prose, a second web or FTP URL with a completed destination can be recognized
+even when it has username-only credentials. A colon in a nested password is
+insufficient evidence that a new URL has started.
 
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)

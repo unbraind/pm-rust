@@ -89,12 +89,37 @@ fn before_quote(text: &str) -> &str {
         .map_or(text, |prefix| prefix.trim_end_matches('\\'))
 }
 
-/// Distinguishes a following URL from a scheme inside a password.
-fn separated_public_url(prefix: &str, following: &str) -> bool {
-    let separator = |ch| whitespace(ch) || matches!(ch, ',' | ';');
-    if prefix.ends_with(separator) && public_authority(prefix) {
-        return true;
+/// Checks a neighboring network URL's destination without enrolling its userinfo.
+fn has_network_destination(scheme: &str, following: &str) -> bool {
+    // These are the network schemes recognized by the identity projection.
+    if !["http", "https", "ws", "wss", "ftp"]
+        .iter()
+        .any(|known| scheme.eq_ignore_ascii_case(known))
+    {
+        return false;
     }
+    let word = following.split(whitespace).next().unwrap_or_default();
+    // Commas, semicolons and apostrophes are valid userinfo. A new scheme
+    // after a list separator ends this lookahead before a third URL's host.
+    let end = url_schemes(word)
+        .into_iter()
+        .find(|(start, _)| word[..*start].ends_with([',', ';']))
+        .map_or(word.len(), |(start, _)| start - 1);
+    let token = &word[..end];
+    let host = |tail: &str| {
+        completed_authority(
+            tail.split(['/', '\\', '?', '#'])
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(['\'', '"']),
+        )
+    };
+    host(token) || token.rsplit_once('@').is_some_and(|(_, tail)| host(tail))
+}
+
+/// Distinguishes a following URL from a scheme inside a password.
+fn separated_public_url(prefix: &str, scheme: &str, following: &str) -> bool {
+    let separator = |ch| whitespace(ch) || matches!(ch, ',' | ';');
     // With intervening prose or quoting, require evidence on both sides.
     // A bare nested scheme followed by a password tail and @ stays private.
     let before_next = before_quote(prefix);
@@ -102,21 +127,17 @@ fn separated_public_url(prefix: &str, following: &str) -> bool {
         return false;
     }
     let authority_end = |ch| whitespace(ch) || matches!(ch, '/' | '\\' | '?' | '#');
-    let next = following.split(authority_end).next().unwrap_or_default();
-    let first_token = before_next
-        .trim_end_matches(separator)
-        .split(whitespace)
-        .next()
-        .unwrap_or_default();
+    let previous = before_next.trim_end_matches(separator);
+    let first_token = previous.split(whitespace).next().unwrap_or_default();
     let first = before_quote(first_token);
     let quoted_pair = first != first_token && before_next != prefix;
     let host = first.split(authority_end).next().unwrap_or_default();
-    let userinfo = next.split('@').next().unwrap_or_default();
-    (public_authority(first) || completed_authority(host))
+    let port_or_ipv6 = public_authority(first);
+    let complete_host = completed_authority(host);
+    (port_or_ipv6 || complete_host)
         && (quoted_pair
-            || userinfo.contains(':')
-            || userinfo == REDACTED
-            || completed_authority(next))
+            || (port_or_ipv6 && complete_host && first_token == previous)
+            || has_network_destination(scheme, following))
 }
 
 /// Recognizes the owner's completed-authority boundary before whitespace in free text.
@@ -167,7 +188,7 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         let prefix = &text[start..stop];
         if let Some(&(_, next_start)) = schemes.get(index + 1)
             && !prefix.contains('@')
-            && !separated_public_url(prefix, &text[next_start..])
+            && !separated_public_url(prefix, &text[stop..next_start - 3], &text[next_start..])
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
             && let Some(at) = text[start..].find('@')
         {
@@ -830,8 +851,8 @@ mod tests {
         for &(input, expected) in corpus::NEIGHBORING_URLS {
             let (detail, context) =
                 sdk_fields(input.to_owned(), json!({"details":{"source":input}}), None);
-            assert_eq!(detail, expected);
-            assert_eq!(context["details"]["source"], expected);
+            assert_eq!(detail, expected, "{input}");
+            assert_eq!(context["details"]["source"], expected, "{input}");
         }
     }
 

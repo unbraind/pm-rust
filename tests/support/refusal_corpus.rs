@@ -295,6 +295,54 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://u:unresolved,nested://tail",
         "https://u:unresolved,nested://tail",
     ),
+    (
+        "https://alice:443 words nested://bob:tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://alice:443 words nested://bob:tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then FTP://u:pass://tail@two.invalid",
+        "https://intranet:443 then FTP://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443/part words nested://bob:tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://host.invalid:443/path;custom://token@h",
+        "https://host.invalid:443/path;custom://[redacted]@h",
+    ),
+    (
+        "https://alice:443 words wss://bob:tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://bad..label:443 then wss://bob:tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://public.invalid.:443 then https://token@two.invalid",
+        "https://public.invalid.:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://bare",
+        "https://intranet:443 then https://bare",
+    ),
+    (
+        "https://intranet:443 then https://o'connor,dev;team@two.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid,https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid,https://third.invalid/path",
+    ),
 ];
 
 /// Completed credential hosts end before public email text and copied password echoes.
