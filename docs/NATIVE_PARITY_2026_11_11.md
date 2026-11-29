@@ -572,6 +572,11 @@ prose, a second web or FTP URL with a completed destination can be recognized
 even when it has username-only credentials. Adjacent network URLs may each
 use a single-label host, with or without a port on the destination. A colon
 in a nested password is insufficient evidence that a new URL has started.
+Destination evidence comes from the authority. An at sign in a path, query
+or fragment alone does not establish a neighboring credential URL. Matching
+opening and closing quotes identify quoted lists. A quote inside an unquoted
+password stays private. Neighbor lookahead stops at the next list entry, so
+it can read whitespace-bearing userinfo without revisiting the entire list.
 
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)
