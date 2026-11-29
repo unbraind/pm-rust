@@ -245,6 +245,58 @@ pub const USERINFO_COMPONENTS: &[(&str, &str, &str)] = &[
     ("https://:@host.invalid", "github legit", "github legit"),
 ];
 
+/// Separate URLs and nested schemes share the same field and recovery boundaries.
+pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
+    (
+        "https://host.invalid:443/ x https://u2:secret2@two.invalid",
+        "https://host.invalid:443/ x https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://u2:pa:ss@two.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://two.invalid/path@ref",
+        "https://intranet:443 then https://two.invalid/path@ref",
+    ),
+    (
+        r#""https://host.invalid:443","https://u2:pass://tail@two.invalid""#,
+        r#""https://host.invalid:443","https://[redacted]@two.invalid""#,
+    ),
+    (
+        "https://host.invalid?time=12:30;https://u2:secret2@two.invalid",
+        "https://host.invalid?time=12:30;https://[redacted]@two.invalid",
+    ),
+    ("https://u:pa:ss@h", "https://[redacted]@h"),
+    ("https://u:pass://tail@h", "https://[redacted]@h"),
+    ("https://u:pass nested://tail@h", "https://[redacted]@h"),
+    (
+        "https://u:443 words nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    ("https://u:443,part,nested://tail@h", "https://[redacted]@h"),
+    (
+        "https://user.invalid,alias:pass,nested://u:tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:pa:123,nested://tail@host.invalid",
+        "https://[redacted]@host.invalid",
+    ),
+    (
+        "'https://host.invalid:443';'https://token@two.invalid'",
+        "'https://host.invalid:443';'https://[redacted]@two.invalid'",
+    ),
+    (
+        "'https://host.invalid:443',https://u:pass@two.invalid",
+        "'https://host.invalid:443',https://[redacted]@two.invalid",
+    ),
+    (
+        "https://u:unresolved,nested://tail",
+        "https://u:unresolved,nested://tail",
+    ),
+];
+
 /// Completed credential hosts end before public email text and copied password echoes.
 pub const EMAIL_AFTER_CREDENTIALS: &[(&str, &str)] = &[
     (

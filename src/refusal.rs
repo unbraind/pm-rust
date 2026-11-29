@@ -69,19 +69,54 @@ fn public_authority(prefix: &str) -> bool {
         .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or_default()
-        .trim_end_matches(|ch: char| whitespace(ch) || matches!(ch, ',' | ';'));
-    if let Some(address) = authority
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-    {
-        return address.parse::<std::net::Ipv6Addr>().is_ok();
+        .trim_end_matches(|ch| whitespace(ch) || matches!(ch, ',' | ';'));
+    if authority.starts_with('[') {
+        return completed_authority(authority);
     }
-    authority.rsplit_once(':').is_some_and(|(host, port)| {
-        !host.is_empty()
-            && !port.is_empty()
-            && port.bytes().all(|ch| ch.is_ascii_digit())
-            && port.parse::<u16>().is_ok()
+    authority.split_once(':').is_some_and(|(host, port)| {
+        valid_port(port)
+            && host
+                .strip_suffix('.')
+                .unwrap_or(host)
+                .split('.')
+                .all(valid_host_label)
     })
+}
+
+/// Removes a closing or opening quote, including its escapes in rendered command text.
+fn before_quote(text: &str) -> &str {
+    text.strip_suffix(['\'', '"'])
+        .map_or(text, |prefix| prefix.trim_end_matches('\\'))
+}
+
+/// Distinguishes a following URL from a scheme inside a password.
+fn separated_public_url(prefix: &str, following: &str) -> bool {
+    let separator = |ch| whitespace(ch) || matches!(ch, ',' | ';');
+    if prefix.ends_with(separator) && public_authority(prefix) {
+        return true;
+    }
+    // With intervening prose or quoting, require evidence on both sides.
+    // A bare nested scheme followed by a password tail and @ stays private.
+    let before_next = before_quote(prefix);
+    if !before_next.ends_with(separator) {
+        return false;
+    }
+    let authority_end = |ch| whitespace(ch) || matches!(ch, '/' | '\\' | '?' | '#');
+    let next = following.split(authority_end).next().unwrap_or_default();
+    let first_token = before_next
+        .trim_end_matches(separator)
+        .split(whitespace)
+        .next()
+        .unwrap_or_default();
+    let first = before_quote(first_token);
+    let quoted_pair = first != first_token && before_next != prefix;
+    let host = first.split(authority_end).next().unwrap_or_default();
+    let userinfo = next.split('@').next().unwrap_or_default();
+    (public_authority(first) || completed_authority(host))
+        && (quoted_pair
+            || userinfo.contains(':')
+            || userinfo == REDACTED
+            || completed_authority(next))
 }
 
 /// Recognizes the owner's completed-authority boundary before whitespace in free text.
@@ -103,12 +138,14 @@ fn completed_authority(token: &str) -> bool {
     let host = host.strip_suffix('.').unwrap_or(host);
     !host.contains([':', '[', ']'])
         && (host.eq_ignore_ascii_case("localhost")
-            || (host.contains('.')
-                && host.split('.').all(|label| {
-                    label.starts_with(|ch: char| ch.is_alphanumeric())
-                        && label.ends_with(|ch: char| ch.is_alphanumeric())
-                        && label.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
-                })))
+            || (host.contains('.') && host.split('.').all(valid_host_label)))
+}
+
+/// A hostname label can contain interior hyphens between letters or digits.
+fn valid_host_label(label: &str) -> bool {
+    label.starts_with(char::is_alphanumeric)
+        && label.ends_with(char::is_alphanumeric)
+        && label.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
 }
 
 /// Invalid or empty ports leave the authority unresolved and therefore private.
@@ -128,9 +165,9 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         }
         let mut stop = schemes.get(index + 1).map_or(text.len(), |next| next.0);
         let prefix = &text[start..stop];
-        if !prefix.contains('@')
-            && (!prefix.ends_with(|ch: char| whitespace(ch) || matches!(ch, ',' | ';'))
-                || !public_authority(prefix))
+        if let Some(&(_, next_start)) = schemes.get(index + 1)
+            && !prefix.contains('@')
+            && !separated_public_url(prefix, &text[next_start..])
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
             && let Some(at) = text[start..].find('@')
         {
@@ -763,7 +800,10 @@ mod tests {
     /// A completed credential host cannot enroll a later public email as password material.
     #[test]
     fn round17_email_boundary_preserves_password_registration() {
-        for &(input, expected) in corpus::EMAIL_AFTER_CREDENTIALS {
+        for &(input, expected) in corpus::EMAIL_AFTER_CREDENTIALS
+            .iter()
+            .chain(corpus::NEIGHBORING_URLS)
+        {
             assert_eq!(diagnostic(input, &[]), expected);
             for persisted in [false, true] {
                 let raw = if persisted {
@@ -781,6 +821,17 @@ mod tests {
                     input != expected
                 );
             }
+        }
+    }
+
+    /// Direct SDK refusal details and context keep the same boundaries as CLI recovery.
+    #[test]
+    fn neighboring_urls_in_sdk_fields() {
+        for &(input, expected) in corpus::NEIGHBORING_URLS {
+            let (detail, context) =
+                sdk_fields(input.to_owned(), json!({"details":{"source":input}}), None);
+            assert_eq!(detail, expected);
+            assert_eq!(context["details"]["source"], expected);
         }
     }
 

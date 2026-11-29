@@ -7,13 +7,30 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#167","github_author:unbraind"
 created_at: "2026-11-12T06:00:22Z"
-updated_at: "2026-11-27T09:43:29.196Z"
+updated_at: "2026-11-29T13:59:27.519Z"
 author: pm-github
-deferred_fields[4]{field,reason}:
+deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #167. Required fields can be filled after triage.
-  assignee,Imported from GitHub issue #167. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #167. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #167. Required fields can be filled after triage.
+comments[6]{created_at,author,text}:
+  "2026-11-29T13:12:44.022Z",codex-agent,"Verified the reviewed round-five scanner removes the public URL in the reported example. Current main preserves that example and already probes actual readability in the parent-index test. A public single-label host with a numeric port, intervening prose and an independently credentialed second URL still loses the first URL on main. Checking shared refusal paths, nested password controls and the existing permission test under both read outcomes."
+  "2026-11-29T13:24:40.391Z",codex-agent,"The pinned and latest published npm packages also over-redact the original two-URL argument. A fresh non-git tracker on published CLI 2026.11.29 returned exit 4 with the public URL missing from recovery.normalized_args and the attempted command under Node and Bun. Upstream follow-up https://github.com/unbraind/pm-cli/issues/1799 and local item pm-rust-58f9 cover the published component."
+  "2026-11-29T13:26:11.513Z",codex-agent,"Behavioral reversions in disposable copies: restoring main userinfos made the shared registration test and all four invoked/stored JSON/human process regressions fail by assertion (exit 101). The reviewed scanner at 9123e7e removed the exact public URL; removing nested-scheme extension failed the nested password case, and limiting userinfo to one colon failed pa:ss. The fixed scanner passed all four named controls. Restoring only the reviewed permission test passed on an ordinary account and failed on PermissionDenied under fakeroot with readable mode-000 data; the existing guarded test passed in both environments. The bypass was emulated, not a privileged host run."
+  "2026-11-29T13:27:34.701Z",codex-agent,"An independent revert of public_authority made the multi-colon password ending in digits look like a port and failed the nested-password assertion (exit 101); restoring the validated host and port check passed. The shared corpus also covers quoted lists, URLs in recovery command quoting, query colons and a public URL with an at sign in its path."
+  "2026-11-29T13:58:09.727Z",codex-agent,"All 15 neighboring-URL cases match their complete expected output and remain stable under a second projection; main differs in seven cases. Native SDK fields, registration, stored CLI diagnostics, JSON normalized arguments and quoted human commands use the shared projection. Local gates passed: 582 library, 68 binary, 61 CLI dispatch, 27 search/collection differentials against the required published oracle, four round-eight claim/release differentials, and seven identity tests. All-target all-feature check and clippy with denied warnings passed, as did formatting. Clean-clone strict tracker health passed with five existing advisories."
+  "2026-11-29T13:59:22.024Z",codex-agent,"All three linked commands passed in the source workspace against a disposable tracker with result recording disabled: 25 refusal unit tests, one parent-index test and four JSON/human CLI regressions. The release gate and coverage remain exact-head CI checks. Workflow lookup for this branch: https://github.com/unbraind/pm-rust/actions/workflows/ci.yml?query=branch%3Afix%2Furl-redaction-within-one-url"
+files[4]{path,scope}:
+  src/refusal.rs,project
+  tests/cli_dispatch.rs,project
+  tests/support/refusal_corpus.rs,project
+  tests/support/workspace_unit.rs,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "cargo test --locked -j2 --lib refusal::tests",project,codex-agent,"2026-11-29T13:21:07.867Z",local_mutation,fix/url-redaction-within-one-url
+  cargo test --locked -j2 --lib round5_parent_index_io_modes,project,codex-agent,"2026-11-29T13:21:12.422Z",local_mutation,fix/url-redaction-within-one-url
+  cargo test --locked -j2 --test cli_dispatch round17_email,project,codex-agent,"2026-11-29T13:21:22.001Z",local_mutation,fix/url-redaction-within-one-url
+docs[1]{path,scope}:
+  docs/NATIVE_PARITY_2026_11_11.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-12T06:00:22Z"

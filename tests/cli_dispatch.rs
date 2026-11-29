@@ -2461,7 +2461,10 @@ fn email_boundary_refusals(json: bool, stored: bool) -> Result<(), Box<dyn std::
     let history = root.join("history/sample-cli.jsonl");
     let original = (fs::read(&item)?, fs::read(&history)?);
     let baseline: serde_json::Value = toon_format::decode_default(&fs::read_to_string(&item)?)?;
-    for &(input, expected) in refusal_corpus::EMAIL_AFTER_CREDENTIALS {
+    for &(input, expected) in refusal_corpus::EMAIL_AFTER_CREDENTIALS
+        .iter()
+        .chain(refusal_corpus::NEIGHBORING_URLS)
+    {
         if stored {
             let mut value = baseline.clone();
             value["id"] = serde_json::json!(input);

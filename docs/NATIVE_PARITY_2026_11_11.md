@@ -559,3 +559,15 @@ as unresolved blocker identifiers. Exact oracle comparisons pin that refusal
 for explicit and atomic starts; the packet normalizer has a different marker
 contract. Native retains measured lifecycle parity rather than introducing the
 review's proposed marker filter.
+
+## Neighboring URLs in refusal output (2026-11-29)
+
+For a message containing `https://host.invalid:443/ x https://u2:secret2@two.invalid`,
+the diagnostic and recovery argument both retain
+`https://host.invalid:443/ x https://[redacted]@two.invalid`. The same boundary
+applies to stored diagnostic text and quoted URL lists. Passwords such as
+`pa:ss` and `pass://tail` are masked in full. A scheme embedded in an unresolved
+password can still be private even when whitespace precedes it.
+
+The published CLI 2026.11.29 still drops the public URL from a claim refusal on
+Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)
