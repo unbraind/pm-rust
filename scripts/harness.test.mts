@@ -123,6 +123,72 @@ test('real-copy options fail before tracker changes or parity processes', () => 
   }
 });
 
+/** Run the marked-copy entry point with two synthetic CLI participants. */
+function runCopyParticipants(root: string, versionScript: string, packetScript: string) {
+  const tracker = join(root, '.agents/pm');
+  mkdirSync(tracker, { recursive: true });
+  writeFileSync(join(tracker, 'settings.json'), '{}');
+  writeFileSync(join(root, '.pm-rust-read-copy'), 'synthetic fixture\n');
+  const driver = join(root, 'participant.mjs');
+  writeFileSync(driver, [
+    "import { writeFileSync } from 'node:fs';",
+    "if (process.argv[2] === '--version') {", versionScript, '}',
+    "else if (process.argv[2] === 'list') console.log(JSON.stringify({ items: [{ id: 'a', parent: 'b' }, { id: 'b' }] }));",
+    "else if (process.argv[2] === 'deps') {", packetScript, '}',
+    "else console.log('{}');",
+  ].join('\n'));
+  writeFileSync(join(root, 'deps'), packetScript);
+  writeFileSync(join(root, 'context'), "console.log('{}');");
+  return spawnSync(process.execPath, [
+    fileURLToPath(new URL('./context-real.mts', import.meta.url)),
+    '--copy', root, '--driver', driver, '--binary', process.execPath, '--samples', '1', '--output', join(root, 'receipt.json'),
+  ], { encoding: 'utf8', timeout: 120_000 });
+}
+
+const oraclePin = JSON.parse(readFileSync(new URL('../tests/oracle/package.json', import.meta.url), 'utf8')).dependencies['@unbrained/pm-cli'];
+const reportVersion = `console.log(${JSON.stringify(oraclePin)});`;
+
+test('real-copy parity rejects a signal before counting a matching packet', { skip: process.platform === 'win32' }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-context-signal-'));
+  try {
+    // Both participants terminate themselves on packet requests.
+    const run = runCopyParticipants(root, reportVersion, "process.kill(process.pid, 'SIGTERM');");
+    assert.ifError(run.error);
+    assert.equal(run.status, 1, 'signal termination must fail parity');
+    assert.match(run.stderr, /oracle process terminated.*SIGTERM/);
+    assert.equal(existsSync(join(root, 'receipt.json')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('real-copy driver must report the oracle pin before packet comparison', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-context-pin-'));
+  try {
+    const run = runCopyParticipants(root, "console.log('0.0.0');", "throw new Error('unexpected packet');");
+    assert.ifError(run.error);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Real-copy driver must report the pinned oracle version/);
+    assert.equal(existsSync(join(root, 'receipt.json')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('real-copy snapshot covers configuration writes by the version probe', { timeout: 125_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-context-version-'));
+  try {
+    const run = runCopyParticipants(root, `writeFileSync('.agents/pm/settings.json', '{"changed":true}'); ${reportVersion}`,
+      "console.log(JSON.stringify({context:{meta:{}}}));");
+    assert.ifError(run.error);
+    assert.equal(run.status, 1, 'a version probe must not change the copy');
+    assert.match(run.stderr, /Authoritative copy changed/);
+    assert.equal(existsSync(join(root, 'receipt.json')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('packet roots require local targets even when an external ID collides', () => {
   const items = [
     { id: 'a-global', dependencies: [{ id: 'target', source_kind: 'global' }] },

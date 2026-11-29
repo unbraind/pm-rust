@@ -100,7 +100,10 @@ deep TOON/JSON output with default, zero and bounded limits, token budgets and
 three producer pages. It then alternates fresh native/oracle processes after
 warmup and emits only aggregate evidence and timing samples. Private tracker
 rows, identities, filesystem paths and raw outputs are never included in its
-public receipt. Authoritative item and history hashes must remain unchanged.
+public receipt. The harness snapshots authoritative items, history and configuration
+before probing the driver version. A receipt requires the pinned oracle version,
+unchanged hashes and an exit code for every comparison. Matching nonzero exits
+can establish refusal parity. Signal termination fails the run.
 
 The aggregate gate is `just release-check`: this Rust repository has no root
 npm manifest, npm tarball or packed-consumer targets. Its oracle installation
