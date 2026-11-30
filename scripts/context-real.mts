@@ -18,23 +18,30 @@ const home = join(root, 'synthetic-home');
 const environment = {
   PATH: process.env.PATH, HOME: home, USERPROFILE: home,
   PM_AUTHOR: 'conformance-agent', PM_CONTEXT_USAGE_DISABLED: '1',
-  PM_SENTRY_DISABLED: '1', PM_TELEMETRY_SOURCE_CONTEXT: 'test',
+  PM_TELEMETRY_DISABLED: '1', PM_SENTRY_DISABLED: '1', PM_TELEMETRY_SOURCE_CONTEXT: 'test',
   DO_NOT_TRACK: '1', FIXED_CLOCK: clock,
 };
 
 /** Run one fresh process; private output remains exclusively in the marked copy. */
-function run(runtime: 'native' | 'oracle', args: string[]): { bytes: Buffer; ms: number; status: number | null } {
+function run(runtime: 'native' | 'oracle', args: string[]): { bytes: Buffer; ms: number; status: number } {
   const started = performance.now();
   const result = spawnSync(runtime === 'native' ? binary : process.execPath,
     runtime === 'native' ? [...args, ...(args[0] === 'context' ? ['--timestamp', clock] : [])] : [driver, ...args],
     { cwd: root, env: environment, maxBuffer: 64 * 1024 * 1024 });
   const ms = performance.now() - started;
   if (result.error) throw new Error(`${runtime} process failed`);
+  if (result.signal || result.status === null) throw new Error(`${runtime} process terminated without an exit code (${result.signal ?? 'unknown signal'})`);
   return { bytes: Buffer.concat([result.stdout, Buffer.from('\0'), result.stderr]), ms, status: result.status };
 }
 
 const tracker = join(root, '.agents/pm');
 const before = authoritative(tracker);
+const pin: string = JSON.parse(readFileSync(new URL('../tests/oracle/package.json', import.meta.url), 'utf8')).dependencies['@unbrained/pm-cli'];
+const version = run('oracle', ['--version']);
+const streams = version.bytes.toString().split('\0');
+if (version.status !== 0 || streams.length !== 2 || streams[1] !== '' || streams[0].trim() !== pin) {
+  throw new Error('Real-copy driver must report the pinned oracle version');
+}
 let comparisons = 0;
 rmSync(join(tracker, 'runtime'), { recursive: true, force: true });
 // Read decoded metadata so plain external namespaces cannot masquerade as local links.
@@ -140,7 +147,7 @@ const after = authoritative(tracker);
 if (createHash('sha256').update(readFileSync(binary)).digest('hex') !== binaryHash) throw new Error('Native binary changed during the run');
 if (before.size !== after.size || [...before].some(([key, hash]) => after.get(key) !== hash)) throw new Error('Authoritative copy changed');
 const receipt = {
-  oracle: '2026.10.14', clock, comparisons, context_comparisons: comparisons - packetComparisons, packet_comparisons: packetComparisons, packet_roots: roots.size,
+  oracle: pin, clock, comparisons, context_comparisons: comparisons - packetComparisons, packet_comparisons: packetComparisons, packet_roots: roots.size,
   item_count: [...before.keys()].filter(key => key.endsWith('.toon')).length,
   authoritative_files: before.size, authoritative_unchanged: true,
   binary_sha256: binaryHash,

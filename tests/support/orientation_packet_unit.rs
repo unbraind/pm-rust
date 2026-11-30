@@ -471,6 +471,45 @@ fn packet(
     )
 }
 
+/// Direct edges for the first node stay reserved until the entire second node and its edge fit.
+#[test]
+fn direct_edge_reservations_at_full_packet_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, workspace) = workspace()?;
+    let mut root = item("sample-root");
+    root["dependencies"] = json!([
+        {"id":"sample-a","kind":"parent"}, {"id":"sample-a","kind":"blocks"},
+        {"id":"sample-a","kind":"related"}, {"id":"sample-a","kind":"implements"},
+        {"id":"sample-b","kind":"related"}
+    ]);
+    let graph = Graph::new(
+        &[root, item("sample-a"), item("sample-b")],
+        &Lifecycle::load(workspace.pm_root())?,
+    );
+    let query = Query::new(&DepsOptions::default(), None)?;
+    let pack = |budget| packet(&graph, "sample-root", &query, &[], None, budget);
+    let complete = pack(10_000)?;
+    let full_cost = usize::try_from(complete["meta"]["usedTokens"].as_u64().ok_or("cost")?)?;
+    assert_eq!(complete["summary"]["returnedNodes"], 2);
+    assert_eq!(complete["summary"]["returnedEdges"], 5);
+    let partial = pack(full_cost - 1)?;
+    assert_eq!(partial["nodes"], json!([complete["nodes"][0]]));
+    assert_eq!(partial["nodes"][0]["id"], "sample-a");
+    assert_eq!(partial["summary"]["returnedEdges"], 4);
+    assert!(
+        partial["edges"]
+            .as_array()
+            .ok_or("edges")?
+            .iter()
+            .all(|edge| edge["target"] == "sample-a" || edge["source"] == "sample-a")
+    );
+    assert!(partial["meta"]["nextCursor"].is_string());
+    let exact = pack(full_cost)?;
+    assert_eq!(exact["nodes"], complete["nodes"]);
+    assert_eq!(exact["edges"], complete["edges"]);
+    assert_eq!(exact["meta"]["truncated"], false);
+    Ok(())
+}
+
 /// Unrelated dense components must not turn isolated-node lookup into a full edge scan.
 #[test]
 fn packet_adjacency_bounds_unrelated_edge_work() -> Result<(), Box<dyn std::error::Error>> {

@@ -3,17 +3,42 @@ title: Harden proof-harness process signalling against PID reuse and widen conte
 description: "GH issue #161: https://github.com/unbraind/pm-rust/issues/161 · author @unbraind · created 2026-11-09T10:55:03Z · updated 2026-11-29T16:46:57Z"
 type: Issue
 pm_format_version: 4
-status: open
+status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#161","github_author:unbraind"
 created_at: "2026-11-09T10:55:03Z"
-updated_at: "2026-11-30T09:55:39.397Z"
+updated_at: "2026-11-30T15:50:12.807Z"
 author: pm-github
-deferred_fields[4]{field,reason}:
+deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #161. Required fields can be filled after triage.
-  assignee,Imported from GitHub issue #161. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #161. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #161. Required fields can be filled after triage.
+comments[7]{created_at,author,text}:
+  "2026-11-30T15:22:37.740Z",codex-agent,"Updating PR #210 to main at 8a0f706. Both copies of issue #209 came from independent GitHub imports, and the branch had no local evidence on that item. Restored main's item and history for both issues. Replaying the PR's comments, files, docs and tests on issue #161 through the pinned CLI and verifying both history prefixes before push."
+  "2026-11-30T15:22:50.287Z",codex-agent,Compared main 259c480 with the referenced feature history. The context proof process manager and intent implementation are present on the open #154 branch only. Checking which findings reproduce in the existing main-branch proof and parity entry points before changing them.
+  "2026-11-30T15:23:03.795Z",codex-agent,"Baseline rerun on main: the real-copy runner wrote a success receipt after both synthetic packet participants terminated themselves on SIGTERM (exit 0; expected rejection). A non-git tracker initialized by the pinned 2026.11.18 CLI returned exit 0 for context --for orient and handoff; main returned exit 2 for both. Native intent implementation, the PID registry, copy/revert helpers and Windows wrapper belong to the open #154 dependency. Outside this context component, native-adapter and performance proof PID handling is tracked by #209."
+  "2026-11-30T15:23:15.907Z",codex-agent,"Read-only confirmation on #154 head c88846f: exercised the real POSIX group and runner stop methods against a recording signal backend. After simulated identity replacement, the escalated group call and the runner call both targeted the replacement generation. No operating-system signals were issued. Main 259c480 has neither stop method. The pinned oracle current-init intent matrix remains blocked on the same feature branch."
+  "2026-11-30T15:23:28.877Z",codex-agent,"Nine independent behavioral mutations failed their targeted regressions and all nine passed after restoring the code. Node (4): removing the exit guard certified signalled packets; moving the snapshot below the version probe or excluding JSON accepted altered settings; bypassing the pin comparison admitted the wrong driver. Rust (5): admitting a signalled wait status defeated the expected refusal; forcing compaction changed fitting 3,000-character metadata; dropping accumulated edge costs admitted the second node below the full threshold; clearing the terminal intent omission bit falsified its native receipt; removing the path alias made the explicit tracker selection fail from another directory. No production Rust mutations were retained. All six linked pm test commands passed from the candidate source using a disposable tracker copy."
+  "2026-11-30T15:23:38.562Z",codex-agent,"Local gates on Linux: 16 read-output and 14 packet unit tests passed; 35 pagination and 3 harness integration tests passed. Orientation passed 47 of 48 in the file run, then the missing-interpreter case passed alone after its ENOENT. All 28 Node and 28 Bun harness tests passed, including the driver and signal cases. An unrelated Bun benchmark timed out on main and the candidate under load, then passed at the original timeout. Both focused Rust+Bun oracle differentials passed. Cargo fmt and strict all-target clippy, TypeScript typecheck, ESLint, identity, path privacy, retained-history/evidence checks and clean-clone strict tracker health passed. An open draft against main is required because the PID supervisor, proof-revert commands and native context intent implementation remain on #154. The 100 percent coverage floor is unchanged and locally unmeasured."
+  "2026-11-30T15:50:11.381Z",codex-agent,"Targeted merge gates passed against main 8a0f706. TypeScript typecheck and Cargo check passed. Node harness passed 28 tests. Rust passed 48 orientation, 35 pagination, 16 read-output and 14 packet tests. All six linked test commands passed with a disposable tracker. Strict history and storage validation passed with the pinned merge drivers. cmp verified the entire 5,511-byte history of issue #209 and the 9,465-byte main prefix of issue #161. Reconciliation refused the superseded merge receipt before writing history, so its generated copies were set aside. Regenerating the changelog and verifying the pushed merge head in CI."
+files[8]{path,scope}:
+  scripts/context-real-helpers.mts,project
+  scripts/context-real.mts,project
+  scripts/harness.test.mts,project
+  tests/orientation_differential.rs,project
+  tests/pagination_differential.rs,project
+  tests/support/orientation_packet_unit.rs,project
+  tests/support/parity_exit.rs,project
+  tests/support/read_output_unit.rs,project
+tests[6]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern=real-copy scripts/harness.test.mts,project,300,codex-agent,"2026-11-30T15:23:52.468Z",local_mutation,codex/pm-rust-210-1130
+  cargo +1.90.0 test --locked -j 2 --lib generous_budget_preserves_item_context_intent,project,600,codex-agent,"2026-11-30T15:23:52.468Z",local_mutation,codex/pm-rust-210-1130
+  cargo +1.90.0 test --locked -j 2 --lib direct_edge_reservations_at_full_packet_boundary,project,600,codex-agent,"2026-11-30T15:23:52.468Z",local_mutation,codex/pm-rust-210-1130
+  cargo +1.90.0 test --locked -j 2 --test orientation_differential current_init_context_aliases_from_another_directory -- --exact,project,600,codex-agent,"2026-11-30T15:23:52.468Z",local_mutation,codex/pm-rust-210-1130
+  cargo +1.90.0 test --locked -j 2 --test pagination_differential terminal_triage_receipt_without_oracle -- --exact,project,600,codex-agent,"2026-11-30T15:23:52.468Z",local_mutation,codex/pm-rust-210-1130
+  cargo +1.90.0 test --locked -j 2 --test orientation_differential signal_is_never_a_completed_refusal,project,600,codex-agent,"2026-11-30T15:23:52.468Z",local_mutation,codex/pm-rust-210-1130
+docs[1]{path,scope}:
+  docs/NATIVE_CONTEXT_SECTIONS.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-09T10:55:03Z"
