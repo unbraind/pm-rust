@@ -7,13 +7,13 @@ status: in_progress
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#167","github_author:unbraind"
 created_at: "2026-11-12T06:00:22Z"
-updated_at: "2026-11-30T15:32:24.303Z"
+updated_at: "2026-11-30T16:03:22.970Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #167. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #167. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #167. Required fields can be filled after triage.
-comments[27]{created_at,author,text}:
+comments[28]{created_at,author,text}:
   "2026-11-30T15:17:32.635Z",codex-sol,Merged current main and kept its item and append-only history as the base. Reapplying the existing branch evidence through pinned PM commands before testing the three remaining URL authority findings. The worktree already contained a candidate for the quoted URL case; this round will verify it independently.
   "2026-11-30T15:18:22.729Z",codex-sol,"Prior branch evidence — The pinned and latest published npm packages also over-redact the original two-URL argument. A fresh non-git tracker on published CLI 2026.11.29 returned exit 4 with the public URL missing from recovery.normalized_args and the attempted command under Node and Bun. Upstream follow-up https://github.com/unbraind/pm-cli/issues/1799 and local item pm-rust-58f9 cover the published component."
   "2026-11-30T15:18:24.954Z",codex-sol,"Prior branch evidence — Behavioral reversions in disposable copies: restoring main userinfos made the shared registration test and all four invoked/stored JSON/human process regressions fail by assertion (exit 101). The reviewed scanner at 9123e7e removed the exact public URL; removing nested-scheme extension failed the nested password case, and limiting userinfo to one colon failed pa:ss. The fixed scanner passed all four named controls. Restoring only the reviewed permission test passed on an ordinary account and failed on PermissionDenied under fakeroot with readable mode-000 data; the existing guarded test passed in both environments. The bypass was emulated, not a privileged host run."
@@ -41,6 +41,7 @@ comments[27]{created_at,author,text}:
   "2026-11-30T15:27:05.767Z",codex-sol,PRRT_kwDOTwgMRs69QbXX revert proof. revert_quote_preceding restored only the prior first-token quote handling and lost the first quoted public URL. revert_quote_following disabled only matched-quote evidence for the following URL and lost both public URLs before the third credential URL. Both failed the shared output assertions with Cargo exit 101. The corrected scanner preserves the two expected public URLs and passes the mismatched and escaped quote controls.
   "2026-11-30T15:30:28.369Z",codex-sol,"The focused LLVM replay of the prior head shows the scan-budget assertion formatting regions on src/refusal.rs line 968 were cold. The same replay shows an unreachable early-return region at line 153, where splitting a string always yields a first chunk. The budget test asserts that 30 scanned bytes are allowed for 10 input bytes and that 31 produce the exact diagnostic. The delimiter lookup uses the first split chunk directly. The shared slash-bearing password and path, query and fragment cases exercise that lookup."
   "2026-11-30T15:32:22.034Z",codex-sol,"Final local gates passed through pinned PM linked tests. cargo test --locked -j2 --lib refusal:: passed all 35 tests and cargo test --locked -j2 --test cli_dispatch round17_email passed all four real process cases. The linked tests used a disposable tracker and the package source workspace. Formatting and the main history prefix gate passed. The quick CI shard script accepts a shard number only. The full release scripts run the entire suite, so the unchanged exact coverage union and release aggregate are delegated to exact-head CI."
+  "2026-11-30T16:03:22.943Z",codex-sol,"At the 30-minute cutoff, exact-head CI for ca2c5727f9c476585a565eb7a0b127fef1b613d5 was still queued overall at https://github.com/unbraind/pm-rust/actions/runs/46451624921 . Tracker, identity and documentation, Quick release quality, Quick crash harness, Quick coverage shard 1 and Ubuntu shard 1 passed. Ubuntu shard 2 was running. Coverage shard 2 and both macOS and Windows shards were queued. Quick exact coverage union and Release gate aggregate were pending on their prerequisites. Exact-head CodeQL passed at https://github.com/unbraind/pm-rust/actions/runs/46451624895 . This status receipt stays local to retain the tested remote head."
 files[4]{path,scope}:
   src/refusal.rs,project
   tests/cli_dispatch.rs,project
