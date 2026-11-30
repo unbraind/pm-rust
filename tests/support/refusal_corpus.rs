@@ -487,6 +487,22 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         r#"https://intranet:443 then 'https://service:8443""#,
     ),
     (
+        r#"https://intranet:443 then \"https://two.invalid\" then https://token@three.invalid"#,
+        r#"https://intranet:443 then \"https://two.invalid\" then https://[redacted]@three.invalid"#,
+    ),
+    (
+        "https://intranet:443 then 'https://token@two.invalid'; https://three.invalid",
+        "https://intranet:443 then 'https://[redacted]@two.invalid'; https://three.invalid",
+    ),
+    (
+        r#""https://intranet:443 then https://token@two.invalid" tail"#,
+        r#""https://intranet:443 then https://[redacted]@two.invalid" tail"#,
+    ),
+    (
+        r#""https://intranet:443/path' then https://token@two.invalid" tail"#,
+        r#""https://intranet:443/path' then https://[redacted]@two.invalid" tail"#,
+    ),
+    (
         r#""https://intranet:443" then FTP://token@two.invalid"#,
         r#""https://intranet:443" then FTP://[redacted]@two.invalid"#,
     ),
@@ -505,6 +521,22 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
     (
         r"https://intranet:443/path\' then ftp://token@two.invalid",
         r"https://intranet:443/path\' then ftp://[redacted]@two.invalid",
+    ),
+];
+
+/// Unmatched neighboring quotes keep the entire credential private, including copied scheme text.
+pub const UNMATCHED_NEIGHBOR_QUOTES: &[(&str, &str)] = &[
+    (
+        "https://alice:443 words https://two.invalid'/secret@h",
+        "[redacted][redacted]@h",
+    ),
+    (
+        r#"https://alice:443 words "https://two.invalid'/secret@h"#,
+        "[redacted][redacted]@h",
+    ),
+    (
+        r"https://alice:443 words https://two.invalid\'/secret@h",
+        "[redacted][redacted]@h",
     ),
 ];
 

@@ -129,7 +129,13 @@ fn destination_authority(text: &str) -> &str {
 }
 
 /// Checks the destination of one bounded neighboring URL.
-fn has_network_destination(scheme: &str, following: &str, adjacent: bool, quote: &str) -> bool {
+fn has_network_destination(
+    scheme: &str,
+    following: &str,
+    adjacent: bool,
+    quote: &str,
+    quote_opens_neighbor: bool,
+) -> bool {
     // These are the network schemes recognized by the identity projection.
     if !["http", "https", "ws", "wss", "ftp"]
         .iter()
@@ -137,16 +143,25 @@ fn has_network_destination(scheme: &str, following: &str, adjacent: bool, quote:
     {
         return false;
     }
-    let host = |tail: &str, standalone: bool| {
-        let authority = url_head(tail).trim_end_matches(['\'', '"', ',', ';']);
+    let host = |tail: &str, allow_quoted_label: bool| {
+        let token = tail.trim_end_matches([',', ';']);
+        let (unquoted, closing_quote) = trailing_quote(token);
+        let matched = !quote.is_empty() && quote == closing_quote;
+        let token = if matched { unquoted } else { token };
+        let authority = url_head(token);
+        let suffix = &token[authority.len()..];
+        // Keep an escaped quote at the authority boundary in the private span.
+        if suffix.starts_with('\\') && suffix.trim_start_matches('\\').starts_with(['\'', '"']) {
+            return false;
+        }
+        let authority = authority.trim_end_matches([',', ';']);
+        let standalone = adjacent || (allow_quoted_label && quote_opens_neighbor && matched);
         completed_authority(authority)
             || (standalone && (valid_host_label(authority) || public_authority(authority)))
     };
     let following = before_public_prose(following);
     let first_word = following.split(whitespace).next().unwrap_or_default();
-    let quoted =
-        !quote.is_empty() && quote == trailing_quote(first_word.trim_end_matches([',', ';'])).1;
-    if host(first_word, adjacent || quoted) {
+    if host(first_word, true) {
         return true;
     }
 
@@ -175,7 +190,7 @@ fn has_network_destination(scheme: &str, following: &str, adjacent: bool, quote:
                     .split(whitespace)
                     .next()
                     .unwrap_or_default(),
-                adjacent,
+                false,
             )
     })
 }
@@ -209,9 +224,23 @@ fn separated_public_url(opening_quote: &str, prefix: &str, scheme: &str, followi
     let port_or_ipv6 = public_authority(authority);
     let complete_host = completed_authority(authority);
     (port_or_ipv6 || complete_host)
-        && (quoted_pair
-            || (port_or_ipv6 && complete_host && adjacent)
-            || has_network_destination(scheme, following, adjacent, next_quote))
+        && (quoted_pair || (port_or_ipv6 && complete_host && adjacent) || {
+            // Rendered commands can enclose several URLs in a single quoted argument.
+            let quote_opens_neighbor = !next_quote.is_empty();
+            let inherited_quote = !quote_opens_neighbor
+                && !opening_quote.is_empty()
+                && !before_next
+                    .match_indices(['\'', '"'])
+                    .any(|(offset, quote)| {
+                        trailing_quote(&before_next[..offset + quote.len()]).1 == opening_quote
+                    });
+            let quote = if inherited_quote {
+                opening_quote
+            } else {
+                next_quote
+            };
+            has_network_destination(scheme, following, adjacent, quote, quote_opens_neighbor)
+        })
 }
 
 /// Recognizes the owner's completed-authority boundary before whitespace in free text.
@@ -771,7 +800,7 @@ impl Credentials {
 #[must_use]
 pub fn diagnostic(text: &str, raw: &[String]) -> String {
     let mut sources = raw.to_vec();
-    collect_credential_sources(&Value::String(text.to_owned()), &mut sources);
+    collect_credential_sources(&Value::String(text.to_owned()), &mut sources, None);
     Credentials::new(&sources, None).text(text, false)
 }
 
@@ -782,7 +811,7 @@ pub(crate) fn sdk_fields(
     holder: Option<&str>,
 ) -> (String, Value) {
     let mut sources = Vec::new();
-    collect_credential_sources(&context, &mut sources);
+    collect_credential_sources(&context, &mut sources, None);
     if !userinfos(&detail).is_empty() {
         sources.push(detail.clone());
     }
@@ -801,16 +830,20 @@ pub(crate) fn sdk_fields(
 }
 
 /// Registers credential-bearing producer strings before any copied fragment is projected.
-fn collect_credential_sources(value: &Value, sources: &mut Vec<String>) {
+fn collect_credential_sources(
+    value: &Value,
+    sources: &mut Vec<String>,
+    rendered_attempt: Option<&str>,
+) {
     match value {
         Value::String(text) => {
-            if !userinfos(text).is_empty() {
+            if rendered_attempt != Some(text.as_str()) && !userinfos(text).is_empty() {
                 sources.push(text.clone());
             }
         }
         Value::Array(values) => {
             for value in values {
-                collect_credential_sources(value, sources);
+                collect_credential_sources(value, sources, rendered_attempt);
             }
         }
         Value::Object(fields) => {
@@ -818,17 +851,39 @@ fn collect_credential_sources(value: &Value, sources: &mut Vec<String>) {
                 if !userinfos(key).is_empty() {
                     sources.push(key.clone());
                 }
-                collect_credential_sources(value, sources);
+                collect_credential_sources(value, sources, rendered_attempt);
             }
         }
         _ => {}
     }
 }
 
+/// Renders recovery arguments with the executable of the original attempt.
+fn render_attempted_command(attempt: Option<&str>, args: &[Value]) -> String {
+    let binary = if attempt.is_some_and(|command| command.starts_with("pm-rust ")) {
+        "pm-rust"
+    } else {
+        "pm"
+    };
+    crate::command_line::render_command(binary, args.iter().filter_map(Value::as_str))
+}
+
+/// Identifies a command that duplicates the structured recovery arguments.
+fn rendered_attempt(recovery: &Value) -> Option<&str> {
+    let command = recovery["attempted_command"].as_str()?;
+    let args = recovery["normalized_args"].as_array()?;
+    (render_attempted_command(Some(command), args) == command).then_some(command)
+}
+
 /// Redacts every refusal field once, before either JSON or human rendering.
 pub fn redact(payload: &mut Value, raw: &[String]) {
     let mut sources = raw.to_vec();
-    collect_credential_sources(payload, &mut sources);
+    // Analyze the underlying arguments once, before the renderer adds shell quotes.
+    collect_credential_sources(
+        payload,
+        &mut sources,
+        rendered_attempt(&payload["recovery"]),
+    );
     let original = payload.clone();
     let stored_holder = (original["code"] == "already_claimed_by")
         .then(|| original["claimed_by"].as_str())
@@ -852,19 +907,10 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
         if payload["recovery"].get("attempted_command").is_some()
             && let Some(values) = payload["recovery"]["normalized_args"].as_array()
         {
-            let args = values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            let command = if original["recovery"]["attempted_command"]
-                .as_str()
-                .is_some_and(|command| command.starts_with("pm-rust "))
-            {
-                crate::render_pm_rust_command(&args)
-            } else {
-                crate::render_pm_command(&args)
-            };
+            let command = render_attempted_command(
+                original["recovery"]["attempted_command"].as_str(),
+                values,
+            );
             payload["recovery"]["attempted_command"] = Value::String(command.clone());
             if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
                 for (before, after) in original["examples"]
@@ -937,6 +983,7 @@ mod tests {
         for &(input, expected) in corpus::EMAIL_AFTER_CREDENTIALS
             .iter()
             .chain(corpus::NEIGHBORING_URLS)
+            .chain(corpus::UNMATCHED_NEIGHBOR_QUOTES)
         {
             assert_eq!(diagnostic(input, &[]), expected);
             for persisted in [false, true] {
@@ -945,7 +992,9 @@ mod tests {
                 } else {
                     vec![input.to_owned()]
                 };
-                let mut payload = json!({"detail":input,"claimed_by":input,"recovery":{"normalized_args":["--message",input],"attempted_command":"placeholder","suggested_retry":"pm --help"}});
+                let args = ["--message", input];
+                let command = crate::render_pm_command(args);
+                let mut payload = json!({"detail":input,"claimed_by":input,"examples":[command],"recovery":{"normalized_args":args,"attempted_command":command,"suggested_retry":"pm --help"}});
                 redact(&mut payload, &raw);
                 assert_eq!(payload["detail"], expected);
                 assert_eq!(payload["claimed_by"], expected);
@@ -956,6 +1005,16 @@ mod tests {
                 );
             }
         }
+        let mut independent = json!({
+            "detail": "copied fictional-password",
+            "recovery": {
+                "normalized_args": ["--message", "public"],
+                "attempted_command": "pm --message https://user:fictional-password@host.invalid"
+            }
+        });
+        redact(&mut independent, &[]);
+        assert_eq!(independent["detail"], "copied [redacted]");
+        assert_eq!(independent["recovery"]["normalized_args"][1], "public");
     }
 
     /// List and prose boundaries limit parsing work to a fixed multiple of input size.
@@ -1010,10 +1069,16 @@ mod tests {
         assert_url_scan_budget(31, 10);
     }
 
-    /// Direct SDK refusal details and context keep the same boundaries as CLI recovery.
+    /// Raw URL spans and direct SDK refusal fields keep the same boundaries as CLI recovery.
     #[test]
     fn neighboring_urls_in_sdk_fields() {
-        for &(input, expected) in corpus::NEIGHBORING_URLS {
+        for &(input, _) in corpus::UNMATCHED_NEIGHBOR_QUOTES {
+            assert_eq!(redact_token(input), "https://[redacted]@h", "{input}");
+        }
+        for &(input, expected) in corpus::NEIGHBORING_URLS
+            .iter()
+            .chain(corpus::UNMATCHED_NEIGHBOR_QUOTES)
+        {
             let (detail, context) =
                 sdk_fields(input.to_owned(), json!({"details":{"source":input}}), None);
             assert_eq!(detail, expected, "{input}");

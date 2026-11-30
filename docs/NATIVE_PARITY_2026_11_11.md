@@ -577,9 +577,11 @@ or fragment alone does not establish a neighboring credential URL, and a
 userinfo separator needs a nonempty prefix. Commas and semicolons after a
 completed destination stay visible, including when public prose follows.
 Matching opening and closing quotes identify quoted URLs, including when
-prose follows the closing quote. A quote inside an unquoted password stays
-private. Neighbor lookahead stops at the next list entry, so it can read
-whitespace-bearing userinfo without revisiting the entire list.
+prose follows the closing quote. A rendered argument can also enclose several
+URLs in one matched pair. An unmatched quote at an authority boundary,
+including an escaped quote, keeps the surrounding userinfo private.
+Neighbor lookahead stops at the next list entry, so it can read whitespace-bearing
+userinfo without revisiting the entire list.
 
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)
