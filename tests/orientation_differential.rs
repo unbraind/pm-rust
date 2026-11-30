@@ -11,6 +11,8 @@ use std::{
 mod mutation_differential;
 #[path = "support/node_harness.rs"]
 mod node_harness;
+#[path = "support/parity_exit.rs"]
+mod parity_exit;
 #[path = "support/published_cli.rs"]
 mod published_cli;
 use mutation_differential::write_driver;
@@ -1170,8 +1172,8 @@ fn native_invocation(root: &Path, args: &[&str]) -> Command {
 /// Requires exact stdout, stderr and process status, including refusal bytes.
 fn compare(expected: &Output, actual: &Output, args: &[&str]) {
     assert_eq!(
-        actual.status.code(),
-        expected.status.code(),
+        parity_exit::completed(actual.status).code(),
+        parity_exit::completed(expected.status).code(),
         "{args:?}: native {} oracle {}",
         String::from_utf8_lossy(&actual.stderr),
         String::from_utf8_lossy(&expected.stderr)
@@ -1281,6 +1283,42 @@ fn rich_fixture(root: &Path) -> TestResult {
     )?;
     Ok(())
 }
+/// Every tracker alias selects current CLI initialization from an unrelated working directory.
+#[test]
+fn current_init_context_aliases_from_another_directory() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context alias parity") else {
+        return Ok(());
+    };
+    let unrelated = tempfile::tempdir()?;
+    let driver = orientation_driver(unrelated.path(), &published)?;
+    let tracker = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, tracker.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(tracker.path(), &[item("sample-root", "Task", "open", 1)])?;
+    let path = tracker.path().to_str().ok_or("tracker path")?;
+    let equals = format!("--path={path}");
+    for format in [vec![], vec!["--json"]] {
+        let mut args = vec!["context"];
+        args.extend(format);
+        let expected = oracle(&driver, tracker.path(), &args)?;
+        assert!(expected.status.success());
+        for spelling in [
+            vec!["--workspace", path],
+            vec![&equals],
+            vec!["--pm-path", path],
+        ] {
+            let mut scoped = spelling;
+            scoped.extend_from_slice(&args);
+            scoped.extend(["--timestamp", CLOCK]);
+            compare(&expected, &native(unrelated.path(), &scoped)?, &scoped);
+        }
+    }
+    Ok(())
+}
+
 /// Rich context sections preserve hierarchy, dependencies and linked evidence.
 #[test]
 fn context_sections_match_oracle() -> TestResult {
@@ -2515,6 +2553,7 @@ fn real_copy_harness_accepts_matching_packet_refusals() -> TestResult {
         String::from_utf8_lossy(&output.stderr)
     );
     let result: Value = serde_json::from_slice(&fs::read(receipt)?)?;
+    assert_eq!(result["oracle"], pm_rust::COMPATIBLE_PM_VERSION);
     assert_eq!(result["authoritative_unchanged"], true);
     assert_eq!(result["packet_roots"], 1);
     assert_eq!(result["packet_comparisons"], 11);

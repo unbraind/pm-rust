@@ -14,6 +14,26 @@ fn envelope(count: usize, width: usize) -> Value {
     json!({"items":(0..count).map(|i|json!({"id":format!("demo-{i:04}"),"title":"x".repeat(width)})).collect::<Vec<_>>(),"count":count,"total":count,"has_more":false,"truncated":false,"next_cursor":null})
 }
 
+/// Both renderers keep user metadata with a reserved-looking name when the full row fits.
+#[test]
+fn generous_budget_preserves_item_context_intent() -> Result<(), Box<dyn std::error::Error>> {
+    let metadata = "m".repeat(3000);
+    let mut source = envelope(1, 0);
+    source["items"][0]["context_intent"] = json!(metadata);
+    for toon in [false, true] {
+        let options = ListOptions {
+            full: true,
+            output_budget: Some("5000".to_owned()),
+            toon,
+            ..Default::default()
+        };
+        let page = apply(source.clone(), &options)?;
+        assert_eq!(page["read_output"]["within_budget"], true);
+        assert_eq!(page["items"][0]["context_intent"], metadata, "toon={toon}");
+    }
+    Ok(())
+}
+
 /// Custom lifecycle classification survives row truncation and disappears when no longer needed.
 #[test]
 fn custom_focus_classification_survives_compaction() {

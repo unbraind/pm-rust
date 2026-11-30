@@ -14,6 +14,8 @@ use std::{
     process::{Command, Output},
 };
 
+#[path = "support/parity_exit.rs"]
+mod parity_exit;
 #[path = "support/published_cli.rs"]
 mod published_cli;
 
@@ -117,7 +119,7 @@ fn compare_outputs(
 ) -> Result<Output, Box<dyn std::error::Error>> {
     let native = native_output(directory, flags, equals_controls)?;
     assert_eq!(
-        native.status.success(),
+        parity_exit::completed(native.status).success(),
         expected_success,
         "native {flags:?}: {}",
         String::from_utf8_lossy(&native.stderr)
@@ -167,6 +169,44 @@ fn published_output(directory: &Path, flags: &[&str]) -> std::io::Result<Output>
     .current_dir(directory)
     .env_remove("PM_PATH")
     .output()
+}
+
+/// Both encodings disclose a terminal intent omission even with no oracle installed.
+#[test]
+fn terminal_triage_receipt_without_oracle() -> TestResult {
+    let directory = fixture_with_oracle(2, 80, None)?;
+    for (budget, json) in [("1", false), ("1", true), ("256", false), ("256", true)] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+        command.args([
+            "list",
+            "--for",
+            "triage",
+            "--token-budget",
+            "100000",
+            "--output-budget",
+            budget,
+        ]);
+        if json {
+            command.arg("--json");
+        }
+        let run = command
+            .current_dir(directory.path())
+            .env_remove("PM_PATH")
+            .output()?;
+        assert_eq!(run.status.code(), Some(2));
+        assert!(run.stderr.is_empty());
+        let receipt: Value = if json {
+            serde_json::from_slice(&run.stdout)?
+        } else {
+            pm_rust::parse_toon(std::str::from_utf8(&run.stdout)?)?
+        };
+        assert_eq!(receipt["output_budget_exceeded"]["omitted_result"], true);
+        assert_eq!(receipt["read_output"]["result_omitted"], true);
+        assert_eq!(receipt["read_output"]["within_budget"], false);
+        assert_eq!(receipt["context_intent"]["intent"], "triage");
+        assert_eq!(receipt["context_intent"]["result_omitted"], true);
+    }
+    Ok(())
 }
 
 /// Combined ceilings bind the uncapped snapshot and accept an unchanged replay.
@@ -1131,7 +1171,7 @@ fn compare_toon(directory: &Path, flags: &[&str], success: bool) -> TestResultVa
         .env_remove("PM_PATH")
         .output()?;
     assert_eq!(
-        native.status.success(),
+        parity_exit::completed(native.status).success(),
         success,
         "{flags:?}: {}",
         String::from_utf8_lossy(&native.stderr)
