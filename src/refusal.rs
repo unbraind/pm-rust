@@ -90,7 +90,7 @@ fn url_schemes(text: &str) -> Vec<UrlScheme> {
 
 /// Recognizes a completed public port or IPv6 authority before a neighboring URL.
 fn public_authority(prefix: &str) -> bool {
-    let authority = url_head(prefix).trim_end_matches([',', ';']);
+    let authority = destination_authority(prefix);
     if authority.starts_with('[') {
         return completed_authority(authority);
     }
@@ -123,8 +123,13 @@ fn url_head(text: &str) -> &str {
     text.split(['/', '\\', '?', '#']).next().unwrap_or_default()
 }
 
+/// Reads a destination authority without its trailing list separators.
+fn destination_authority(text: &str) -> &str {
+    url_head(text).trim_end_matches([',', ';'])
+}
+
 /// Checks the destination of one bounded neighboring URL.
-fn has_network_destination(scheme: &str, following: &str, adjacent: bool) -> bool {
+fn has_network_destination(scheme: &str, following: &str, adjacent: bool, quote: &str) -> bool {
     // These are the network schemes recognized by the identity projection.
     if !["http", "https", "ws", "wss", "ftp"]
         .iter()
@@ -132,14 +137,16 @@ fn has_network_destination(scheme: &str, following: &str, adjacent: bool) -> boo
     {
         return false;
     }
-    let host = |tail: &str| {
+    let host = |tail: &str, standalone: bool| {
         let authority = url_head(tail).trim_end_matches(['\'', '"', ',', ';']);
         completed_authority(authority)
-            || (adjacent && (valid_host_label(authority) || public_authority(authority)))
+            || (standalone && (valid_host_label(authority) || public_authority(authority)))
     };
     let following = before_public_prose(following);
     let first_word = following.split(whitespace).next().unwrap_or_default();
-    if host(first_word) {
+    let quoted =
+        !quote.is_empty() && quote == trailing_quote(first_word.trim_end_matches([',', ';'])).1;
+    if host(first_word, adjacent || quoted) {
         return true;
     }
 
@@ -150,16 +157,25 @@ fn has_network_destination(scheme: &str, following: &str, adjacent: bool) -> boo
         // cannot establish a destination.
         let (username, _) = authority.split_once(':')?;
         (following.as_bytes().get(authority.len()) == Some(&b'/') && !username.starts_with('['))
-            .then(|| following.split(['?', '#']).next()?.rfind('@'))
+            .then(|| {
+                following
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .rfind('@')
+            })
             .flatten()
     });
     separator.is_some_and(|at| {
-        (!following[..at].contains(whitespace) || url_head(first_word).contains(':'))
+        // The renderer requires at least one byte of userinfo before the separator.
+        at > 0
+            && (!following[..at].contains(whitespace) || url_head(first_word).contains(':'))
             && host(
                 following[at + 1..]
                     .split(whitespace)
                     .next()
                     .unwrap_or_default(),
+                adjacent,
             )
     })
 }
@@ -174,15 +190,28 @@ fn separated_public_url(opening_quote: &str, prefix: &str, scheme: &str, followi
     let (unquoted, closing_quote) = trailing_quote(previous);
     let matched = !opening_quote.is_empty() && opening_quote == closing_quote;
     let previous = if matched { unquoted } else { previous };
-    let first = previous.split(whitespace).next().unwrap_or_default();
-    let adjacent = first == previous;
+    let first_token = previous.split(whitespace).next().unwrap_or_default();
+    let adjacent = first_token == previous;
     let quoted_pair = matched && !next_quote.is_empty() && adjacent;
-    let port_or_ipv6 = public_authority(first);
-    let complete_host = completed_authority(url_head(first));
+    // A matching quote can close the first URL before intervening prose.
+    let (unquoted_token, token_quote) = trailing_quote(first_token);
+    let first = if token_quote == opening_quote {
+        unquoted_token
+    } else {
+        first_token
+    };
+    let authority = url_head(first);
+    // An escape for an unmatched quote cannot serve as a path delimiter.
+    if token_quote != opening_quote && authority == unquoted_token && token_quote.starts_with('\\')
+    {
+        return false;
+    }
+    let port_or_ipv6 = public_authority(authority);
+    let complete_host = completed_authority(authority);
     (port_or_ipv6 || complete_host)
         && (quoted_pair
             || (port_or_ipv6 && complete_host && adjacent)
-            || has_network_destination(scheme, following, adjacent))
+            || has_network_destination(scheme, following, adjacent, next_quote))
 }
 
 /// Recognizes the owner's completed-authority boundary before whitespace in free text.
@@ -231,7 +260,7 @@ fn before_public_prose(text: &str) -> &str {
             credential_at = Some(offset);
         } else if whitespace(ch)
             && let Some(at) = credential_at.take()
-            && completed_authority(url_head(&text[at + 1..offset]))
+            && completed_authority(destination_authority(&text[at + 1..offset]))
         {
             return &text[..offset];
         }
@@ -962,11 +991,23 @@ mod tests {
         URL_SCAN_BYTES.with(|bytes| bytes.set(0));
         assert_eq!(redact_token(input), expected);
         let examined = URL_SCAN_BYTES.with(std::cell::Cell::get);
+        assert_url_scan_budget(examined, input.len());
+    }
+
+    /// Reports how far a scan exceeded the three-pass budget.
+    fn assert_url_scan_budget(examined: usize, input_bytes: usize) {
         assert!(
-            examined <= 3 * input.len(),
-            "{examined} bytes scanned for {} bytes of input",
-            input.len()
+            examined <= 3 * input_bytes,
+            "{examined} bytes scanned for {input_bytes} bytes of input"
         );
+    }
+
+    /// A scan may use its entire budget and must report the first byte over it.
+    #[test]
+    #[should_panic(expected = "31 bytes scanned for 10 bytes of input")]
+    fn url_scan_budget_reports_excess_work() {
+        assert_url_scan_budget(30, 10);
+        assert_url_scan_budget(31, 10);
     }
 
     /// Direct SDK refusal details and context keep the same boundaries as CLI recovery.

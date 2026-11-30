@@ -373,6 +373,11 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://[redacted]@two.invalid",
     ),
     (
+        "https://alice:443 words wss://@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    ("wss://@two.invalid", "wss://@two.invalid"),
+    (
         "https://alice:443 words ftp://[bad]?ref@two.invalid",
         "https://[redacted]@two.invalid",
     ),
@@ -407,6 +412,14 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
     (
         "https://intranet:443 then https://user:two words@two.invalid; https://third.invalid",
         "https://intranet:443 then https://[redacted]@two.invalid; https://third.invalid",
+    ),
+    (
+        "https://intranet:443 then https://user:alpha,beta;gamma@two.invalid, contact ops@example.invalid; https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid, contact ops@example.invalid; https://third.invalid/path",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid; contact ops@example.invalid, https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid; contact ops@example.invalid, https://third.invalid/path",
     ),
     (
         "https://intranet:443 then https://user:two/words@two.invalid/path",
@@ -460,6 +473,38 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
     (
         r"https://alice:443 words wss:\\\ref@two.invalid",
         "https://[redacted]@two.invalid",
+    ),
+    (
+        "'https://intranet:443' then https://user:secret@two.invalid",
+        "'https://intranet:443' then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then 'https://service:8443' then https://user:secret@two.invalid",
+        "https://intranet:443 then 'https://service:8443' then https://[redacted]@two.invalid",
+    ),
+    (
+        r#"https://intranet:443 then 'https://service:8443""#,
+        r#"https://intranet:443 then 'https://service:8443""#,
+    ),
+    (
+        r#""https://intranet:443" then FTP://token@two.invalid"#,
+        r#""https://intranet:443" then FTP://[redacted]@two.invalid"#,
+    ),
+    (
+        r#"\\"https://intranet:443\\" then wss://user:two words@two.invalid"#,
+        r#"\\"https://intranet:443\\" then wss://[redacted]@two.invalid"#,
+    ),
+    (
+        r#""https://alice:443' then wss://token@two.invalid"#,
+        r#""https://[redacted]@two.invalid"#,
+    ),
+    (
+        r#""https://alice:443\' then wss://token@two.invalid"#,
+        r#""https://[redacted]@two.invalid"#,
+    ),
+    (
+        r"https://intranet:443/path\' then ftp://token@two.invalid",
+        r"https://intranet:443/path\' then ftp://[redacted]@two.invalid",
     ),
 ];
 
