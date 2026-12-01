@@ -1,6 +1,9 @@
 /** Private, per-invocation signalling for the repository's revert proofs. */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { closeSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const supervisor = fileURLToPath(import.meta.url);
@@ -11,16 +14,47 @@ interface ProofOutput extends SignalHandle, Pick<ChildProcess, 'stdout' | 'stder
   once(event: 'error', callback: (error: Error) => void): unknown;
   once(event: 'close', callback: (status: number | null) => void): unknown;
 }
+type Deadline = { timeoutMs: number; graceMs: number };
+type GuardRequest = ProofSignal | 'finish' | Deadline;
+interface ProofControl {
+  ready: boolean;
+  timedOut: boolean;
+  deadline?: number;
+  send(request: GuardRequest): void;
+}
 
-/** The POSIX supervisor is itself the detached group leader. */
+const controls = new WeakMap<SignalHandle, ProofControl>();
+const timeoutMessage = 'bounded compilation/test timeout';
+
+/** Connect the caller directly to a watchdog inside the proof's detached POSIX group. */
 export function spawnProof(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) {
   if (process.platform === 'win32') {
     return spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
   }
-  const child = spawn(process.execPath, [supervisor, command, ...args], {
-    ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  const child = spawn(process.execPath, [supervisor, 'supervise', command, ...args], {
+    ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc', 'pipe', 'pipe'],
+  });
+  const stdio: readonly (Readable | Writable | null | undefined)[] = child.stdio;
+  const commands = stdio[4];
+  const notices = stdio[5];
+  if (!commands || !('write' in commands) || !notices || !('read' in notices)) {
+    throw new Error('Proof watchdog requires command and notice pipes');
+  }
+  const control: ProofControl = {
+    ready: false,
+    timedOut: false,
+    send(request) { commands.write(JSON.stringify(request) + '\n', () => {}); },
+  };
+  controls.set(child, control);
+  commands.on('error', () => {});
+  createInterface({ input: notices }).on('line', notice => {
+    if (notice === 'ready') control.ready = true;
+    if (notice === 'timeout') control.timedOut = true;
   });
   child.on('message', message => {
+    if (message === 'finished' && (control.deadline === undefined || performance.now() < control.deadline)) {
+      control.send('finish');
+    }
     if (typeof message === 'object' && message && 'spawnError' in message && typeof message.spawnError === 'string') {
       child.emit('error', new Error(message.spawnError));
     }
@@ -33,9 +67,14 @@ export function signalProof(child: SignalHandle, request: ProofSignal | 'timeout
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
     child.kill(request === 'timeout' ? 'SIGTERM' : request);
-  } else if (child.connected) {
-    // Exit can race the send. Its callback consumes a closed-channel error.
-    child.send(request, () => {});
+  } else {
+    const control = controls.get(child);
+    if (control && request !== 'timeout') {
+      control.send(request);
+    } else if (child.connected) {
+      // Exit can race the send. Its callback consumes a closed-channel error.
+      child.send(request, () => {});
+    }
   }
 }
 
@@ -52,6 +91,7 @@ export function collectProof(child: ProofOutput,
     let bytes = 0;
     let error: Error | undefined;
     let escalation: ReturnType<typeof setTimeout> | undefined;
+    const control = controls.get(child);
     /** After a hard stop no more diagnostics can contribute to a proof. */
     const stop = (): void => {
       signalProof(child, 'SIGKILL');
@@ -62,11 +102,25 @@ export function collectProof(child: ProofOutput,
         stderr.destroy();
       }
     };
-    const timer = setTimeout(() => {
-      error ??= new Error('bounded compilation/test timeout');
-      signalProof(child, 'timeout');
-      escalation = setTimeout(stop, graceMs);
-    }, timeoutMs);
+    let timer: ReturnType<typeof setTimeout>;
+    if (control) {
+      control.deadline = performance.now() + timeoutMs;
+      control.send({ timeoutMs, graceMs });
+      timer = setTimeout(() => {
+        // The supervisor cannot launch work until the watchdog is in the group.
+        // If readiness has not arrived, the child handle is sufficient. An
+        // already launched watchdog will also receive the supervisor's EOF.
+        if (control.ready || child.exitCode !== null || child.signalCode !== null) return;
+        error ??= new Error(timeoutMessage);
+        child.kill('SIGKILL');
+      }, timeoutMs + graceMs);
+    } else {
+      timer = setTimeout(() => {
+        error ??= new Error(timeoutMessage);
+        signalProof(child, 'timeout');
+        escalation = setTimeout(stop, graceMs);
+      }, timeoutMs);
+    }
     for (const stream of ['stdout', 'stderr'] as const) {
       streams[stream].setEncoding('utf8').on('data', (chunk: string) => {
         if (bytes > 2_097_152) return;
@@ -83,44 +137,104 @@ export function collectProof(child: ProofOutput,
     child.once('close', status => {
       clearTimeout(timer);
       clearTimeout(escalation);
+      if (control?.timedOut) error ??= new Error(timeoutMessage);
       resolveResult({ status, ...output, error });
     });
   });
 }
 
-/** Forward signals from inside the owned group, keeping it alive while inherited pipes drain. */
+/** Launch the command only after a separate watchdog has joined the same group. */
 function supervise(command: string, args: string[]): void {
-  if (!process.send || process.pid <= 1 || process.platform === 'win32') throw new Error('A POSIX proof supervisor needs a private IPC channel');
-  const work = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-  work.stdout.pipe(process.stdout);
-  work.stderr.pipe(process.stderr);
-  // Keep the leader available for escalation if a descendant ignores the first signal.
   const keepAlive = (): void => {};
   process.on('SIGINT', keepAlive);
   process.on('SIGTERM', keepAlive);
-  const abandon = (): void => { process.kill(-process.pid, 'SIGKILL'); };
+  const abandon = (): void => { process.kill(0, 'SIGKILL'); };
   process.once('disconnect', abandon);
-  let awaitingEscalation = false;
-  process.on('message', request => {
-    if (request === 'timeout') awaitingEscalation = true;
-    const signal = request === 'timeout' ? 'SIGTERM' : request;
-    if (signal === 'SIGINT' || signal === 'SIGTERM' || signal === 'SIGKILL') process.kill(-process.pid, signal);
-  });
-  work.once('error', error => { process.send?.({ spawnError: error.message }); });
-  work.once('close', (status, signal) => {
-    // Descendants that closed both pipes can still be waiting out SIGTERM.
-    if (awaitingEscalation) return;
-    process.off('disconnect', abandon);
-    process.disconnect?.();
-    if (signal !== null) {
-      process.off(signal, keepAlive);
-      process.kill(process.pid, signal);
-    } else {
-      process.exitCode = status === null || status < 0 ? 1 : status;
+  const guard = spawn(process.execPath, [supervisor, 'watchdog'], { stdio: [4, 5, 'inherit', 'ipc'] });
+  closeSync(4);
+  closeSync(5);
+  let released = false;
+  let outcome: { status: number | null; signal: NodeJS.Signals | null } | undefined;
+  guard.on('message', message => {
+    if (message === 'ready') {
+      const work = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      work.stdout.pipe(process.stdout);
+      work.stderr.pipe(process.stderr);
+      work.once('error', error => { process.send?.({ spawnError: error.message }, () => {}); });
+      work.once('close', (status, signal) => {
+        outcome = { status, signal };
+        process.send?.('finished', () => {});
+      });
+    } else if (message === 'finish' && outcome) {
+      const { status, signal } = outcome;
+      released = true;
+      // Flush the forwarded diagnostics before exiting. Keep the watchdog
+      // connected until then, including when a diagnostic pipe is backlogged.
+      void Promise.all([process.stdout, process.stderr].map(stream =>
+        new Promise<void>(done => stream.write('', () => done())))).then(() => {
+        process.exitCode = status === null || status < 0 ? 1 : status;
+        if (signal !== null) {
+          process.off(signal, keepAlive);
+          process.kill(process.pid, signal);
+        }
+        process.exit();
+      });
     }
   });
+  guard.once('error', error => {
+    process.send?.({ spawnError: error.message }, () => process.exit(1));
+  });
+  guard.once('exit', () => { if (!released) abandon(); });
+}
+
+/** Issue signals from inside the group without depending on the supervisor's event loop. */
+function watchdog(): void {
+  const keepAlive = (): void => {};
+  process.on('SIGINT', keepAlive);
+  process.on('SIGTERM', keepAlive);
+  const hardStop = (): void => { process.kill(0, 'SIGKILL'); };
+  /** Losing the caller's notice pipe must never prevent group cleanup. */
+  const notify = (notice: string): void => {
+    try { writeSync(1, notice + '\n'); }
+    catch { hardStop(); }
+  };
+  let finished = false;
+  let timedOut = false;
+  let deadline = Infinity;
+  const expire = (): void => {
+    if (timedOut) return;
+    timedOut = true;
+    notify('timeout');
+    process.kill(0, 'SIGTERM');
+  };
+  process.once('disconnect', () => {
+    if (finished) process.exit(0);
+    hardStop();
+  });
+  const requests = createInterface({ input: process.stdin });
+  requests.once('close', hardStop);
+  requests.on('line', line => {
+    const request = JSON.parse(line) as GuardRequest;
+    if (typeof request === 'object') {
+      deadline = performance.now() + request.timeoutMs;
+      setTimeout(expire, request.timeoutMs);
+      setTimeout(() => { expire(); hardStop(); }, request.timeoutMs + request.graceMs);
+    } else if (request === 'finish') {
+      if (performance.now() >= deadline) expire();
+      if (!timedOut) {
+        finished = true;
+        process.send?.('finish', () => {});
+      }
+    } else if (request === 'SIGINT' || request === 'SIGTERM' || request === 'SIGKILL') {
+      process.kill(0, request);
+    }
+  });
+  notify('ready');
+  process.send?.('ready', () => {});
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === supervisor) {
-  supervise(process.argv[2], process.argv.slice(3));
+  if (!process.send || process.pid <= 1 || process.platform === 'win32') throw new Error('A POSIX proof needs a private IPC channel');
+  if (process.argv[2] === 'watchdog') watchdog();
+  else if (process.argv[2] === 'supervise') supervise(process.argv[3], process.argv.slice(4));
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -111,6 +111,87 @@ test('proof output keeps a completed failure distinct from an unlaunchable comma
   assert.match(missing.error.message, /ENOENT|not found/i);
   assert.equal(missing.stdout, '');
 });
+
+test('a signalled command cannot report success even when the runtime ignores its signal', { skip: process.platform === 'win32' }, async () => {
+  for (const signal of ['PIPE', 'TERM']) {
+    const result = await collectProof(spawnProof('/bin/sh', ['-c', `kill -${signal} $$`],
+      { cwd: process.cwd(), env: {} }));
+    assert.equal(result.error, undefined);
+    assert.notEqual(result.status, 0, signal);
+  }
+});
+
+for (const scenario of [
+  'supervisor stalled at deadline', 'caller stalled at deadline',
+  'supervisor stalled during explicit cleanup', 'supervisor stalled with a broken notice pipe',
+] as const) {
+  test(`hard stop cleans the proof tree with the ${scenario}`, { skip: process.platform === 'win32', timeout: 15000 }, async () => {
+    const stalledCaller = scenario.startsWith('caller');
+    const explicit = scenario.endsWith('cleanup');
+    const brokenNotice = scenario.endsWith('notice pipe');
+    const root = mkdtempSync(join(tmpdir(), 'proof-stall-'));
+    const server = createServer();
+    const socketPath = join(root, 'witness');
+    let witnessSocket: Socket | undefined;
+    try {
+      server.listen(socketPath);
+      await once(server, 'listening');
+      const connected = new Promise<Socket>(resolve => server.once('connection', resolve));
+      const witness = `const socket = require('node:net').connect(${JSON.stringify(socketPath)});
+        process.on('SIGTERM', () => {});
+        socket.on('data', () => process.exit(0));
+        setTimeout(() => socket.end('expired'), 8000);`;
+      const program = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(witness)}], {stdio:'ignore'});
+        ${stalledCaller ? "process.on('SIGTERM', () => {});" : ''}
+        const check = setInterval(() => {
+          if (require('node:fs').existsSync('finish')) {
+            clearInterval(check);
+            setTimeout(() => { require('node:fs').writeFileSync('exited', ''); process.exit(0); }, 120);
+          }
+        }, 10);`;
+      const child = spawnProof(process.execPath, ['-e', program], { cwd: root, env: {} });
+      try {
+        const stdio: readonly (NodeJS.ReadableStream | NodeJS.WritableStream | null | undefined)[] = child.stdio;
+        const notices = stdio[5];
+        const guardReady = brokenNotice && notices ? once(notices, 'data') : undefined;
+        witnessSocket = await Promise.race([connected, once(child, 'close').then(() => {
+          throw new Error('proof exited before its descendant connected');
+        })]);
+        let observed = '';
+        witnessSocket.setEncoding('utf8').on('data', (chunk: string) => { observed += chunk; });
+        const closed = once(witnessSocket, 'close');
+        if (!stalledCaller) assert.ok(child.kill('SIGSTOP'));
+        if (brokenNotice) {
+          assert.ok(notices && 'destroy' in notices && typeof notices.destroy === 'function');
+          assert.equal(String((await guardReady)?.[0]), 'ready\n');
+          notices.destroy();
+        }
+        const result = collectProof(child, explicit ? 5000 : 25, stalledCaller ? 1000 : 50);
+        if (explicit) signalProof(child, 'SIGKILL');
+        if (stalledCaller) {
+          writeFileSync(join(root, 'finish'), '');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1350);
+          assert.ok(existsSync(join(root, 'exited')), 'the command must exit during the caller stall');
+        }
+        const outcome = await Promise.race([
+          Promise.all([result, closed]).then(([finished]) => finished),
+          delay(1700).then(() => undefined),
+        ]);
+        assert.ok(outcome, 'proof and descendant did not both terminate without resuming the stalled process');
+        assert.equal(outcome.error?.message, explicit || brokenNotice ? undefined : 'bounded compilation/test timeout');
+        assert.equal(child.signalCode, 'SIGKILL');
+        assert.equal(observed, '');
+      } finally {
+        witnessSocket?.end('stop');
+        if (child.exitCode === null && child.signalCode === null) {
+          if (!stalledCaller) child.kill('SIGCONT');
+          signalProof(child, 'SIGKILL');
+          if (child.connected) child.disconnect();
+        }
+      }
+    } finally { server.close(); rmSync(root, { recursive: true, force: true }); }
+  });
+}
 
 for (const pipes of ['inherited', 'closed'] as const) {
   test(`timeout reaches a live descendant with ${pipes} diagnostic pipes`, { skip: process.platform === 'win32', timeout: 15000 }, async () => {
