@@ -583,5 +583,17 @@ including an escaped quote, keeps the surrounding userinfo private.
 Neighbor lookahead stops at the next list entry, so it can read whitespace-bearing
 userinfo without revisiting the entire list.
 
+## Encoded separators inside one URL (2026-12-01)
+
+An encoded `%40` inside a password does not end the credential when the same URL
+reaches a raw `@`. For `https://u:prefix%40sensitive-secret://tail@host.invalid`,
+the whole userinfo is masked as `https://[redacted]@host.invalid` instead of
+ending the span at the encoded separator. The credential candidate extends past
+an unseparated nested scheme only as far as the next separated scheme, and only
+when a raw `@` exists, so encoded URL lists keep the bounded scanning budget.
+Without such an `@` the encoded end still applies:
+`https://user:fictional-key%40one.invalid,https://token@two.invalid` keeps its
+encoded host visible in the shared corpus.
+
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)

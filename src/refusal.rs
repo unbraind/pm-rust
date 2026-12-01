@@ -317,6 +317,11 @@ fn encoded_userinfo_end(authority: &str) -> Option<usize> {
     userinfo.contains(':').then_some(userinfo.len())
 }
 
+/// Recognizes an authority that ends at the separator of a nested scheme.
+fn nested_scheme_separator(candidate: &str, boundary: usize) -> bool {
+    candidate[boundary..].starts_with("//") && candidate[..boundary].ends_with(':')
+}
+
 /// Finds userinfo in every URL, allowing slash-bearing passwords under the GH-1707 rule.
 fn userinfos(text: &str) -> Vec<(usize, usize)> {
     let schemes = url_schemes(text);
@@ -339,32 +344,46 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         if let Some(next) = schemes.get(index + 1)
             && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
-            // A slash in the next scheme closes this already established authority.
-            && !(text.as_bytes()[next.colon + 1] == b'/' && encoded_userinfo_end(authority).is_some())
         {
-            // Only look as far as the next separated scheme. Unseparated
-            // schemes can occur inside the following URL's password.
-            let next_start = next.authority;
-            while boundaries.next_if(|offset| *offset < next_start).is_some() {}
-            let end = boundaries.peek().copied().unwrap_or(text.len());
-            let opening_quote = trailing_quote(&text[..scheme.start]).1;
-            if !separated_public_url(
-                opening_quote,
-                prefix,
-                &text[next.start..next.colon],
-                &text[next_start..end],
-            ) {
-                while at_signs.next_if(|offset| *offset < next_start).is_some() {}
-                if let Some(&at) = at_signs.peek() {
-                    if public_prose_before_at(prefix, at - start) {
-                        continue;
+            if text.as_bytes()[next.colon + 1] == b'/' && encoded_userinfo_end(authority).is_some()
+            {
+                // A slash in a separated scheme closes this already established
+                // authority. An unseparated one instead continues a password
+                // whose encoded separator can reach a raw @: look only as far as
+                // the next separated scheme, and only when such an @ exists, so
+                // encoded URL lists keep their bounded scanning budget.
+                if !trailing_quote(prefix).0.ends_with(url_separator) {
+                    while at_signs.next_if(|offset| *offset < next.start).is_some() {}
+                    while boundaries.next_if(|offset| *offset < next.start).is_some() {}
+                    if at_signs.peek().is_some() {
+                        stop = boundaries.peek().copied().unwrap_or(text.len());
                     }
-                    // The qualifying @ and the schemes before it are visited
-                    // by forward cursors, even if the span ends before it.
-                    while schemes.get(after_at).is_some_and(|next| next.start <= at) {
-                        after_at += 1;
+                }
+            } else {
+                // Only look as far as the next separated scheme. Unseparated
+                // schemes can occur inside the following URL's password.
+                let next_start = next.authority;
+                while boundaries.next_if(|offset| *offset < next_start).is_some() {}
+                let end = boundaries.peek().copied().unwrap_or(text.len());
+                let opening_quote = trailing_quote(&text[..scheme.start]).1;
+                if !separated_public_url(
+                    opening_quote,
+                    prefix,
+                    &text[next.start..next.colon],
+                    &text[next_start..end],
+                ) {
+                    while at_signs.next_if(|offset| *offset < next_start).is_some() {}
+                    if let Some(&at) = at_signs.peek() {
+                        if public_prose_before_at(prefix, at - start) {
+                            continue;
+                        }
+                        // The qualifying @ and the schemes before it are visited
+                        // by forward cursors, even if the span ends before it.
+                        while schemes.get(after_at).is_some_and(|next| next.start <= at) {
+                            after_at += 1;
+                        }
+                        stop = schemes.get(after_at).map_or(text.len(), |next| next.start);
                     }
-                    stop = schemes.get(after_at).map_or(text.len(), |next| next.start);
                 }
             }
         }
@@ -382,6 +401,14 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         let before_slash = &candidate[..candidate.find('/').unwrap_or(candidate.len())];
         let end = authority
             .rfind('@')
+            .or_else(|| {
+                // A raw @ beyond the separator of a nested scheme closes the
+                // userinfo and outranks an encoded separator inside the
+                // password; the encoded end applies only without such an @.
+                nested_scheme_separator(candidate, boundary)
+                    .then(|| candidate.rfind('@'))
+                    .flatten()
+            })
             .or_else(|| encoded_userinfo_end(authority))
             .or_else(|| {
                 before_slash
