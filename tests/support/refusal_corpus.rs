@@ -469,6 +469,18 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://u:prefix%40sensitive-secret://tail@host.invalid",
         "https://[redacted]@host.invalid",
     ),
+    (
+        "https://u:pa%40sens://tail@host.invalid,https://u2:secret2@two.invalid",
+        "https://[redacted]@host.invalid,https://[redacted]@two.invalid",
+    ),
+    (
+        "https://u:pa%40sens://tail",
+        "https://[redacted]%40sens://tail",
+    ),
+    (
+        "https://token@one.invalid https://u:pa%40sens://tail",
+        "https://[redacted]@one.invalid https://[redacted]%40sens://tail",
+    ),
     ("123://public.invalid", "123://public.invalid"),
     (
         r"https://intranet:443 wss:\\\\user:two words@two.invalid",
