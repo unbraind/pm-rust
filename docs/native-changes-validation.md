@@ -67,6 +67,12 @@ exclusive resume, prefix integrity, cancellation before checkpoint admission,
 canonical field projection, duplicate-event admission, delayed-reply correlation
 and UTF-8 filename admission. The fixed checkout is never modified by that harness.
 
+On POSIX, the runner requests termination over a private channel to its detached
+group leader. The leader can signal its own group while descendants hold the
+diagnostic pipes open. A timeout sends SIGTERM and allows five seconds before
+SIGKILL. Exiting the proof severs the channel, so later cleanup cannot reach a
+reused group ID. Windows signals the spawned command through its child handle.
+
 ```sh
 cargo +1.90.0 test --locked --lib changes::tests -- --test-threads=2
 cargo +1.90.0 test --locked --test changes_contract -- --test-threads=2

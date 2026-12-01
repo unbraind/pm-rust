@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { argument, authoritative, relationshipRoots } from './context-real-helpers.mts';
+import { signalProof, spawnProof } from './native-adapter-proof-process.mts';
 import { measure } from './latency-measure.mts';
 import { measureRuntimes } from './bench-schedule.mts';
 import { benchmarkOracleVersion } from './bench-oracle-version.mts';
@@ -27,11 +28,21 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       writeFileSync(script, readFileSync(new URL('./perf-revert-proof.mts', import.meta.url)));
       const cargo = join(root, 'bin/cargo');
       const cargoProgram = join(root, 'cargo.mjs');
-      writeFileSync(cargoProgram, "import { renameSync, writeFileSync } from 'node:fs';\nwriteFileSync('ready.stage', String(process.pid));\nrenameSync('ready.stage', 'ready');\nsetInterval(() => {}, 1000);\n");
+      // Preload the interrupt listener only in the selected process. It never publishes its PID.
+      const interrupt = join(root, 'interrupt.mjs');
+      writeFileSync(interrupt, `import { existsSync } from 'node:fs';
+const poll = setInterval(() => {
+  if (existsSync('interrupt')) { clearInterval(poll); process.kill(process.pid, '${signal}'); }
+}, 10);
+poll.unref();
+`);
+      const cargoImports = delivery === 'cargo only' ? "import './interrupt.mjs';\n" : '';
+      writeFileSync(cargoProgram, cargoImports + "import { writeFileSync } from 'node:fs';\nwriteFileSync('ready', '');\nsetTimeout(() => process.exit(1), 12000);\n");
       writeFileSync(cargo, '#!/bin/sh\nexec "$PM_PROOF_NODE" "$PM_PROOF_CHILD"\n');
       chmodSync(cargo, 0o755);
-      const child = spawn(process.execPath, [script], {
-        cwd: root, detached: true, stdio: 'ignore',
+      const args = delivery === 'parent only' ? ['--import', pathToFileURL(interrupt).href, script] : [script];
+      const child = spawnProof(process.execPath, args, {
+        cwd: root,
         env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
           PM_PROOF_NODE: process.execPath, PM_PROOF_CHILD: cargoProgram },
       });
@@ -42,24 +53,15 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       try {
         for (let attempt = 0; !existsSync(join(root, 'ready')) && attempt < 500; attempt++) await setTimeout(10);
         assert.ok(existsSync(join(root, 'ready')), 'cargo never reached the rewritten-source phase');
-        const rawPid = readFileSync(join(root, 'ready'), 'utf8');
-        assert.match(rawPid, /^[1-9][0-9]*$/);
-        const cargoPid = Number(rawPid);
-        assert.ok(Number.isSafeInteger(cargoPid) && cargoPid > 1, 'cargo PID must identify an ordinary child process');
         for (const [name, bytes] of originals) assert.notEqual(readFileSync(join(root, `src/${name}.rs`), 'utf8'), bytes);
-        assert.ok(child.pid && child.pid > 1);
-        const target = delivery === 'process group' ? -child.pid : delivery === 'parent only' ? child.pid :
-          cargoPid;
-        process.kill(target, signal);
+        if (delivery === 'process group') signalProof(child, signal);
+        else writeFileSync(join(root, 'interrupt'), '');
         const result = await completed;
         for (const [name, bytes] of originals) assert.equal(readFileSync(join(root, `src/${name}.rs`), 'utf8'), bytes);
         assert.deepEqual(result, { code: signal === 'SIGINT' ? 130 : 143, signal: null });
       } finally {
-        if (child.pid) {
-          try { process.kill(-child.pid, 'SIGKILL'); } catch { /* The process group already exited. */ }
-        }
-        await completed;
-        rmSync(root, { recursive: true, force: true });
+        signalProof(child, 'SIGKILL');
+        try { await completed; } finally { rmSync(root, { recursive: true, force: true }); }
       }
     });
   }
