@@ -69,9 +69,11 @@ and UTF-8 filename admission. The fixed checkout is never modified by that harne
 
 On POSIX, the runner requests termination over a private channel to its detached
 group leader. The leader can signal its own group while descendants hold the
-diagnostic pipes open. A timeout sends SIGTERM and allows five seconds before
-SIGKILL. Exiting the proof severs the channel, so later cleanup cannot reach a
-reused group ID. Windows signals the spawned command through its child handle.
+diagnostic pipes open. On timeout it sends SIGTERM and stays in the group
+for five seconds until SIGKILL, even if the command exits and descendants have
+closed their diagnostic pipes. When the supervisor exits, the channel closes
+and later cleanup cannot reach a reused group ID. Windows signals the spawned
+command through its child handle.
 
 ```sh
 cargo +1.90.0 test --locked --lib changes::tests -- --test-threads=2

@@ -74,13 +74,14 @@ test('timeout escalates only while the original proof is live', async () => {
     const result = collectProof(child, 1, 15);
     await terminated;
     const target = process.platform === 'win32' ? 'child' : 'group';
-    assert.deepEqual(attempts, [`proof:${target}:SIGTERM`]);
+    const graceful = process.platform === 'win32' ? 'SIGTERM' : 'timeout';
+    assert.deepEqual(attempts, [`proof:${target}:${graceful}`]);
     if (exitsAfterTerm) { replace(); child.signalCode = 'SIGTERM'; }
     await delay(25);
     child.emit('close', null);
     assert.equal((await result).error?.message, 'bounded compilation/test timeout');
-    assert.deepEqual(attempts, exitsAfterTerm ? [`proof:${target}:SIGTERM`]
-      : [`proof:${target}:SIGTERM`, `proof:${target}:SIGKILL`]);
+    assert.deepEqual(attempts, exitsAfterTerm ? [`proof:${target}:${graceful}`]
+      : [`proof:${target}:${graceful}`, `proof:${target}:SIGKILL`]);
   }
 });
 
@@ -111,35 +112,41 @@ test('proof output keeps a completed failure distinct from an unlaunchable comma
   assert.equal(missing.stdout, '');
 });
 
-test('timeout reaches a live descendant after its command exits', { skip: process.platform === 'win32', timeout: 15000 }, async () => {
-  const root = mkdtempSync(join(tmpdir(), 'proof-descendant-'));
-  const server = createServer();
-  const socketPath = join(root, 'witness');
-  try {
-    server.listen(socketPath);
-    await once(server, 'listening');
-    const connected = new Promise<Socket>(resolve => server.once('connection', resolve));
-    // This independent connection closes when the descendant dies, even if the supervisor died earlier.
-    const descendant = `process.stdin.resume().once('end', () => {
-      const socket = require('node:net').connect(${JSON.stringify(socketPath)});
-      process.on('SIGTERM', () => socket.write('term'));
-      setTimeout(() => socket.end('expired'), 7000);
-    });`;
-    const program = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}],
-      {stdio:['pipe','inherit','inherit']}); process.exit(0);`;
-    const child = spawnProof(process.execPath, ['-e', program], { cwd: root, env: {} });
+for (const pipes of ['inherited', 'closed'] as const) {
+  test(`timeout reaches a live descendant with ${pipes} diagnostic pipes`, { skip: process.platform === 'win32', timeout: 15000 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'proof-descendant-'));
+    const server = createServer();
+    const socketPath = join(root, 'witness');
     try {
-      const socket = await Promise.race([connected, once(child, 'close').then(() => {
-        throw new Error('proof exited before its descendant connected');
-      })]);
-      let observed = '';
-      socket.setEncoding('utf8').on('data', (chunk: string) => { observed += chunk; });
-      const closed = once(socket, 'close');
-      const result = await collectProof(child, 25, 250);
-      await closed;
-      assert.equal(result.error?.message, 'bounded compilation/test timeout');
-      assert.equal(observed, 'term');
-      assert.equal(child.signalCode, 'SIGKILL');
-    } finally { signalProof(child, 'SIGKILL'); }
-  } finally { server.close(); rmSync(root, { recursive: true, force: true }); }
-});
+      server.listen(socketPath);
+      await once(server, 'listening');
+      const connected = new Promise<Socket>(resolve => server.once('connection', resolve));
+      // This independent connection closes when the descendant dies, even if the supervisor died earlier.
+      const witness = `const socket = require('node:net').connect(${JSON.stringify(socketPath)});
+        process.on('SIGTERM', () => socket.write('term'));
+        setTimeout(() => socket.end('expired'), 7000);`;
+      // With inherited pipes the command exits before the timeout. With closed pipes it exits on TERM.
+      const descendant = pipes === 'inherited' ? `process.stdin.resume().once('end', () => { ${witness} });` : witness;
+      const stdio = pipes === 'inherited' ? ['pipe', 'inherit', 'inherit'] : 'ignore';
+      const program = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}],
+        {stdio:${JSON.stringify(stdio)}}); ${pipes === 'inherited' ? 'process.exit(0);' : ''}`;
+      const child = spawnProof(process.execPath, ['-e', program], { cwd: root, env: {} });
+      try {
+        const socket = await Promise.race([connected, once(child, 'close').then(() => {
+          throw new Error('proof exited before its descendant connected');
+        })]);
+        let observed = '';
+        socket.setEncoding('utf8').on('data', (chunk: string) => { observed += chunk; });
+        const closed = once(socket, 'close');
+        const result = collectProof(child, 25, 250);
+        await closed;
+        assert.equal(observed, 'term');
+        assert.equal((await result).error?.message, 'bounded compilation/test timeout');
+        assert.equal(child.signalCode, 'SIGKILL');
+      } finally {
+        // Disconnect also releases the tree when the group-signal behavior itself is under test.
+        if (child.connected) child.disconnect();
+      }
+    } finally { server.close(); rmSync(root, { recursive: true, force: true }); }
+  });
+}

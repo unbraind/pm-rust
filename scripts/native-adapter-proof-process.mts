@@ -29,13 +29,13 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
 }
 
 /** A disconnected channel cannot deliver to a later occupant of the same PID. */
-export function signalProof(child: SignalHandle, signal: ProofSignal): void {
+export function signalProof(child: SignalHandle, request: ProofSignal | 'timeout'): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
-    child.kill(signal);
+    child.kill(request === 'timeout' ? 'SIGTERM' : request);
   } else if (child.connected) {
     // Exit can race the send. Its callback consumes a closed-channel error.
-    child.send(signal, () => {});
+    child.send(request, () => {});
   }
 }
 
@@ -64,7 +64,7 @@ export function collectProof(child: ProofOutput,
     };
     const timer = setTimeout(() => {
       error ??= new Error('bounded compilation/test timeout');
-      signalProof(child, 'SIGTERM');
+      signalProof(child, 'timeout');
       escalation = setTimeout(stop, graceMs);
     }, timeoutMs);
     for (const stream of ['stdout', 'stderr'] as const) {
@@ -100,11 +100,16 @@ function supervise(command: string, args: string[]): void {
   process.on('SIGTERM', keepAlive);
   const abandon = (): void => { process.kill(-process.pid, 'SIGKILL'); };
   process.once('disconnect', abandon);
-  process.on('message', signal => {
+  let awaitingEscalation = false;
+  process.on('message', request => {
+    if (request === 'timeout') awaitingEscalation = true;
+    const signal = request === 'timeout' ? 'SIGTERM' : request;
     if (signal === 'SIGINT' || signal === 'SIGTERM' || signal === 'SIGKILL') process.kill(-process.pid, signal);
   });
   work.once('error', error => { process.send?.({ spawnError: error.message }); });
   work.once('close', (status, signal) => {
+    // Descendants that closed both pipes can still be waiting out SIGTERM.
+    if (awaitingEscalation) return;
     process.off('disconnect', abandon);
     process.disconnect?.();
     if (signal !== null) {
