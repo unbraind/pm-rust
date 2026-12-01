@@ -7,13 +7,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#209","github_author:unbraind"
 created_at: "2026-11-29T16:05:03Z"
-updated_at: "2026-12-01T00:49:18.781Z"
+updated_at: "2026-12-01T01:52:55.923Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #209. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #209. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #209. Required fields can be filled after triage.
-comments[9]{created_at,author,text}:
+comments[11]{created_at,author,text}:
   "2026-11-30T23:54:13.828Z",codex-agent,"Confirmed both direct group-ID sends are still present on main after PR 210. Reproduce late signal attempts with a recording process double, then verify interrupt delivery and timeout cleanup with targeted tests."
   "2026-11-30T23:55:06.751Z",codex-agent,"On main 98cc08a a recording process double executed the existing runner callbacks: owned SIGTERM, then three SIGKILL attempts against the simulated replacement (escalation, buffered diagnostic overflow, close). The fixture's original interrupt and finally blocks made two replacement attempts. Both zero-attempt assertions failed, with no OS signals. Use a private control channel so only the live POSIX group leader addresses its own group; remove the persisted cargo PID from the fixture."
   "2026-12-01T00:04:32.965Z",codex-agent,"Six isolated behavioral reverts failed their expected assertions: missing exitCode guard (2 failures), missing signalCode guard (2), accepting a disconnected supervisor (1), replacing private IPC with a numeric PID lookup during delivery (1), omitting escalation (1), and targeting only the exited command instead of its live group (1). In the last case the independent descendant connection reported expiry. Restoring the implementation passed all six tests."
@@ -23,16 +23,84 @@ comments[9]{created_at,author,text}:
   "2026-12-01T00:39:59.921Z",codex-agent,"Seven isolated ownership reverts on the revised source failed the named assertions. Numeric-exit and signal-exit guards failed two tests each; missing disconnect guard, numeric delivery and lost escalation each failed one. Signalling only the expired command failed both live-tree controls. Releasing the supervisor at pipe close failed the independent closed-pipe control with termexpired instead of term. Restored source passed 8/8. Disposable replay also confirmed the pinned importer leaves the assignee deferral absent after claim/release, and structured updates treat deferred_fields as read-only."
   "2026-12-01T00:46:52.646Z",codex-agent,"PR https://github.com/unbraind/pm-rust/pull/220. The closed-pipe control covers review threads PRRT_kwDOTwgMRs69zoL7 and PRRT_kwDOTwgMRs69zps5. First-head CI https://github.com/unbraind/pm-rust/actions/runs/46545403397 and CodeQL https://github.com/unbraind/pm-rust/actions/runs/46545402847 belong to 7b0a3e9. The follow-up head has its own checks at https://github.com/unbraind/pm-rust/pull/220/checks. Thread PRRT_kwDOTwgMRs69zps7 concerns importer creation deferral metadata: the repository-pinned claim resolves the assignee deferral, release removes the assignment, and re-import preserves that lifecycle result."
   "2026-12-01T00:48:56.162Z",codex-agent,"Final targeted gates for the closed-pipe fix: all eight proof-process tests passed independently on Node and Bun 1.4.5, including both live descendants. The pinned linked runs passed Rust harness_contract 3/3, Node 35/36 and Bun 33/36. Only existing benchmark deadlines failed in the latter two: paired binaries on Node, plus command selections and invalid profiles on Bun. The paired benchmark also timed out on untouched main. A separate concurrent Rust invocation hit the paired benchmark timeout and could not relaunch its executable in two tests. The pinned linked Rust invocation subsequently passed all three. TypeScript, ESLint and formatting passed. Clippy had passed against the same Rust sources. No thresholds changed."
-files[5]{path,scope}:
-  scripts/harness.test.mts,project
-  scripts/native-adapter-changes-revert.mts,project
-  scripts/native-adapter-proof-process.mts,project
-  scripts/native-adapter-proof-process.test.mts,project
-  tests/harness_contract.rs,project
-tests[3]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},env_set{PM_SENTRY_DISABLED,PM_TELEMETRY_DISABLED}}:
-  node --test --test-concurrency=1 scripts/harness.test.mts scripts/native-adapter-proof-process.test.mts,project,900,codex-agent,"2026-12-01T00:05:55.492Z",local_mutation,fix/proof-cleanup-after-leader-exit,"1","1"
-  bun test --max-concurrency=1 scripts/harness.test.mts scripts/native-adapter-proof-process.test.mts,project,900,codex-agent,"2026-12-01T00:05:55.492Z",local_mutation,fix/proof-cleanup-after-leader-exit,"1","1"
-  cargo +1.90.0 test -j 2 --locked --test harness_contract -- --test-threads=1,project,900,codex-agent,"2026-12-01T00:05:55.492Z",local_mutation,fix/proof-cleanup-after-leader-exit,"1","1"
+  "2026-12-01T01:51:14.083Z",codex-agent,"Round 1, PRRT_kwDOTwgMRs69zps7. Materialized tracker records must match their append-only histories. The pinned CLI prunes resolved creation deferrals on mutation. The first claim adds assignee and resolves its creation deferral. Release removes the assignment, so the open item has no assignee and retains the other three creation deferrals. The unclaimed #219 import retains all four. Confirmed both records with pinned strict history verification and reproduced 4 to 3 to 3 in a disposable non-git copy of main. As an adversarial control, restoring the proposed assignee row and count in a disposable copy of the PR item failed strict verification with current_item_hash_mismatch. The canonical item and its history already agree. Any policy to defer assignee again on release belongs to the published tracker CLI lifecycle."
+  "2026-12-01T01:52:40.556Z",codex-agent,"Round 1 gates: both linked strict history checks passed. In protected disposable copies, restoring the assignee row on #209 or removing it on unclaimed #219 independently failed the same verifier with exit 1 and current_item_hash_mismatch. The checks compare the complete materialized item with the latest history hash, covering all persisted deferral rows and other fields. Named Node tests passed 36/36. Bun 1.4.5 passed 35/36, with only the paired-binary case reaching the existing five-second deadline already reproduced on main. TypeScript, ESLint and Rust formatting passed. The previous Rust harness passed 3/3 through the pinned CLI and carries the same source. Only tracker evidence changed this round."
+files[8]:
+  - path: .agents/pm/history/pm-rust-github-209f88df620c-209.jsonl
+    scope: project
+    note: Records the assignee deferral resolution and later release
+  - path: .agents/pm/issues/pm-rust-github-209f88df620c-209.toon
+    scope: project
+    note: Claimed and released item verified against its history
+  - path: .agents/pm/issues/pm-rust-github-209f88df620c-219.toon
+    scope: project
+    note: Untouched imported creation-deferral control
+  - path: scripts/harness.test.mts
+    scope: project
+  - path: scripts/native-adapter-changes-revert.mts
+    scope: project
+  - path: scripts/native-adapter-proof-process.mts
+    scope: project
+  - path: scripts/native-adapter-proof-process.test.mts
+    scope: project
+  - path: tests/harness_contract.rs
+    scope: project
+tests[5]:
+  - command: node --test --test-concurrency=1 scripts/harness.test.mts scripts/native-adapter-proof-process.test.mts
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T00:05:55.492Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: bun test --max-concurrency=1 scripts/harness.test.mts scripts/native-adapter-proof-process.test.mts
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T00:05:55.492Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: cargo +1.90.0 test -j 2 --locked --test harness_contract -- --test-threads=1
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T00:05:55.492Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: npx --no-install pm history pm-rust-github-209f88df620c-209 --verify --strict-exit --json
+    scope: project
+    pm_context_mode: tracker
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T01:52:13.629Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: npx --no-install pm history pm-rust-github-209f88df620c-219 --verify --strict-exit --json
+    scope: project
+    pm_context_mode: tracker
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T01:52:13.629Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
 docs[2]{path,scope}:
   docs/NATIVE_HOT_PATHS.md,project
   docs/native-changes-validation.md,project
