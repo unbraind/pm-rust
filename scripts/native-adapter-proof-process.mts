@@ -19,6 +19,8 @@ type GuardRequest = ProofSignal | 'finish' | Deadline;
 interface ProofControl {
   ready: boolean;
   timedOut: boolean;
+  noticeLost: boolean;
+  stopRequested: boolean;
   deadline?: number;
   send(request: GuardRequest): void;
 }
@@ -43,6 +45,8 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
   const control: ProofControl = {
     ready: false,
     timedOut: false,
+    noticeLost: false,
+    stopRequested: false,
     send(request) { commands.write(JSON.stringify(request) + '\n', () => {}); },
   };
   controls.set(child, control);
@@ -50,6 +54,10 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
   createInterface({ input: notices }).on('line', notice => {
     if (notice === 'ready') control.ready = true;
     if (notice === 'timeout') control.timedOut = true;
+  });
+  // Bun reports a deliberately destroyed pipe as ended as well as closed.
+  notices.once('close', () => {
+    control.noticeLost = !notices.readableEnded || (child.exitCode === null && child.signalCode === null);
   });
   child.on('message', message => {
     if (message === 'finished' && (control.deadline === undefined || performance.now() < control.deadline)) {
@@ -63,13 +71,14 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
 }
 
 /** A disconnected channel cannot deliver to a later occupant of the same PID. */
-export function signalProof(child: SignalHandle, request: ProofSignal | 'timeout'): void {
+export function signalProof(child: SignalHandle, request: ProofSignal): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
-    child.kill(request === 'timeout' ? 'SIGTERM' : request);
+    child.kill(request);
   } else {
     const control = controls.get(child);
-    if (control && request !== 'timeout') {
+    if (control) {
+      if (request === 'SIGKILL') control.stopRequested = true;
       control.send(request);
     } else if (child.connected) {
       // Exit can race the send. Its callback consumes a closed-channel error.
@@ -117,7 +126,7 @@ export function collectProof(child: ProofOutput,
     } else {
       timer = setTimeout(() => {
         error ??= new Error(timeoutMessage);
-        signalProof(child, 'timeout');
+        signalProof(child, 'SIGTERM');
         escalation = setTimeout(stop, graceMs);
       }, timeoutMs);
     }
@@ -137,7 +146,12 @@ export function collectProof(child: ProofOutput,
     child.once('close', status => {
       clearTimeout(timer);
       clearTimeout(escalation);
-      if (control?.timedOut) error ??= new Error(timeoutMessage);
+      // The watchdog kills its group if its notice is lost. For that path the
+      // caller still has the deadline, final signal and its own stop requests.
+      if (control?.timedOut || (control?.noticeLost && !control.stopRequested && child.signalCode === 'SIGKILL' &&
+        control.deadline !== undefined && performance.now() >= control.deadline)) {
+        error ??= new Error(timeoutMessage);
+      }
       resolveResult({ status, ...output, error });
     });
   });

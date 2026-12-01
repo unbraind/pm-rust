@@ -70,8 +70,10 @@ and UTF-8 filename admission. The fixed checkout is never modified by that harne
 On POSIX, a watchdog joins the detached proof group before the command starts.
 It receives termination requests on a private channel and signals its own group.
 It also runs the timeout independently of the caller and supervisor. It sends
-SIGTERM at the deadline and SIGKILL five seconds later. Command exit makes its
-status available to the caller. The watchdog stays armed until the caller
+SIGTERM at the deadline and SIGKILL five seconds later. The supervisor reports
+command status after both diagnostic pipes close. A descendant that keeps a
+pipe open can exhaust the deadline after the command exits successfully.
+The watchdog stays armed until the caller
 accepts completion within the deadline and the supervisor exits. This covers
 descendants that closed both diagnostic pipes and avoids signalling a reused
 group ID. Windows signals the spawned command through its child handle.

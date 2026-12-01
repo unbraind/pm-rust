@@ -9,6 +9,10 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { collectProof, signalProof, spawnProof } from './native-adapter-proof-process.mts';
 
+const proofSignals = {
+  SIGINT: true, SIGTERM: true, SIGKILL: true,
+} satisfies Record<Parameters<typeof signalProof>[1], true>;
+
 /** Reassign the simulated OS identity independently of exit, disconnect and pipe closure. */
 function recordingChild() {
   let owner = 'proof';
@@ -33,7 +37,7 @@ function recordingChild() {
 }
 
 test('proof interrupts and cleanup skip both ordinary and signalled leader exits', () => {
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  for (const signal of Object.keys(proofSignals) as (keyof typeof proofSignals)[]) {
     for (const exit of ['code', 'signal'] as const) {
       const { child, attempts, replace } = recordingChild();
       signalProof(child, signal);
@@ -74,7 +78,7 @@ test('timeout escalates only while the original proof is live', async () => {
     const result = collectProof(child, 1, 15);
     await terminated;
     const target = process.platform === 'win32' ? 'child' : 'group';
-    const graceful = process.platform === 'win32' ? 'SIGTERM' : 'timeout';
+    const graceful = 'SIGTERM';
     assert.deepEqual(attempts, [`proof:${target}:${graceful}`]);
     if (exitsAfterTerm) { replace(); child.signalCode = 'SIGTERM'; }
     await delay(25);
@@ -124,10 +128,11 @@ test('a signalled command cannot report success even when the runtime ignores it
 for (const scenario of [
   'supervisor stalled at deadline', 'caller stalled at deadline',
   'supervisor stalled during explicit cleanup', 'supervisor stalled with a broken notice pipe',
+  'supervisor stalled during explicit cleanup with a broken notice pipe',
 ] as const) {
   test(`hard stop cleans the proof tree with the ${scenario}`, { skip: process.platform === 'win32', timeout: 15000 }, async () => {
     const stalledCaller = scenario.startsWith('caller');
-    const explicit = scenario.endsWith('cleanup');
+    const explicit = scenario.includes('explicit cleanup');
     const brokenNotice = scenario.endsWith('notice pipe');
     const root = mkdtempSync(join(tmpdir(), 'proof-stall-'));
     const server = createServer();
@@ -166,8 +171,12 @@ for (const scenario of [
           assert.equal(String((await guardReady)?.[0]), 'ready\n');
           notices.destroy();
         }
-        const result = collectProof(child, explicit ? 5000 : 25, stalledCaller ? 1000 : 50);
+        const result = collectProof(child, explicit && !brokenNotice ? 5000 : 25, stalledCaller ? 1000 : 50);
         if (explicit) signalProof(child, 'SIGKILL');
+        if (explicit && brokenNotice) {
+          // Observe the explicit SIGKILL after the deadline, with no notice channel.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+        }
         if (stalledCaller) {
           writeFileSync(join(root, 'finish'), '');
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1350);
@@ -178,7 +187,7 @@ for (const scenario of [
           delay(1700).then(() => undefined),
         ]);
         assert.ok(outcome, 'proof and descendant did not both terminate without resuming the stalled process');
-        assert.equal(outcome.error?.message, explicit || brokenNotice ? undefined : 'bounded compilation/test timeout');
+        assert.equal(outcome.error?.message, explicit ? undefined : 'bounded compilation/test timeout');
         assert.equal(child.signalCode, 'SIGKILL');
         assert.equal(observed, '');
       } finally {
