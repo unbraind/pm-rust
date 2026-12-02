@@ -215,24 +215,35 @@ function watchdog(): void {
   let finished = false;
   let timedOut = false;
   let deadline = Infinity;
+  // Set when SIGTERM is sent, cleared only by the grace SIGKILL itself.
+  let graceStopPending = false;
   const expire = (): void => {
     if (timedOut) return;
     timedOut = true;
+    graceStopPending = true;
     notify('timeout');
     process.kill(0, 'SIGTERM');
   };
-  process.once('disconnect', () => {
+  // Completion without a timeout still exits quietly. After expire(), neither
+  // disconnect nor command-pipe EOF may cancel the grace SIGKILL or send it early.
+  const onCallerGone = (): void => {
+    if (graceStopPending) return;
     if (finished) process.exit(0);
     hardStop();
-  });
+  };
+  process.once('disconnect', onCallerGone);
   const requests = createInterface({ input: process.stdin });
-  requests.once('close', hardStop);
+  requests.once('close', onCallerGone);
   requests.on('line', line => {
     const request = JSON.parse(line) as GuardRequest;
     if (typeof request === 'object') {
       deadline = performance.now() + request.timeoutMs;
       setTimeout(expire, request.timeoutMs);
-      setTimeout(() => { expire(); hardStop(); }, request.timeoutMs + request.graceMs);
+      setTimeout(() => {
+        graceStopPending = false;
+        expire();
+        hardStop();
+      }, request.timeoutMs + request.graceMs);
     } else if (request === 'finish') {
       if (performance.now() >= deadline) expire();
       if (!timedOut) {

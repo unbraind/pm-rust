@@ -202,6 +202,83 @@ for (const scenario of [
   });
 }
 
+test('accepted completion keeps the grace SIGKILL after the supervisor exits', {
+  skip: process.platform === 'win32', timeout: 20000,
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'proof-grace-exit-'));
+  const server = createServer();
+  const socketPath = join(root, 'witness');
+  let witnessSocket: Socket | undefined;
+  let child: ReturnType<typeof spawnProof> | undefined;
+  try {
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const connected = new Promise<Socket>(resolve => server.once('connection', resolve));
+    const witness = `const socket = require('node:net').connect(${JSON.stringify(socketPath)});
+      process.on('SIGTERM', () => socket.write('term'));
+      socket.on('data', () => process.exit(0));
+      setTimeout(() => socket.end('expired'), 8000);`;
+    // Exit only when released, after the caller can stop the supervisor between
+    // completion acceptance and the supervisor's own exit.
+    const program = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(witness)}], {stdio:'ignore'});
+      const check = setInterval(() => {
+        if (require('node:fs').existsSync('release')) { clearInterval(check); process.exit(0); }
+      }, 10);`;
+    child = spawnProof(process.execPath, ['-e', program], { cwd: root, env: {} });
+    const stdio: readonly (NodeJS.ReadableStream | NodeJS.WritableStream | null | undefined)[] = child.stdio;
+    const commands = stdio[4];
+    const notices = stdio[5];
+    if (!commands || !('write' in commands) || !notices || !('resume' in notices)) {
+      throw new Error('proof control pipes missing');
+    }
+    const ready = once(notices, 'data');
+    notices.resume();
+    witnessSocket = await Promise.race([connected, delay(4000).then(() => {
+      throw new Error('proof exited before its descendant connected');
+    })]);
+    assert.equal(String((await ready)[0]), 'ready\n');
+    notices.on('data', () => {});
+    const stopped = once(child, 'message').then(() => {
+      assert.equal(child?.kill('SIGSTOP'), true, 'supervisor must still be alive when completion is accepted');
+    });
+    commands.write(JSON.stringify({ timeoutMs: 600, graceMs: 1800 }) + '\n');
+    writeFileSync(join(root, 'release'), '');
+    await stopped;
+    let observed = '';
+    witnessSocket.setEncoding('utf8').on('data', (chunk: string) => { observed += chunk; });
+    const descendantClosed = once(witnessSocket, 'close');
+    const termed = await Promise.race([
+      (async () => { while (!observed.includes('term')) await delay(20); return true; })(),
+      delay(2500).then(() => false),
+    ]);
+    assert.equal(termed, true, 'deadline must SIGTERM the descendant while the supervisor is stopped');
+    assert.equal(child.exitCode, null);
+    assert.equal(child.signalCode, null);
+    assert.equal(child.kill('SIGCONT'), true);
+    const supervisorExit = await Promise.race([
+      once(child, 'exit').then(([code, signal]) => ({ code, signal })),
+      delay(1000).then(() => undefined),
+    ]);
+    assert.deepEqual(supervisorExit, { code: 0, signal: null },
+      'the supervisor must exit during grace after completion was accepted');
+    await delay(400);
+    assert.equal(witnessSocket.destroyed, false, 'SIGKILL must wait out the grace period after the supervisor exits');
+    assert.equal(observed, 'term');
+    const died = await Promise.race([descendantClosed.then(() => true), delay(2200).then(() => false)]);
+    assert.equal(died, true, 'the grace SIGKILL must still reap a TERM-resistant descendant');
+    assert.equal(observed, 'term');
+  } finally {
+    witnessSocket?.end('stop');
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGCONT');
+      signalProof(child, 'SIGKILL');
+      if (child.connected) child.disconnect();
+    }
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 for (const pipes of ['inherited', 'closed'] as const) {
   test(`timeout reaches a live descendant with ${pipes} diagnostic pipes`, { skip: process.platform === 'win32', timeout: 15000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'proof-descendant-'));
