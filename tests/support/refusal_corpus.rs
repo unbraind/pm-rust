@@ -481,6 +481,10 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://token@one.invalid https://u:pa%40sens://tail",
         "https://[redacted]@one.invalid https://[redacted]%40sens://tail",
     ),
+    (
+        "'https://intranet:443' then https://user name@host.invalid",
+        "'https://intranet:443' then https://[redacted]@host.invalid",
+    ),
     ("123://public.invalid", "123://public.invalid"),
     (
         r"https://intranet:443 wss:\\\\user:two words@two.invalid",

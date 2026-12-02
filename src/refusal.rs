@@ -135,6 +135,7 @@ fn has_network_destination(
     adjacent: bool,
     quote: &str,
     quote_opens_neighbor: bool,
+    quote_closed_previous: bool,
 ) -> bool {
     // These are the network schemes recognized by the identity projection.
     if !["http", "https", "ws", "wss", "ftp"]
@@ -184,7 +185,9 @@ fn has_network_destination(
     separator.is_some_and(|at| {
         // The renderer requires at least one byte of userinfo before the separator.
         at > 0
-            && (!following[..at].contains(whitespace) || url_head(first_word).contains(':'))
+            && (!following[..at].contains(whitespace)
+                || url_head(first_word).contains(':')
+                || quote_closed_previous)
             && host(
                 following[at + 1..]
                     .split(whitespace)
@@ -223,6 +226,8 @@ fn separated_public_url(opening_quote: &str, prefix: &str, scheme: &str, followi
     }
     let port_or_ipv6 = public_authority(authority);
     let complete_host = completed_authority(authority);
+    // A matching quote closes the first URL even when prose follows it.
+    let quote_closed_previous = !opening_quote.is_empty() && token_quote == opening_quote;
     (port_or_ipv6 || complete_host)
         && (quoted_pair || (port_or_ipv6 && complete_host && adjacent) || {
             // Rendered commands can enclose several URLs in a single quoted argument.
@@ -239,7 +244,14 @@ fn separated_public_url(opening_quote: &str, prefix: &str, scheme: &str, followi
             } else {
                 next_quote
             };
-            has_network_destination(scheme, following, adjacent, quote, quote_opens_neighbor)
+            has_network_destination(
+                scheme,
+                following,
+                adjacent,
+                quote,
+                quote_opens_neighbor,
+                quote_closed_previous,
+            )
         })
 }
 
@@ -347,12 +359,14 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         {
             if text.as_bytes()[next.colon + 1] == b'/' && encoded_userinfo_end(authority).is_some()
             {
-                // A slash in a separated scheme closes this already established
-                // authority. An unseparated one instead continues a password
-                // whose encoded separator can reach a raw @: look only as far as
-                // the next separated scheme, and only when such an @ exists, so
-                // encoded URL lists keep their bounded scanning budget.
-                if !trailing_quote(prefix).0.ends_with(url_separator) {
+                // A scheme in the path, query or fragment already closed this
+                // authority. Extending every such entry to a later raw @ makes
+                // each URL rescan the same suffix. Only a nested scheme inside
+                // the authority can change the credential end, and only when a
+                // raw @ follows and the scheme is not a separated neighbor.
+                if prefix.find(['/', '?', '#']).is_none()
+                    && !trailing_quote(prefix).0.ends_with(url_separator)
+                {
                     while at_signs.next_if(|offset| *offset < next.start).is_some() {}
                     while boundaries.next_if(|offset| *offset < next.start).is_some() {}
                     if at_signs.peek().is_some() {
@@ -1068,6 +1082,14 @@ mod tests {
             let masked = "custom://[redacted]%40one.invalid,".repeat(count);
             let input = format!("{encoded}custom://user:password@two.invalid");
             let expected = format!("{masked}custom://[redacted]@two.invalid");
+            assert_bounded_url_scan(&input, &expected);
+
+            let repeated = "custom://u:p%40one.invalid/path/".repeat(count);
+            let input = format!("{repeated} https://user:password@two.invalid");
+            let expected = format!(
+                "{} https://[redacted]@two.invalid",
+                "custom://[redacted]%40one.invalid/path/".repeat(count)
+            );
             assert_bounded_url_scan(&input, &expected);
         }
     }

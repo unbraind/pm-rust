@@ -593,7 +593,11 @@ an unseparated nested scheme only as far as the next separated scheme, and only
 when a raw `@` exists, so encoded URL lists keep the bounded scanning budget.
 Without such an `@` the encoded end still applies:
 `https://user:fictional-key%40one.invalid,https://token@two.invalid` keeps its
-encoded host visible in the shared corpus.
+encoded host visible in the shared corpus. A scheme in the path of an encoded
+URL does not extend that candidate to a later raw `@`, so repeated path entries
+stay linear in the input. A matching quote closes a public URL before prose, so
+`'https://intranet:443' then https://user name@host.invalid` keeps the quoted
+URL and masks only the following whitespace-bearing userinfo.
 
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)
