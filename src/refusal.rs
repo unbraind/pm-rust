@@ -352,26 +352,29 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         }
         let mut stop = schemes.get(index + 1).map_or(text.len(), |next| next.start);
         let prefix = &text[start..stop];
-        let authority = prefix.split(['/', '?', '#']).next().unwrap_or_default();
+        let boundary = prefix.find(['/', '?', '#']);
+        let authority = &prefix[..boundary.unwrap_or(prefix.len())];
         if let Some(next) = schemes.get(index + 1)
             && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
         {
+            // The first delimiter can open a nested scheme inside the password.
+            // In that case later path characters are still part of the userinfo.
+            let path_closed =
+                boundary.is_some_and(|offset| !nested_scheme_separator(prefix, offset));
             if encoded_userinfo_end(authority).is_some()
-                && (prefix.find(['/', '?', '#']).is_some() || !prefix.ends_with(whitespace))
+                && (path_closed || !prefix.ends_with(whitespace))
             {
-                // A scheme in the path, query or fragment already closed this
-                // authority, and extending every such entry to a later raw @
-                // makes each URL rescan the same suffix, trailing whitespace
-                // included. Only a nested scheme inside the authority can
-                // change the credential end, and only when a raw @ follows and
-                // the scheme is not a separated neighbor. A prefix with no
-                // path that ends in whitespace instead belongs to a
-                // whitespace-bearing password, which the neighboring-URL branch
-                // below keeps private through its raw @.
-                if prefix.find(['/', '?', '#']).is_none()
-                    && !trailing_quote(prefix).0.ends_with(url_separator)
-                {
+                // Path, query or fragment data already closed this authority,
+                // and extending every such entry to a later raw @ makes each
+                // URL rescan the same suffix, trailing whitespace included.
+                // Only a nested scheme inside the authority can change the
+                // credential end, and only when a raw @ follows and the scheme
+                // is not a separated neighbor. A path-free prefix that ends in
+                // whitespace instead belongs to a whitespace-bearing password,
+                // which the neighboring-URL branch below keeps private through
+                // its raw @.
+                if !path_closed && !trailing_quote(prefix).0.ends_with(url_separator) {
                     while at_signs.next_if(|offset| *offset < next.start).is_some() {}
                     while boundaries.next_if(|offset| *offset < next.start).is_some() {}
                     if at_signs.peek().is_some() {
@@ -1121,6 +1124,12 @@ mod tests {
                 "custom://[redacted]%40one.invalid/path/ ".repeat(count)
             );
             assert_bounded_url_scan(&input, &expected);
+
+            // A nested scheme delimiter inside the userinfo is password text,
+            // so repeated entries swallow to the first raw @ and stay linear.
+            let repeated = "custom://u:p%40://x ".repeat(count);
+            let input = format!("{repeated}https://user:password@two.invalid");
+            assert_bounded_url_scan(&input, "custom://[redacted]@two.invalid");
         }
     }
 

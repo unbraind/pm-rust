@@ -605,9 +605,13 @@ An encoded prefix that ends in whitespace is a whitespace-bearing password
 instead of a completed entry: both delimiter spellings of
 `https://u:prefix%40sensitive nested://tail@h` mask the whole userinfo through
 the raw `@`, the first span covers every nested scheme of a long repeated
-whitespace entry, and the scan stays linear. A path in the prefix closes the
-entry even when whitespace follows it, so repeated spaced path entries keep
-the same bound and their percent-encoded end.
+whitespace entry, and the scan stays linear. A path after a completed encoded
+authority keeps that entry's percent-encoded end, including when whitespace
+follows the path. When the first slash opens a nested scheme inside the password,
+the scanner keeps scanning through the raw `@`, including any intervening path
+characters. The shared corpus covers both neighbor delimiter spellings, and the
+scan-byte budget covers long lists of completed entries and repeated nested
+delimiters.
 
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)

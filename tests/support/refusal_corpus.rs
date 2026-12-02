@@ -482,6 +482,22 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://[redacted]@h",
     ),
     (
+        "https://u:prefix%40://private nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        r"https://u:prefix%40://private nested:\\tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40://sens://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40://private/path nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
         "https://u:pa%40sens://tail@host.invalid,https://u2:secret2@two.invalid",
         "https://[redacted]@host.invalid,https://[redacted]@two.invalid",
     ),
