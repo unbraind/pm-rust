@@ -1,0 +1,27 @@
+id: pm-rust-github-209f88df620c-219
+title: Verify linked-test timeout ownership when updating the published CLI oracle
+description: "GH issue #219: https://github.com/unbraind/pm-rust/issues/219 · author @unbraind · created 2026-12-01T00:05:24Z · updated 2026-12-01T00:05:24Z"
+type: Issue
+pm_format_version: 4
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-rust#219","github_author:unbraind"
+created_at: "2026-12-01T00:05:24Z"
+updated_at: "2026-12-02T22:47:48.335Z"
+author: pm-github
+deferred_fields[4]{field,reason}:
+  acceptance_criteria,Imported from GitHub issue #219. Required fields can be filled after triage.
+  assignee,Imported from GitHub issue #219. Required fields can be filled after triage.
+  deadline,Imported from GitHub issue #219. Required fields can be filled after triage.
+  estimated_minutes,Imported from GitHub issue #219. Required fields can be filled after triage.
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T00:05:24Z"
+github_link_only: false
+github_number: 219
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T00:05:24Z"
+github_url: "https://github.com/unbraind/pm-rust/issues/219"
+body: "The pm-rust tracker runs linked tests through the CLI locked in `tests/oracle/package.json`. Its timeout handling is separate from the repository-owned revert proof runners in #209.\n\nIn the 2026.11.18 pin, `createLinkedTestTerminationRequester` in the published SDK's `dist/sdk/test/execution.js` saves the child PID for escalation. The run clears the force timer after `waitForLinkedTestChildClose` settles. That wait can receive the leader's exit before its close or pipe-grace timeout.\n\nA recording process double drove those functions from the pinned artifact. SIGTERM reached the original group. After the simulated leader exited and the number was reassigned, the pending timer attempted SIGKILL against the replacement before close. The double sent zero operating-system signals. This observation covers the pinned artifact and a controlled event ordering.\n\nVerify a candidate oracle version with a reassigned-identity regression and a positive live-descendant control before recording the dependency as fixed for pm-rust. Keep the published CLI and the repository proof helpers independently versioned. The context proof process manager has separate tracking in #161."

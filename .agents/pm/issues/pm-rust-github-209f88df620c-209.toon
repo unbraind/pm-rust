@@ -1,13 +1,13 @@
 id: pm-rust-github-209f88df620c-209
 title: Guard native-adapter and performance proof cleanup after the process-group leader exits
-description: "GH issue #209: https://github.com/unbraind/pm-rust/issues/209 · author @unbraind · created 2026-11-29T16:05:03Z · updated 2026-11-29T16:05:03Z"
+description: "GH issue #209: https://github.com/unbraind/pm-rust/issues/209 · author @unbraind · created 2026-11-29T16:05:03Z · updated 2026-12-01T00:27:48Z"
 type: Issue
 pm_format_version: 4
 status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#209","github_author:unbraind"
 created_at: "2026-11-29T16:05:03Z"
-updated_at: "2026-11-30T09:55:39.303Z"
+updated_at: "2026-12-02T22:47:48.396Z"
 author: pm-github
 deferred_fields[4]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #209. Required fields can be filled after triage.
@@ -22,6 +22,6 @@ github_number: 209
 github_release: ""
 github_state: open
 github_state_reason: unspecified
-github_updated_at: "2026-11-29T16:05:03Z"
+github_updated_at: "2026-12-01T00:27:48Z"
 github_url: "https://github.com/unbraind/pm-rust/issues/209"
 body: "The native-adapter changes revert runner and the performance-proof interrupt test both keep a numeric POSIX process-group ID past the lifetime of its leader. On main at `259c480`, the changes runner may signal the group from its `close` callback after an error. The interrupt test sends SIGKILL in `finally` even after awaiting the child's exit. A stored number does not establish current ownership.\n\n- [Native-adapter changes runner](https://github.com/unbraind/pm-rust/blob/259c480e130a8f27dd76ffc559ceef1a8ed81e71/scripts/native-adapter-changes-revert.mts#L38-L66)\n- [Performance-proof interrupt fixture](https://github.com/unbraind/pm-rust/blob/259c480e130a8f27dd76ffc559ceef1a8ed81e71/scripts/harness.test.mts#L41-L63)\n\nCover interrupt delivery, timeout escalation and post-exit cleanup with a controlled process double that reassigns an identity before the next signal. Require zero signal attempts against the replacement and keep coverage for genuine live children and descendants. These runners are separate from the context proof process manager tracked in #161."
