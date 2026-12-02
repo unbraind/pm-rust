@@ -595,9 +595,12 @@ Without such an `@` the encoded end still applies:
 `https://user:fictional-key%40one.invalid,https://token@two.invalid` keeps its
 encoded host visible in the shared corpus. A scheme in the path of an encoded
 URL does not extend that candidate to a later raw `@`, so repeated path entries
-stay linear in the input. A matching quote closes a public URL before prose, so
-`'https://intranet:443' then https://user name@host.invalid` keeps the quoted
-URL and masks only the following whitespace-bearing userinfo.
+stay linear in the input. The neighbor's delimiter spelling — slash or the
+backslash doubling of rendered quoting — never decides that question, because
+the scheme lexer only produces those two spellings; the same bound applies to
+backslash-delimited encoded neighbors. A matching quote closes a public URL
+before prose, so `'https://intranet:443' then https://user name@host.invalid`
+keeps the quoted URL and masks only the following whitespace-bearing userinfo.
 
 The published CLI 2026.11.29 still drops the public URL from a claim refusal on
 Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)

@@ -357,12 +357,13 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
             && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
         {
-            if text.as_bytes()[next.colon + 1] == b'/' && encoded_userinfo_end(authority).is_some()
-            {
-                // A scheme in the path, query or fragment already closed this
-                // authority. Extending every such entry to a later raw @ makes
-                // each URL rescan the same suffix. Only a nested scheme inside
-                // the authority can change the credential end, and only when a
+            if encoded_userinfo_end(authority).is_some() {
+                // The neighbor scheme opens with a slash or backslash delimiter
+                // spelling, so its delimiter cannot close this authority by
+                // itself. A scheme in the path, query or fragment already did,
+                // and extending every such entry to a later raw @ makes each
+                // URL rescan the same suffix. Only a nested scheme inside the
+                // authority can change the credential end, and only when a
                 // raw @ follows and the scheme is not a separated neighbor.
                 if prefix.find(['/', '?', '#']).is_none()
                     && !trailing_quote(prefix).0.ends_with(url_separator)
@@ -1089,6 +1090,14 @@ mod tests {
             let expected = format!(
                 "{} https://[redacted]@two.invalid",
                 "custom://[redacted]%40one.invalid/path/".repeat(count)
+            );
+            assert_bounded_url_scan(&input, &expected);
+
+            let repeated = r"custom:\\u:p%40one.invalid/path/".repeat(count);
+            let input = format!("{repeated} https://user:password@two.invalid");
+            let expected = format!(
+                "{} https://[redacted]@two.invalid",
+                r"custom:\\[redacted]%40one.invalid/path/".repeat(count)
             );
             assert_bounded_url_scan(&input, &expected);
         }
