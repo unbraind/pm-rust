@@ -357,15 +357,18 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
             && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
         {
-            if encoded_userinfo_end(authority).is_some() && !prefix.ends_with(whitespace) {
+            if encoded_userinfo_end(authority).is_some()
+                && (prefix.find(['/', '?', '#']).is_some() || !prefix.ends_with(whitespace))
+            {
                 // A scheme in the path, query or fragment already closed this
                 // authority, and extending every such entry to a later raw @
-                // makes each URL rescan the same suffix. Only a nested scheme
-                // inside the authority can change the credential end, and only
-                // when a raw @ follows and the scheme is not a separated
-                // neighbor. A prefix that ends in whitespace instead belongs
-                // to a whitespace-bearing password, which the neighboring-URL
-                // branch below keeps private through its raw @.
+                // makes each URL rescan the same suffix, trailing whitespace
+                // included. Only a nested scheme inside the authority can
+                // change the credential end, and only when a raw @ follows and
+                // the scheme is not a separated neighbor. A prefix with no
+                // path that ends in whitespace instead belongs to a
+                // whitespace-bearing password, which the neighboring-URL branch
+                // below keeps private through its raw @.
                 if prefix.find(['/', '?', '#']).is_none()
                     && !trailing_quote(prefix).0.ends_with(url_separator)
                 {
@@ -1108,6 +1111,16 @@ mod tests {
             let repeated = "custom://u:p%40x ".repeat(count);
             let input = format!("{repeated}https://user:password@two.invalid");
             assert_bounded_url_scan(&input, "custom://[redacted]@two.invalid");
+
+            // A path already closed these encoded entries, so trailing
+            // whitespace must not reopen the unbounded extension.
+            let repeated = "custom://u:p%40one.invalid/path/ ".repeat(count);
+            let input = format!("{repeated}https://user:password@two.invalid");
+            let expected = format!(
+                "{}https://[redacted]@two.invalid",
+                "custom://[redacted]%40one.invalid/path/ ".repeat(count)
+            );
+            assert_bounded_url_scan(&input, &expected);
         }
     }
 
