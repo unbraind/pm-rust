@@ -474,6 +474,14 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
         "https://[redacted]@host.invalid",
     ),
     (
+        "https://u:prefix%40sensitive nested:\\tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40sensitive nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
         "https://u:pa%40sens://tail@host.invalid,https://u2:secret2@two.invalid",
         "https://[redacted]@host.invalid,https://[redacted]@two.invalid",
     ),

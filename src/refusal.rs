@@ -357,14 +357,15 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
             && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
         {
-            if encoded_userinfo_end(authority).is_some() {
-                // The neighbor scheme opens with a slash or backslash delimiter
-                // spelling, so its delimiter cannot close this authority by
-                // itself. A scheme in the path, query or fragment already did,
-                // and extending every such entry to a later raw @ makes each
-                // URL rescan the same suffix. Only a nested scheme inside the
-                // authority can change the credential end, and only when a
-                // raw @ follows and the scheme is not a separated neighbor.
+            if encoded_userinfo_end(authority).is_some() && !prefix.ends_with(whitespace) {
+                // A scheme in the path, query or fragment already closed this
+                // authority, and extending every such entry to a later raw @
+                // makes each URL rescan the same suffix. Only a nested scheme
+                // inside the authority can change the credential end, and only
+                // when a raw @ follows and the scheme is not a separated
+                // neighbor. A prefix that ends in whitespace instead belongs
+                // to a whitespace-bearing password, which the neighboring-URL
+                // branch below keeps private through its raw @.
                 if prefix.find(['/', '?', '#']).is_none()
                     && !trailing_quote(prefix).0.ends_with(url_separator)
                 {
@@ -1100,6 +1101,13 @@ mod tests {
                 r"custom:\\[redacted]%40one.invalid/path/".repeat(count)
             );
             assert_bounded_url_scan(&input, &expected);
+
+            // Whitespace-bearing encoded entries stay private by swallowing to
+            // their raw @, and the first span covers every nested scheme, so
+            // the scan of a long repeated input stays linear.
+            let repeated = "custom://u:p%40x ".repeat(count);
+            let input = format!("{repeated}https://user:password@two.invalid");
+            assert_bounded_url_scan(&input, "custom://[redacted]@two.invalid");
         }
     }
 
