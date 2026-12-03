@@ -7,7 +7,7 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#219","github_author:unbraind"
 created_at: "2026-12-01T00:05:24Z"
-updated_at: "2026-12-01T00:06:49.470Z"
+updated_at: "2026-12-02T22:47:48.335Z"
 author: pm-github
 deferred_fields[4]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #219. Required fields can be filled after triage.

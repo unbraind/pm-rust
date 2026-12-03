@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "507051de-1e8c-4d6f-98bc-f0ceeed2434b",
+  "item_path": ".agents/pm/issues/pm-rust-github-209f88df620c-209.toon",
+  "item_id": "pm-rust-github-209f88df620c-209",
+  "requested_preference": "ours",
+  "requested_preference_applied": false,
+  "conflict_resolution": "latest_document_update",
+  "fields_from_theirs": [
+    "description",
+    "github_updated_at"
+  ],
+  "union_fields": [],
+  "merged_field_hashes": {
+    "description": "888051726547021c51c5afa8445c78f645dcb4fd5b9f7f7e5a8e94ae50724e0c",
+    "github_updated_at": "0ba9d144dd58fbdef4be06e98979b159260c9f48c28cb39ee2a3300ee4d5a4a7"
+  },
+  "decisions": [],
+  "operation": {
+    "kind": "merge",
+    "original_head": "c8377eca4f374cf7cb49c0106ee6057f3ec61f9b",
+    "original_blob": "5868c2853c198405b104e2942272e00558a7ce49"
+  },
+  "state": "reconciled",
+  "created_at": "2026-12-03T07:48:24.542Z",
+  "value_availability": "hash_only",
+  "value_policy": "bounded_non_sensitive_scalars_v1",
+  "reconciled_at": "2026-12-03T07:51:34.399Z"
+}
