@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { collectProof, signalProof, spawnProof } from './native-adapter-proof-process.mts';
 
 const proofSignals = {
@@ -71,6 +73,39 @@ test('PID reuse during delivery cannot retarget an in-flight channel write', { s
   assert.deepEqual(attempts, []);
 });
 
+test('the registered watchdog pipe receives live requests and skips reused leader identities', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const child = spawnProof(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { cwd: process.cwd(), env: {} });
+  const closed = once(child, 'close');
+  const commands = child.stdio[4];
+  assert.ok(commands && 'write' in commands);
+  const write = commands.write;
+  const live = { exitCode: child.exitCode, signalCode: child.signalCode };
+  try {
+    for (const exit of ['code', 'signal'] as const) {
+      let owner = 'proof';
+      const attempts: string[] = [];
+      commands.write = (line: unknown) => {
+        attempts.push(`${owner}:${String(line).trimEnd()}`);
+        return true;
+      };
+      signalProof(child, 'SIGINT');
+      owner = 'replacement';
+      Object.assign(child, exit === 'code' ? { exitCode: 0 } : { signalCode: 'SIGTERM' });
+      signalProof(child, 'SIGTERM');
+      signalProof(child, 'SIGKILL');
+      assert.deepEqual(attempts, ['proof:"SIGINT"']);
+      Object.assign(child, live);
+    }
+  } finally {
+    Object.assign(child, live);
+    commands.write = write;
+    signalProof(child, 'SIGKILL');
+    await closed;
+  }
+});
+
 test('timeout escalates only while the original proof is live', async () => {
   for (const exitsAfterTerm of [false, true]) {
     const { child, attempts, replace } = recordingChild();
@@ -123,6 +158,106 @@ test('a signalled command cannot report success even when the runtime ignores it
     assert.equal(result.error, undefined);
     assert.notEqual(result.status, 0, signal);
   }
+});
+
+type WatchdogStep = {
+  at: number;
+  event?: 'disconnect' | 'break notice';
+  expected: string[] | { exit: number };
+};
+
+/** Drive the real watchdog with delayed timers and record its group signal attempts. */
+async function checkWatchdog(steps: WatchdogStep[]): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'proof-watchdog-clock-'));
+  const clock = join(root, 'clock.mjs');
+  writeFileSync(clock, `let now = 0;
+const timers = [];
+const signals = [];
+Object.defineProperty(performance, 'now', { value: () => now });
+globalThis.setTimeout = (run, after) => {
+  timers.push({ at: now + after, run });
+  timers.sort((a, b) => a.at - b.at);
+};
+process.kill = (pid, signal) => {
+  if (pid !== 0) throw new Error('expected a group signal');
+  signals.push(signal);
+  return true;
+};
+process.on('message', ({ at, event }) => {
+  now = at;
+  if (event === 'disconnect') process.emit('disconnect');
+  while (timers.length && timers[0].at <= now) timers.shift().run();
+  process.send(signals.splice(0));
+});
+`);
+  const entry = fileURLToPath(new URL('./native-adapter-proof-process.mts', import.meta.url));
+  const child = spawn(process.execPath, ['--import', pathToFileURL(clock).href, entry, 'watchdog'], {
+    detached: true, env: {}, stdio: ['pipe', 'pipe', 'inherit', 'ipc'],
+  });
+  const closed = new Promise<{ exit: number | null }>(resolve => child.once('close', exit => resolve({ exit })));
+  /** Exit is itself an observation when completion precedes the deadline. */
+  const next = () => Promise.race([closed, once(child, 'message', { signal: AbortSignal.timeout(6000) })
+    .then(([message]) => message)]);
+  try {
+    assert.equal(await next(), 'ready');
+    assert.ok(child.stdin && child.stdout);
+    child.stdout.resume();
+    const finished = next();
+    child.stdin.write('{"timeoutMs":10,"graceMs":20}\n"finish"\n');
+    assert.equal(await finished, 'finish');
+    for (const { at, event, expected } of steps) {
+      if (event === 'break notice') {
+        const closedNotice = once(child.stdout, 'close');
+        child.stdout.destroy();
+        await closedNotice;
+      }
+      const observed = next();
+      child.send({ at, event });
+      assert.deepEqual(await observed, expected);
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('an overdue completion disconnect starts watchdog grace before the timer callback', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([
+    { at: 11, event: 'disconnect', expected: ['SIGTERM'] },
+    { at: 30, expected: [] },
+    { at: 31, expected: ['SIGKILL'] },
+  ]);
+});
+
+test('a delayed watchdog timer gives the group the full TERM-to-KILL grace', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([
+    { at: 50, expected: ['SIGTERM'] },
+    { at: 69, expected: [] },
+    { at: 70, expected: ['SIGKILL'] },
+  ]);
+});
+
+test('accepted completion disconnects quietly before the watchdog deadline', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([{ at: 9, event: 'disconnect', expected: { exit: 0 } }]);
+});
+
+test('a failed watchdog timeout notice triggers immediate KILL without TERM', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([{ at: 10, event: 'break notice', expected: ['SIGKILL'] }, { at: 30, expected: [] }]);
+});
+
+test('proof timeout documentation covers the normal grace and failed notice write', () => {
+  const docs = readFileSync(new URL('../docs/native-changes-validation.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  assert.match(docs, /On a normal timeout it sends `SIGTERM`.*?waits five seconds from that signal before sending `SIGKILL`/);
+  assert.match(docs, /A failed timeout notice write triggers immediate `SIGKILL` before any `SIGTERM`/);
 });
 
 for (const scenario of [
@@ -202,6 +337,48 @@ for (const scenario of [
   });
 }
 
+/** Run the fixture's stop before forwarding the watchdog's completion request. */
+function beforeFinish(commands: NodeJS.WritableStream, stop: () => void): void {
+  const write = commands.write;
+  commands.write = (...args: unknown[]) => {
+    if (args[0] === '"finish"\n') stop();
+    return Reflect.apply(write, commands, args);
+  };
+}
+
+test('the grace fixture stops the supervisor before forwarding finish', () => {
+  const commands = new PassThrough();
+  const events: string[] = [];
+  commands.on('data', chunk => events.push(String(chunk).trim()));
+  beforeFinish(commands, () => events.push('stop'));
+  commands.write('"SIGINT"\n');
+  commands.write('"finish"\n');
+  assert.deepEqual(events, ['"SIGINT"', 'stop', '"finish"']);
+});
+
+/** Poll for the descendant's TERM receipt until a single bounded deadline. */
+async function waitForTerm(observed: () => string, timeoutMs: number): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (!observed().includes('term')) {
+    if (performance.now() >= deadline) return false;
+    await delay(20);
+  }
+  return true;
+}
+
+test('the grace fixture stops polling when the TERM receipt is missing', async () => {
+  let samples = 0;
+  let released = false;
+  try {
+    assert.equal(await waitForTerm(() => { samples++; return released ? 'term' : ''; }, 25), false);
+    const atTimeout = samples;
+    await delay(40);
+    assert.equal(samples, atTimeout, 'TERM polling must stop at its timeout');
+  } finally {
+    released = true;
+  }
+});
+
 test('accepted completion keeps the grace SIGKILL after the supervisor exits', {
   skip: process.platform === 'win32', timeout: 20000,
 }, async () => {
@@ -224,7 +401,8 @@ test('accepted completion keeps the grace SIGKILL after the supervisor exits', {
       const check = setInterval(() => {
         if (require('node:fs').existsSync('release')) { clearInterval(check); process.exit(0); }
       }, 10);`;
-    child = spawnProof(process.execPath, ['-e', program], { cwd: root, env: {} });
+    const proof = spawnProof(process.execPath, ['-e', program], { cwd: root, env: {} });
+    child = proof;
     const stdio: readonly (NodeJS.ReadableStream | NodeJS.WritableStream | null | undefined)[] = child.stdio;
     const commands = stdio[4];
     const notices = stdio[5];
@@ -238,19 +416,17 @@ test('accepted completion keeps the grace SIGKILL after the supervisor exits', {
     })]);
     assert.equal(String((await ready)[0]), 'ready\n');
     notices.on('data', () => {});
-    const stopped = once(child, 'message').then(() => {
-      assert.equal(child?.kill('SIGSTOP'), true, 'supervisor must still be alive when completion is accepted');
-    });
-    commands.write(JSON.stringify({ timeoutMs: 600, graceMs: 1800 }) + '\n');
-    writeFileSync(join(root, 'release'), '');
-    await stopped;
     let observed = '';
     witnessSocket.setEncoding('utf8').on('data', (chunk: string) => { observed += chunk; });
     const descendantClosed = once(witnessSocket, 'close');
-    const termed = await Promise.race([
-      (async () => { while (!observed.includes('term')) await delay(20); return true; })(),
-      delay(2500).then(() => false),
-    ]);
+    const stopped = new Promise<boolean>(resolve => {
+      beforeFinish(commands, () => resolve(proof.kill('SIGSTOP')));
+      proof.once('close', () => resolve(false));
+    });
+    commands.write(JSON.stringify({ timeoutMs: 600, graceMs: 1800 }) + '\n');
+    writeFileSync(join(root, 'release'), '');
+    assert.equal(await stopped, true, 'supervisor must still be alive when completion is accepted');
+    const termed = await waitForTerm(() => observed, 2500);
     assert.equal(termed, true, 'deadline must SIGTERM the descendant while the supervisor is stopped');
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);

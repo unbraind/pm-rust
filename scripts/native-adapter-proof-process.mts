@@ -208,26 +208,30 @@ function watchdog(): void {
   process.on('SIGTERM', keepAlive);
   const hardStop = (): void => { process.kill(0, 'SIGKILL'); };
   /** Losing the caller's notice pipe must never prevent group cleanup. */
-  const notify = (notice: string): void => {
+  const notify = (notice: string): boolean => {
     try { writeSync(1, notice + '\n'); }
-    catch { hardStop(); }
+    catch {
+      hardStop();
+      return false;
+    }
+    return true;
   };
   let finished = false;
   let timedOut = false;
   let deadline = Infinity;
-  // Set when SIGTERM is sent, cleared only by the grace SIGKILL itself.
-  let graceStopPending = false;
+  let graceMs = 0;
   const expire = (): void => {
     if (timedOut) return;
     timedOut = true;
-    graceStopPending = true;
-    notify('timeout');
+    if (!notify('timeout')) return;
     process.kill(0, 'SIGTERM');
+    setTimeout(hardStop, graceMs);
   };
-  // Completion without a timeout still exits quietly. After expire(), neither
-  // disconnect nor command-pipe EOF may cancel the grace SIGKILL or send it early.
+  // Disconnect or EOF can arrive before an overdue timer callback. Once the
+  // deadline passes, keep the watchdog alive for the full TERM-to-KILL grace.
   const onCallerGone = (): void => {
-    if (graceStopPending) return;
+    if (performance.now() >= deadline) expire();
+    if (timedOut) return;
     if (finished) process.exit(0);
     hardStop();
   };
@@ -238,12 +242,8 @@ function watchdog(): void {
     const request = JSON.parse(line) as GuardRequest;
     if (typeof request === 'object') {
       deadline = performance.now() + request.timeoutMs;
+      graceMs = request.graceMs;
       setTimeout(expire, request.timeoutMs);
-      setTimeout(() => {
-        graceStopPending = false;
-        expire();
-        hardStop();
-      }, request.timeoutMs + request.graceMs);
     } else if (request === 'finish') {
       if (performance.now() >= deadline) expire();
       if (!timedOut) {
@@ -254,8 +254,7 @@ function watchdog(): void {
       process.kill(0, request);
     }
   });
-  notify('ready');
-  process.send?.('ready', () => {});
+  if (notify('ready')) process.send?.('ready', () => {});
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === supervisor) {

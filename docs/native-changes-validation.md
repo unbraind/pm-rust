@@ -69,11 +69,13 @@ and UTF-8 filename admission. The fixed checkout is never modified by that harne
 
 On POSIX, a watchdog joins the detached proof group before the command starts.
 It receives termination requests on a private channel and signals its own group.
-It also runs the timeout independently of the caller and supervisor. It sends
-SIGTERM at the deadline and SIGKILL five seconds later. If the supervisor exits
-during that grace period after completion was accepted, the watchdog stays up
-until the scheduled SIGKILL; it does not signal early. A completion that never
-times out still exits without signals. The supervisor reports
+It also runs the timeout independently of the caller and supervisor. On a normal
+timeout it sends `SIGTERM` when it observes the deadline, then waits five seconds
+from that signal before sending `SIGKILL`. A failed timeout notice write
+triggers immediate `SIGKILL` before any `SIGTERM`. If the supervisor exits during
+the grace period after completion was accepted, the watchdog stays up until the
+scheduled `SIGKILL`. When the supervisor exits before the deadline after accepted
+completion, the watchdog exits without signals. The supervisor reports
 command status after both diagnostic pipes close. A descendant that keeps a
 pipe open can exhaust the deadline after the command exits successfully.
 The watchdog stays armed until the caller
