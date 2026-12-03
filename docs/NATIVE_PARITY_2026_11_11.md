@@ -559,3 +559,60 @@ as unresolved blocker identifiers. Exact oracle comparisons pin that refusal
 for explicit and atomic starts; the packet normalizer has a different marker
 contract. Native retains measured lifecycle parity rather than introducing the
 review's proposed marker filter.
+
+## Neighboring URLs in refusal output (2026-11-29)
+
+For a message containing `https://host.invalid:443/ x https://u2:secret2@two.invalid`,
+the diagnostic and recovery argument both retain
+`https://host.invalid:443/ x https://[redacted]@two.invalid`. The same boundary
+applies to stored diagnostic text and quoted URL lists. Passwords such as
+`pa:ss` and `pass://tail` are masked in full. A scheme embedded in an unresolved
+password can still be private even when whitespace precedes it. In ambiguous
+prose, a second web or FTP URL with a completed destination can be recognized
+even when it has username-only credentials. Adjacent network URLs may each
+use a single-label host, with or without a port on the destination. A colon
+in a nested password is insufficient evidence that a new URL has started.
+Destination evidence comes from the authority. An at sign in a path, query
+or fragment alone does not establish a neighboring credential URL, and a
+userinfo separator needs a nonempty prefix. Commas and semicolons after a
+completed destination stay visible, including when public prose follows.
+Matching opening and closing quotes identify quoted URLs, including when
+prose follows the closing quote. A rendered argument can also enclose several
+URLs in one matched pair. An unmatched quote at an authority boundary,
+including an escaped quote, keeps the surrounding userinfo private.
+Neighbor lookahead stops at the next list entry, so it can read whitespace-bearing
+userinfo without revisiting the entire list.
+
+## Encoded separators inside one URL (2026-12-01)
+
+An encoded `%40` inside a password does not end the credential when the same URL
+reaches a raw `@`. For `https://u:prefix%40sensitive-secret://tail@host.invalid`,
+the whole userinfo is masked as `https://[redacted]@host.invalid` instead of
+ending the span at the encoded separator. The credential candidate extends past
+an unseparated nested scheme only as far as the next separated scheme, and only
+when a raw `@` exists within that candidate. An `@` in the next list entry
+cannot cause earlier entries to rescan the same suffix.
+Without such an `@` the encoded end still applies:
+`https://user:fictional-key%40one.invalid,https://token@two.invalid` keeps its
+encoded host visible in the shared corpus. A scheme in the path of an encoded
+URL does not extend that candidate to a later raw `@`, so repeated path entries
+stay linear in the input. The neighbor's delimiter spelling — slash or the
+backslash doubling of rendered quoting — never decides that question, because
+the scheme lexer only produces those two spellings; the same bound applies to
+backslash-delimited encoded neighbors. A matching quote closes a public URL
+before prose, so `'https://intranet:443' then https://user name@host.invalid`
+keeps the quoted URL and masks only the following whitespace-bearing userinfo.
+An encoded prefix that ends in whitespace is a whitespace-bearing password
+instead of a completed entry: both delimiter spellings of
+`https://u:prefix%40sensitive nested://tail@h` mask the whole userinfo through
+the raw `@`, the first span covers every nested scheme of a long repeated
+whitespace entry, and the scan stays linear. A path after a completed encoded
+authority keeps that entry's percent-encoded end, including when whitespace
+follows the path. When the first slash opens a nested scheme inside the password,
+the scanner keeps scanning through the raw `@`, including any intervening path
+characters. The shared corpus covers both neighbor delimiter spellings, and the
+scan-byte budget covers long lists of completed entries and repeated nested
+delimiters.
+
+The published CLI 2026.11.29 still drops the public URL from a claim refusal on
+Node and Bun. [Upstream issue #1799](https://github.com/unbraind/pm-cli/issues/1799)

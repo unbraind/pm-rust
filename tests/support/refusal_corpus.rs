@@ -245,6 +245,349 @@ pub const USERINFO_COMPONENTS: &[(&str, &str, &str)] = &[
     ("https://:@host.invalid", "github legit", "github legit"),
 ];
 
+/// Separate URLs and nested schemes share the same field and recovery boundaries.
+pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
+    (
+        "https://host.invalid:443/ x https://u2:secret2@two.invalid",
+        "https://host.invalid:443/ x https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://u2:pa:ss@two.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://two.invalid/path@ref",
+        "https://intranet:443 then https://two.invalid/path@ref",
+    ),
+    (
+        r#""https://host.invalid:443","https://u2:pass://tail@two.invalid""#,
+        r#""https://host.invalid:443","https://[redacted]@two.invalid""#,
+    ),
+    (
+        "https://host.invalid?time=12:30;https://u2:secret2@two.invalid",
+        "https://host.invalid?time=12:30;https://[redacted]@two.invalid",
+    ),
+    ("https://u:pa:ss@h", "https://[redacted]@h"),
+    ("https://u:pass://tail@h", "https://[redacted]@h"),
+    ("https://u:pass nested://tail@h", "https://[redacted]@h"),
+    (
+        "https://u:443 words nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    ("https://u:443,part,nested://tail@h", "https://[redacted]@h"),
+    (
+        "https://user.invalid,alias:pass,nested://u:tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:pa:123,nested://tail@host.invalid",
+        "https://[redacted]@host.invalid",
+    ),
+    (
+        "'https://host.invalid:443';'https://token@two.invalid'",
+        "'https://host.invalid:443';'https://[redacted]@two.invalid'",
+    ),
+    (
+        "'https://host.invalid:443',https://u:pass@two.invalid",
+        "'https://host.invalid:443',https://[redacted]@two.invalid",
+    ),
+    (
+        "https://u:unresolved,nested://tail",
+        "https://u:unresolved,nested://tail",
+    ),
+    (
+        "https://alice:443 words nested://bob:tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://alice:443 words nested://bob:tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then FTP://u:pass://tail@two.invalid",
+        "https://intranet:443 then FTP://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443/part words nested://bob:tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://host.invalid:443/path;custom://token@h",
+        "https://host.invalid:443/path;custom://[redacted]@h",
+    ),
+    (
+        "https://alice:443 words wss://bob:tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://bad..label:443 then wss://bob:tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://public.invalid.:443 then https://token@two.invalid",
+        "https://public.invalid.:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://bare",
+        "https://intranet:443 then https://bare",
+    ),
+    (
+        "https://intranet:443 then https://o'connor,dev;team@two.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid,https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid,https://third.invalid/path",
+    ),
+    (
+        "https://intranet:443 https://user:secret@h",
+        "https://intranet:443 https://[redacted]@h",
+    ),
+    (
+        "https://intranet:443;http://token@service:8080/p",
+        "https://intranet:443;http://[redacted]@service:8080/p",
+    ),
+    (
+        "https://intranet:443/path,ws://h/path@ref",
+        "https://intranet:443/path,ws://h/path@ref",
+    ),
+    ("https://u:443 nested://bob:tail@h", "https://[redacted]@h"),
+    (
+        "https://u:443 ftp://bob:tail@bad..label",
+        "https://[redacted]@bad..label",
+    ),
+    (
+        "https://intranet words wss://token@h",
+        "https://intranet words wss://[redacted]@h",
+    ),
+    (
+        "https://alice:443 words wss://[bad]/ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443 words wss:///ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443 words wss://@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    ("wss://@two.invalid", "wss://@two.invalid"),
+    (
+        "https://alice:443 words ftp://[bad]?ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443 words ftp://[bad]#ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443','nested://tail@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        r#"https://alice:443","nested://tail@two.invalid"#,
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "'https://host.invalid:443';'custom://token@two.invalid'",
+        "'https://host.invalid:443';'custom://[redacted]@two.invalid'",
+    ),
+    (
+        "https://intranet:443 https://user:two words@two.invalid",
+        "https://intranet:443 https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443;ftp://user:two\u{a0}words@service:8080/p",
+        "https://intranet:443;ftp://[redacted]@service:8080/p",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid, https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid, https://third.invalid/path",
+    ),
+    (
+        "https://intranet:443 then https://user:two words@two.invalid; https://third.invalid",
+        "https://intranet:443 then https://[redacted]@two.invalid; https://third.invalid",
+    ),
+    (
+        "https://intranet:443 then https://user:alpha,beta;gamma@two.invalid, contact ops@example.invalid; https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid, contact ops@example.invalid; https://third.invalid/path",
+    ),
+    (
+        "https://intranet:443 then https://token@two.invalid; contact ops@example.invalid, https://third.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid; contact ops@example.invalid, https://third.invalid/path",
+    ),
+    (
+        "https://intranet:443 then https://user:two/words@two.invalid/path",
+        "https://intranet:443 then https://[redacted]@two.invalid/path",
+    ),
+    (
+        "https://alice:443 words wss://[bad:1]/ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443 words wss://bad:bad/path?ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443 words wss://bad:bad?ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "https://alice:443 words ftp://unresolved person@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        r#"\"https://host.invalid:443\";\"custom://token@two.invalid\""#,
+        r#"\"https://host.invalid:443\";\"custom://[redacted]@two.invalid\""#,
+    ),
+    (
+        r"https://intranet:443 wss:\\user:two words@two.invalid",
+        r"https://intranet:443 wss:\\[redacted]@two.invalid",
+    ),
+    (
+        "'https://intranet:443 then';'https://token@two.invalid'",
+        "'https://intranet:443 then';'https://[redacted]@two.invalid'",
+    ),
+    (
+        "https://intranet:443 then wss://bad:port/path",
+        "https://intranet:443 then wss://bad:port/path",
+    ),
+    (
+        "ftp://first:private@one.invalid https://alice:443 words wss://[bad]/ref@two.invalid",
+        "ftp://[redacted]@one.invalid https://[redacted]@two.invalid",
+    ),
+    (
+        "https://user:fictional-key%40one.invalid,https://token@two.invalid",
+        "https://[redacted]%40one.invalid,https://[redacted]@two.invalid",
+    ),
+    (
+        "https://u:prefix%40sensitive-secret://tail@host.invalid",
+        "https://[redacted]@host.invalid",
+    ),
+    (
+        r"https://u:prefix%40sens:\\tail@host.invalid",
+        "https://[redacted]@host.invalid",
+    ),
+    (
+        "https://u:prefix%40sensitive nested:\\tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40sensitive nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40://private nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        r"https://u:prefix%40://private nested:\\tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40://sens://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:prefix%40://private/path nested://tail@h",
+        "https://[redacted]@h",
+    ),
+    (
+        "https://u:pa%40sens://tail@host.invalid,https://u2:secret2@two.invalid",
+        "https://[redacted]@host.invalid,https://[redacted]@two.invalid",
+    ),
+    (
+        "https://u:pa%40sens://tail",
+        "https://[redacted]%40sens://tail",
+    ),
+    (
+        "https://token@one.invalid https://u:pa%40sens://tail",
+        "https://[redacted]@one.invalid https://[redacted]%40sens://tail",
+    ),
+    (
+        "'https://intranet:443' then https://user name@host.invalid",
+        "'https://intranet:443' then https://[redacted]@host.invalid",
+    ),
+    ("123://public.invalid", "123://public.invalid"),
+    (
+        r"https://intranet:443 wss:\\\\user:two words@two.invalid",
+        r"https://intranet:443 wss:\\\\[redacted]@two.invalid",
+    ),
+    (
+        r"https://alice:443 words wss:\\\ref@two.invalid",
+        "https://[redacted]@two.invalid",
+    ),
+    (
+        "'https://intranet:443' then https://user:secret@two.invalid",
+        "'https://intranet:443' then https://[redacted]@two.invalid",
+    ),
+    (
+        "https://intranet:443 then 'https://service:8443' then https://user:secret@two.invalid",
+        "https://intranet:443 then 'https://service:8443' then https://[redacted]@two.invalid",
+    ),
+    (
+        r#"https://intranet:443 then 'https://service:8443""#,
+        r#"https://intranet:443 then 'https://service:8443""#,
+    ),
+    (
+        r#"https://intranet:443 then \"https://two.invalid\" then https://token@three.invalid"#,
+        r#"https://intranet:443 then \"https://two.invalid\" then https://[redacted]@three.invalid"#,
+    ),
+    (
+        "https://intranet:443 then 'https://token@two.invalid'; https://three.invalid",
+        "https://intranet:443 then 'https://[redacted]@two.invalid'; https://three.invalid",
+    ),
+    (
+        r#""https://intranet:443 then https://token@two.invalid" tail"#,
+        r#""https://intranet:443 then https://[redacted]@two.invalid" tail"#,
+    ),
+    (
+        r#""https://intranet:443/path' then https://token@two.invalid" tail"#,
+        r#""https://intranet:443/path' then https://[redacted]@two.invalid" tail"#,
+    ),
+    (
+        r#""https://intranet:443" then FTP://token@two.invalid"#,
+        r#""https://intranet:443" then FTP://[redacted]@two.invalid"#,
+    ),
+    (
+        r#"\\"https://intranet:443\\" then wss://user:two words@two.invalid"#,
+        r#"\\"https://intranet:443\\" then wss://[redacted]@two.invalid"#,
+    ),
+    (
+        r#""https://alice:443' then wss://token@two.invalid"#,
+        r#""https://[redacted]@two.invalid"#,
+    ),
+    (
+        r#""https://alice:443\' then wss://token@two.invalid"#,
+        r#""https://[redacted]@two.invalid"#,
+    ),
+    (
+        r"https://intranet:443/path\' then ftp://token@two.invalid",
+        r"https://intranet:443/path\' then ftp://[redacted]@two.invalid",
+    ),
+];
+
+/// Unmatched neighboring quotes keep the entire credential private, including copied scheme text.
+pub const UNMATCHED_NEIGHBOR_QUOTES: &[(&str, &str)] = &[
+    (
+        "https://alice:443 words https://two.invalid'/secret@h",
+        "[redacted][redacted]@h",
+    ),
+    (
+        r#"https://alice:443 words "https://two.invalid'/secret@h"#,
+        "[redacted][redacted]@h",
+    ),
+    (
+        r"https://alice:443 words https://two.invalid\'/secret@h",
+        "[redacted][redacted]@h",
+    ),
+];
+
 /// Completed credential hosts end before public email text and copied password echoes.
 pub const EMAIL_AFTER_CREDENTIALS: &[(&str, &str)] = &[
     (

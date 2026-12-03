@@ -45,19 +45,44 @@ pub(crate) fn enroll_rejected_identity(identity: &str, span: &str) {
     });
 }
 
+#[cfg(test)]
+thread_local! {
+    static URL_SCAN_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Byte offsets for an explicit scheme and the start of its authority.
+struct UrlScheme {
+    start: usize,
+    colon: usize,
+    authority: usize,
+}
+
 /// Finds every explicit URL scheme without consuming neighboring URLs or their separators.
-fn url_schemes(text: &str) -> Vec<(usize, usize)> {
+fn url_schemes(text: &str) -> Vec<UrlScheme> {
+    #[cfg(test)]
+    URL_SCAN_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
     let mut schemes = Vec::new();
     for (colon, _) in text.match_indices(':') {
-        if !text[colon..].starts_with("://") && !text[colon..].starts_with(":\\\\") {
-            continue;
-        }
+        let suffix = &text.as_bytes()[colon + 1..];
+        let length = match suffix {
+            [b'/', b'/', ..] => 2,
+            [b'\\', b'\\', ..] => {
+                // Quoting a command can double the backslashes in a rendered URL.
+                let run = suffix.iter().take_while(|&&byte| byte == b'\\').count();
+                if run.is_power_of_two() { run } else { 2 }
+            }
+            _ => continue,
+        };
         let scheme = text[..colon]
             .rsplit(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '+' | '-' | '.'))
             .next()
             .unwrap_or_default();
         if let Some(first) = scheme.find(|ch: char| ch.is_ascii_alphabetic()) {
-            schemes.push((colon - scheme.len() + first, colon + 3));
+            schemes.push(UrlScheme {
+                start: colon - scheme.len() + first,
+                colon,
+                authority: colon + 1 + length,
+            });
         }
     }
     schemes
@@ -65,23 +90,169 @@ fn url_schemes(text: &str) -> Vec<(usize, usize)> {
 
 /// Recognizes a completed public port or IPv6 authority before a neighboring URL.
 fn public_authority(prefix: &str) -> bool {
-    let authority = prefix
-        .split(['/', '\\', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(|ch: char| whitespace(ch) || matches!(ch, ',' | ';'));
-    if let Some(address) = authority
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-    {
-        return address.parse::<std::net::Ipv6Addr>().is_ok();
+    let authority = destination_authority(prefix);
+    if authority.starts_with('[') {
+        return completed_authority(authority);
     }
-    authority.rsplit_once(':').is_some_and(|(host, port)| {
-        !host.is_empty()
-            && !port.is_empty()
-            && port.bytes().all(|ch| ch.is_ascii_digit())
-            && port.parse::<u16>().is_ok()
+    authority.split_once(':').is_some_and(|(host, port)| {
+        valid_port(port)
+            && host
+                .strip_suffix('.')
+                .unwrap_or(host)
+                .split('.')
+                .all(valid_host_label)
     })
+}
+
+/// Splits off a quote and its escape prefix from rendered command text.
+fn trailing_quote(text: &str) -> (&str, &str) {
+    let Some(prefix) = text.strip_suffix(['\'', '"']) else {
+        return (text, "");
+    };
+    let prefix = prefix.trim_end_matches('\\');
+    (prefix, &text[prefix.len()..])
+}
+
+/// Recognizes the separators that can frame neighboring URLs.
+fn url_separator(ch: char) -> bool {
+    whitespace(ch) || matches!(ch, ',' | ';')
+}
+
+/// Reads the authority before path, query or fragment data.
+fn url_head(text: &str) -> &str {
+    text.split(['/', '\\', '?', '#']).next().unwrap_or_default()
+}
+
+/// Reads a destination authority without its trailing list separators.
+fn destination_authority(text: &str) -> &str {
+    url_head(text).trim_end_matches([',', ';'])
+}
+
+/// Checks the destination of one bounded neighboring URL.
+fn has_network_destination(
+    scheme: &str,
+    following: &str,
+    adjacent: bool,
+    quote: &str,
+    quote_opens_neighbor: bool,
+    quote_closed_previous: bool,
+) -> bool {
+    // These are the network schemes recognized by the identity projection.
+    if !["http", "https", "ws", "wss", "ftp"]
+        .iter()
+        .any(|known| scheme.eq_ignore_ascii_case(known))
+    {
+        return false;
+    }
+    let host = |tail: &str, allow_quoted_label: bool| {
+        let token = tail.trim_end_matches([',', ';']);
+        let (unquoted, closing_quote) = trailing_quote(token);
+        let matched = !quote.is_empty() && quote == closing_quote;
+        let token = if matched { unquoted } else { token };
+        let authority = url_head(token);
+        let suffix = &token[authority.len()..];
+        // Keep an escaped quote at the authority boundary in the private span.
+        if suffix.starts_with('\\') && suffix.trim_start_matches('\\').starts_with(['\'', '"']) {
+            return false;
+        }
+        let authority = authority.trim_end_matches([',', ';']);
+        let standalone = adjacent || (allow_quoted_label && quote_opens_neighbor && matched);
+        completed_authority(authority)
+            || (standalone && (valid_host_label(authority) || public_authority(authority)))
+    };
+    let following = before_public_prose(following);
+    let first_word = following.split(whitespace).next().unwrap_or_default();
+    if host(first_word, true) {
+        return true;
+    }
+
+    let authority = url_head(following);
+    let separator = authority.rfind('@').or_else(|| {
+        // The renderer supports slash-bearing passwords with a username/password
+        // separator before the slash. An @ in a path, query or fragment alone
+        // cannot establish a destination.
+        let (username, _) = authority.split_once(':')?;
+        (following.as_bytes().get(authority.len()) == Some(&b'/') && !username.starts_with('['))
+            .then(|| {
+                following
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .rfind('@')
+            })
+            .flatten()
+    });
+    separator.is_some_and(|at| {
+        // The renderer requires at least one byte of userinfo before the separator.
+        at > 0
+            && (!following[..at].contains(whitespace)
+                || url_head(first_word).contains(':')
+                || quote_closed_previous)
+            && host(
+                following[at + 1..]
+                    .split(whitespace)
+                    .next()
+                    .unwrap_or_default(),
+                false,
+            )
+    })
+}
+
+/// Distinguishes a following URL from a scheme inside a password.
+fn separated_public_url(opening_quote: &str, prefix: &str, scheme: &str, following: &str) -> bool {
+    let (before_next, next_quote) = trailing_quote(prefix);
+    if !before_next.ends_with(url_separator) {
+        return false;
+    }
+    let previous = before_next.trim_end_matches(url_separator);
+    let (unquoted, closing_quote) = trailing_quote(previous);
+    let matched = !opening_quote.is_empty() && opening_quote == closing_quote;
+    let previous = if matched { unquoted } else { previous };
+    let first_token = previous.split(whitespace).next().unwrap_or_default();
+    let adjacent = first_token == previous;
+    let quoted_pair = matched && !next_quote.is_empty() && adjacent;
+    // A matching quote can close the first URL before intervening prose.
+    let (unquoted_token, token_quote) = trailing_quote(first_token);
+    let first = if token_quote == opening_quote {
+        unquoted_token
+    } else {
+        first_token
+    };
+    let authority = url_head(first);
+    // An escape for an unmatched quote cannot serve as a path delimiter.
+    if token_quote != opening_quote && authority == unquoted_token && token_quote.starts_with('\\')
+    {
+        return false;
+    }
+    let port_or_ipv6 = public_authority(authority);
+    let complete_host = completed_authority(authority);
+    // A matching quote closes the first URL even when prose follows it.
+    let quote_closed_previous = !opening_quote.is_empty() && token_quote == opening_quote;
+    (port_or_ipv6 || complete_host)
+        && (quoted_pair || (port_or_ipv6 && complete_host && adjacent) || {
+            // Rendered commands can enclose several URLs in a single quoted argument.
+            let quote_opens_neighbor = !next_quote.is_empty();
+            let inherited_quote = !quote_opens_neighbor
+                && !opening_quote.is_empty()
+                && !before_next
+                    .match_indices(['\'', '"'])
+                    .any(|(offset, quote)| {
+                        trailing_quote(&before_next[..offset + quote.len()]).1 == opening_quote
+                    });
+            let quote = if inherited_quote {
+                opening_quote
+            } else {
+                next_quote
+            };
+            has_network_destination(
+                scheme,
+                following,
+                adjacent,
+                quote,
+                quote_opens_neighbor,
+                quote_closed_previous,
+            )
+        })
 }
 
 /// Recognizes the owner's completed-authority boundary before whitespace in free text.
@@ -103,12 +274,14 @@ fn completed_authority(token: &str) -> bool {
     let host = host.strip_suffix('.').unwrap_or(host);
     !host.contains([':', '[', ']'])
         && (host.eq_ignore_ascii_case("localhost")
-            || (host.contains('.')
-                && host.split('.').all(|label| {
-                    label.starts_with(|ch: char| ch.is_alphanumeric())
-                        && label.ends_with(|ch: char| ch.is_alphanumeric())
-                        && label.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
-                })))
+            || (host.contains('.') && host.split('.').all(valid_host_label)))
+}
+
+/// A hostname label can contain interior hyphens between letters or digits.
+fn valid_host_label(label: &str) -> bool {
+    label.starts_with(char::is_alphanumeric)
+        && label.ends_with(char::is_alphanumeric)
+        && label.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
 }
 
 /// Invalid or empty ports leave the authority unresolved and therefore private.
@@ -118,71 +291,148 @@ fn valid_port(port: &str) -> bool {
         && port.parse::<u16>().is_ok()
 }
 
+/// Ends a URL with a completed credential host before subsequent public prose.
+fn before_public_prose(text: &str) -> &str {
+    #[cfg(test)]
+    URL_SCAN_BYTES.with(|bytes| bytes.set(bytes.get() + text.len()));
+    let mut credential_at = None;
+    for (offset, ch) in text.char_indices() {
+        if ch == '@' {
+            credential_at = Some(offset);
+        } else if whitespace(ch)
+            && let Some(at) = credential_at.take()
+            && completed_authority(destination_authority(&text[at + 1..offset]))
+        {
+            return &text[..offset];
+        }
+    }
+    text
+}
+
+/// Recognizes public prose after a completed bare URL and before an @.
+fn public_prose_before_at(text: &str, at: usize) -> bool {
+    text.find(whitespace).is_some_and(|space| {
+        space < at
+            && completed_authority(
+                text[..space]
+                    .split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or_default(),
+            )
+    })
+}
+
+/// Locates a percent-encoded userinfo separator before the first whitespace.
+fn encoded_userinfo_end(authority: &str) -> Option<usize> {
+    let authority = authority.split(whitespace).next().unwrap_or_default();
+    let (userinfo, _) = authority.rsplit_once("%40")?;
+    userinfo.contains(':').then_some(userinfo.len())
+}
+
+/// Recognizes an authority that ends at the separator of a nested scheme.
+fn nested_scheme_separator(candidate: &str, boundary: usize) -> bool {
+    candidate[boundary..].starts_with("//") && candidate[..boundary].ends_with(':')
+}
+
 /// Finds userinfo in every URL, allowing slash-bearing passwords under the GH-1707 rule.
 fn userinfos(text: &str) -> Vec<(usize, usize)> {
     let schemes = url_schemes(text);
     let mut spans = Vec::new();
-    for (index, &(scheme, start)) in schemes.iter().enumerate() {
-        if spans.last().is_some_and(|&(_, end)| scheme < end) {
+    let mut boundaries = schemes
+        .iter()
+        .map(|scheme| scheme.start)
+        .filter(|&offset| trailing_quote(&text[..offset]).0.ends_with(url_separator))
+        .peekable();
+    let mut at_signs = text.match_indices('@').map(|(offset, _)| offset).peekable();
+    let mut after_at = 0;
+    for (index, scheme) in schemes.iter().enumerate() {
+        let start = scheme.authority;
+        if spans.last().is_some_and(|&(_, end)| scheme.start < end) {
             continue;
         }
-        let mut stop = schemes.get(index + 1).map_or(text.len(), |next| next.0);
+        let mut stop = schemes.get(index + 1).map_or(text.len(), |next| next.start);
         let prefix = &text[start..stop];
-        if !prefix.contains('@')
-            && (!prefix.ends_with(|ch: char| whitespace(ch) || matches!(ch, ',' | ';'))
-                || !public_authority(prefix))
+        let boundary = prefix.find(['/', '?', '#']);
+        let authority = &prefix[..boundary.unwrap_or(prefix.len())];
+        if let Some(next) = schemes.get(index + 1)
+            && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
-            && let Some(at) = text[start..].find('@')
         {
-            // A scheme inside an unresolved password is credential data, not a new URL.
-            stop = schemes[index + 1..]
-                .iter()
-                .find(|next| next.0 > start + at)
-                .map_or(text.len(), |next| next.0);
-        }
-        let mut credential_at = None;
-        for (offset, ch) in text[start..stop].char_indices() {
-            if ch == '@' {
-                credential_at = Some(offset);
-            } else if whitespace(ch)
-                && let Some(at) = credential_at.take()
+            // The first delimiter can open a nested scheme inside the password.
+            // In that case later path characters are still part of the userinfo.
+            let path_closed =
+                boundary.is_some_and(|offset| !nested_scheme_separator(prefix, offset));
+            if encoded_userinfo_end(authority).is_some()
+                && (path_closed || !prefix.ends_with(whitespace))
             {
-                let host = text[start + at + 1..start + offset]
-                    .split(['/', '?', '#'])
-                    .next()
-                    .unwrap_or_default();
-                if completed_authority(host) {
-                    // Public prose after this completed host cannot extend URL userinfo.
-                    stop = start + offset;
-                    break;
+                // Path, query or fragment data already closed this authority,
+                // and extending every such entry to a later raw @ makes each
+                // URL rescan the same suffix, trailing whitespace included.
+                // Only a nested scheme inside the authority can change the
+                // credential end, and only when a raw @ follows and the scheme
+                // is not a separated neighbor. A path-free prefix that ends in
+                // whitespace instead belongs to a whitespace-bearing password,
+                // which the neighboring-URL branch below keeps private through
+                // its raw @.
+                if !path_closed && !trailing_quote(prefix).0.ends_with(url_separator) {
+                    while at_signs.next_if(|offset| *offset < next.start).is_some() {}
+                    while boundaries.next_if(|offset| *offset < next.start).is_some() {}
+                    let candidate_end = boundaries.peek().copied().unwrap_or(text.len());
+                    if at_signs.peek().is_some_and(|&at| at < candidate_end) {
+                        stop = candidate_end;
+                    }
+                }
+            } else {
+                // Only look as far as the next separated scheme. Unseparated
+                // schemes can occur inside the following URL's password.
+                let next_start = next.authority;
+                while boundaries.next_if(|offset| *offset < next_start).is_some() {}
+                let end = boundaries.peek().copied().unwrap_or(text.len());
+                let opening_quote = trailing_quote(&text[..scheme.start]).1;
+                if !separated_public_url(
+                    opening_quote,
+                    prefix,
+                    &text[next.start..next.colon],
+                    &text[next_start..end],
+                ) {
+                    while at_signs.next_if(|offset| *offset < next_start).is_some() {}
+                    if let Some(&at) = at_signs.peek() {
+                        if public_prose_before_at(prefix, at - start) {
+                            continue;
+                        }
+                        // The qualifying @ and the schemes before it are visited
+                        // by forward cursors, even if the span ends before it.
+                        while schemes.get(after_at).is_some_and(|next| next.start <= at) {
+                            after_at += 1;
+                        }
+                        stop = schemes.get(after_at).map_or(text.len(), |next| next.start);
+                    }
                 }
             }
         }
-        let remaining = &text[start..stop];
-        let first_end = remaining
-            .find(|ch| whitespace(ch) || matches!(ch, '/' | '?' | '#' | '@'))
-            .unwrap_or(remaining.len());
+        let remaining = before_public_prose(&text[start..stop]);
         if remaining
-            .find(whitespace)
-            .zip(remaining.find('@'))
-            .is_some_and(|(space, at)| space < at)
-            && completed_authority(&remaining[..first_end])
+            .find('@')
+            .is_some_and(|at| public_prose_before_at(remaining, at))
         {
             // Only this URL ends here; subsequent schemes are still independently scanned.
             continue;
         }
-        let candidate = &text[start..stop];
+        let candidate = remaining;
         let boundary = candidate.find(['/', '?', '#']).unwrap_or(candidate.len());
         let authority = &candidate[..boundary];
         let before_slash = &candidate[..candidate.find('/').unwrap_or(candidate.len())];
         let end = authority
             .rfind('@')
             .or_else(|| {
-                // A percent-encoded separator in an authority with a password is private too.
-                let authority = authority.split(whitespace).next().unwrap_or_default();
-                let (userinfo, _) = authority.rsplit_once("%40")?;
-                userinfo.contains(':').then_some(userinfo.len())
+                // A raw @ beyond the separator of a nested scheme closes the
+                // userinfo and outranks an encoded separator inside the
+                // password; the encoded end applies only without such an @.
+                nested_scheme_separator(candidate, boundary)
+                    .then(|| candidate.rfind('@'))
+                    .flatten()
             })
+            .or_else(|| encoded_userinfo_end(authority))
             .or_else(|| {
                 before_slash
                     .contains(':')
@@ -600,7 +850,7 @@ impl Credentials {
 #[must_use]
 pub fn diagnostic(text: &str, raw: &[String]) -> String {
     let mut sources = raw.to_vec();
-    collect_credential_sources(&Value::String(text.to_owned()), &mut sources);
+    collect_credential_sources(&Value::String(text.to_owned()), &mut sources, None);
     Credentials::new(&sources, None).text(text, false)
 }
 
@@ -611,7 +861,7 @@ pub(crate) fn sdk_fields(
     holder: Option<&str>,
 ) -> (String, Value) {
     let mut sources = Vec::new();
-    collect_credential_sources(&context, &mut sources);
+    collect_credential_sources(&context, &mut sources, None);
     if !userinfos(&detail).is_empty() {
         sources.push(detail.clone());
     }
@@ -630,16 +880,20 @@ pub(crate) fn sdk_fields(
 }
 
 /// Registers credential-bearing producer strings before any copied fragment is projected.
-fn collect_credential_sources(value: &Value, sources: &mut Vec<String>) {
+fn collect_credential_sources(
+    value: &Value,
+    sources: &mut Vec<String>,
+    rendered_attempt: Option<&str>,
+) {
     match value {
         Value::String(text) => {
-            if !userinfos(text).is_empty() {
+            if rendered_attempt != Some(text.as_str()) && !userinfos(text).is_empty() {
                 sources.push(text.clone());
             }
         }
         Value::Array(values) => {
             for value in values {
-                collect_credential_sources(value, sources);
+                collect_credential_sources(value, sources, rendered_attempt);
             }
         }
         Value::Object(fields) => {
@@ -647,17 +901,39 @@ fn collect_credential_sources(value: &Value, sources: &mut Vec<String>) {
                 if !userinfos(key).is_empty() {
                     sources.push(key.clone());
                 }
-                collect_credential_sources(value, sources);
+                collect_credential_sources(value, sources, rendered_attempt);
             }
         }
         _ => {}
     }
 }
 
+/// Renders recovery arguments with the executable of the original attempt.
+fn render_attempted_command(attempt: Option<&str>, args: &[Value]) -> String {
+    let binary = if attempt.is_some_and(|command| command.starts_with("pm-rust ")) {
+        "pm-rust"
+    } else {
+        "pm"
+    };
+    crate::command_line::render_command(binary, args.iter().filter_map(Value::as_str))
+}
+
+/// Identifies a command that duplicates the structured recovery arguments.
+fn rendered_attempt(recovery: &Value) -> Option<&str> {
+    let command = recovery["attempted_command"].as_str()?;
+    let args = recovery["normalized_args"].as_array()?;
+    (render_attempted_command(Some(command), args) == command).then_some(command)
+}
+
 /// Redacts every refusal field once, before either JSON or human rendering.
 pub fn redact(payload: &mut Value, raw: &[String]) {
     let mut sources = raw.to_vec();
-    collect_credential_sources(payload, &mut sources);
+    // Analyze the underlying arguments once, before the renderer adds shell quotes.
+    collect_credential_sources(
+        payload,
+        &mut sources,
+        rendered_attempt(&payload["recovery"]),
+    );
     let original = payload.clone();
     let stored_holder = (original["code"] == "already_claimed_by")
         .then(|| original["claimed_by"].as_str())
@@ -681,19 +957,10 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
         if payload["recovery"].get("attempted_command").is_some()
             && let Some(values) = payload["recovery"]["normalized_args"].as_array()
         {
-            let args = values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            let command = if original["recovery"]["attempted_command"]
-                .as_str()
-                .is_some_and(|command| command.starts_with("pm-rust "))
-            {
-                crate::render_pm_rust_command(&args)
-            } else {
-                crate::render_pm_command(&args)
-            };
+            let command = render_attempted_command(
+                original["recovery"]["attempted_command"].as_str(),
+                values,
+            );
             payload["recovery"]["attempted_command"] = Value::String(command.clone());
             if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
                 for (before, after) in original["examples"]
@@ -763,7 +1030,11 @@ mod tests {
     /// A completed credential host cannot enroll a later public email as password material.
     #[test]
     fn round17_email_boundary_preserves_password_registration() {
-        for &(input, expected) in corpus::EMAIL_AFTER_CREDENTIALS {
+        for &(input, expected) in corpus::EMAIL_AFTER_CREDENTIALS
+            .iter()
+            .chain(corpus::NEIGHBORING_URLS)
+            .chain(corpus::UNMATCHED_NEIGHBOR_QUOTES)
+        {
             assert_eq!(diagnostic(input, &[]), expected);
             for persisted in [false, true] {
                 let raw = if persisted {
@@ -771,7 +1042,9 @@ mod tests {
                 } else {
                     vec![input.to_owned()]
                 };
-                let mut payload = json!({"detail":input,"claimed_by":input,"recovery":{"normalized_args":["--message",input],"attempted_command":"placeholder","suggested_retry":"pm --help"}});
+                let args = ["--message", input];
+                let command = crate::render_pm_command(args);
+                let mut payload = json!({"detail":input,"claimed_by":input,"examples":[command],"recovery":{"normalized_args":args,"attempted_command":command,"suggested_retry":"pm --help"}});
                 redact(&mut payload, &raw);
                 assert_eq!(payload["detail"], expected);
                 assert_eq!(payload["claimed_by"], expected);
@@ -781,6 +1054,133 @@ mod tests {
                     input != expected
                 );
             }
+        }
+        let mut independent = json!({
+            "detail": "copied fictional-password",
+            "recovery": {
+                "normalized_args": ["--message", "public"],
+                "attempted_command": "pm --message https://user:fictional-password@host.invalid"
+            }
+        });
+        redact(&mut independent, &[]);
+        assert_eq!(independent["detail"], "copied [redacted]");
+        assert_eq!(independent["recovery"]["normalized_args"][1], "public");
+    }
+
+    /// List and prose boundaries limit parsing work to a fixed multiple of input size.
+    #[test]
+    fn url_lists_bound_scanning_work() {
+        for count in [64, 128] {
+            for separator in [",", ";"] {
+                for port in ["", ":443"] {
+                    let public = (0..count)
+                        .map(|index| format!("https://host{index}.invalid{port}"))
+                        .collect::<Vec<_>>()
+                        .join(separator);
+                    let input = format!("{public}{separator}https://user:password@h");
+                    let expected = format!("{public}{separator}https://[redacted]@h");
+                    assert_bounded_url_scan(&input, &expected);
+                }
+            }
+            let public = "custom://host.invalid:443 words ".repeat(count);
+            let input = format!("{public}custom://user:password@two.invalid");
+            let expected = format!("{public}custom://[redacted]@two.invalid");
+            assert_bounded_url_scan(&input, &expected);
+
+            let encoded = "custom://user:password%40one.invalid,".repeat(count);
+            let masked = "custom://[redacted]%40one.invalid,".repeat(count);
+            let input = format!("{encoded}custom://user:password@two.invalid");
+            let expected = format!("{masked}custom://[redacted]@two.invalid");
+            assert_bounded_url_scan(&input, &expected);
+
+            let repeated = "custom://u:p%40one.invalid/path/".repeat(count);
+            let input = format!("{repeated} https://user:password@two.invalid");
+            let expected = format!(
+                "{} https://[redacted]@two.invalid",
+                "custom://[redacted]%40one.invalid/path/".repeat(count)
+            );
+            assert_bounded_url_scan(&input, &expected);
+
+            let repeated = r"custom:\\u:p%40one.invalid/path/".repeat(count);
+            let input = format!("{repeated} https://user:password@two.invalid");
+            let expected = format!(
+                "{} https://[redacted]@two.invalid",
+                r"custom:\\[redacted]%40one.invalid/path/".repeat(count)
+            );
+            assert_bounded_url_scan(&input, &expected);
+
+            // Whitespace-bearing encoded entries stay private by swallowing to
+            // their raw @, and the first span covers every nested scheme, so
+            // the scan of a long repeated input stays linear.
+            let repeated = "custom://u:p%40x ".repeat(count);
+            let input = format!("{repeated}https://user:password@two.invalid");
+            assert_bounded_url_scan(&input, "custom://[redacted]@two.invalid");
+
+            // A path already closed these encoded entries, so trailing
+            // whitespace must not reopen the unbounded extension.
+            let repeated = "custom://u:p%40one.invalid/path/ ".repeat(count);
+            let input = format!("{repeated}https://user:password@two.invalid");
+            let expected = format!(
+                "{}https://[redacted]@two.invalid",
+                "custom://[redacted]%40one.invalid/path/ ".repeat(count)
+            );
+            assert_bounded_url_scan(&input, &expected);
+
+            // A nested scheme delimiter inside the userinfo is password text,
+            // so repeated entries swallow to the first raw @ and stay linear.
+            let repeated = "custom://u:p%40://x ".repeat(count);
+            let input = format!("{repeated}https://user:password@two.invalid");
+            assert_bounded_url_scan(&input, "custom://[redacted]@two.invalid");
+
+            // A raw @ in a separate URL cannot justify extending each entry.
+            let repeated = "custom://u:p%40://x".repeat(count);
+            let input = format!("{repeated} https://user:password@two.invalid");
+            let expected = format!(
+                "{}custom://[redacted]@two.invalid",
+                "custom://[redacted]%40://x".repeat(count - 1)
+            );
+            assert_bounded_url_scan(&input, &expected);
+        }
+    }
+
+    /// Counts scanner input bytes rather than measuring elapsed time on CI runners.
+    fn assert_bounded_url_scan(input: &str, expected: &str) {
+        URL_SCAN_BYTES.with(|bytes| bytes.set(0));
+        assert_eq!(redact_token(input), expected);
+        let examined = URL_SCAN_BYTES.with(std::cell::Cell::get);
+        assert_url_scan_budget(examined, input.len());
+    }
+
+    /// Reports how far a scan exceeded the three-pass budget.
+    fn assert_url_scan_budget(examined: usize, input_bytes: usize) {
+        assert!(
+            examined <= 3 * input_bytes,
+            "{examined} bytes scanned for {input_bytes} bytes of input"
+        );
+    }
+
+    /// A scan may use its entire budget and must report the first byte over it.
+    #[test]
+    #[should_panic(expected = "31 bytes scanned for 10 bytes of input")]
+    fn url_scan_budget_reports_excess_work() {
+        assert_url_scan_budget(30, 10);
+        assert_url_scan_budget(31, 10);
+    }
+
+    /// Raw URL spans and direct SDK refusal fields keep the same boundaries as CLI recovery.
+    #[test]
+    fn neighboring_urls_in_sdk_fields() {
+        for &(input, _) in corpus::UNMATCHED_NEIGHBOR_QUOTES {
+            assert_eq!(redact_token(input), "https://[redacted]@h", "{input}");
+        }
+        for &(input, expected) in corpus::NEIGHBORING_URLS
+            .iter()
+            .chain(corpus::UNMATCHED_NEIGHBOR_QUOTES)
+        {
+            let (detail, context) =
+                sdk_fields(input.to_owned(), json!({"details":{"source":input}}), None);
+            assert_eq!(detail, expected, "{input}");
+            assert_eq!(context["details"]["source"], expected, "{input}");
         }
     }
 
