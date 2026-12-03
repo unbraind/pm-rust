@@ -590,7 +590,8 @@ reaches a raw `@`. For `https://u:prefix%40sensitive-secret://tail@host.invalid`
 the whole userinfo is masked as `https://[redacted]@host.invalid` instead of
 ending the span at the encoded separator. The credential candidate extends past
 an unseparated nested scheme only as far as the next separated scheme, and only
-when a raw `@` exists, so encoded URL lists keep the bounded scanning budget.
+when a raw `@` exists within that candidate. An `@` in the next list entry
+cannot cause earlier entries to rescan the same suffix.
 Without such an `@` the encoded end still applies:
 `https://user:fictional-key%40one.invalid,https://token@two.invalid` keeps its
 encoded host visible in the shared corpus. A scheme in the path of an encoded

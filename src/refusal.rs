@@ -377,8 +377,9 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
                 if !path_closed && !trailing_quote(prefix).0.ends_with(url_separator) {
                     while at_signs.next_if(|offset| *offset < next.start).is_some() {}
                     while boundaries.next_if(|offset| *offset < next.start).is_some() {}
-                    if at_signs.peek().is_some() {
-                        stop = boundaries.peek().copied().unwrap_or(text.len());
+                    let candidate_end = boundaries.peek().copied().unwrap_or(text.len());
+                    if at_signs.peek().is_some_and(|&at| at < candidate_end) {
+                        stop = candidate_end;
                     }
                 }
             } else {
@@ -1130,6 +1131,15 @@ mod tests {
             let repeated = "custom://u:p%40://x ".repeat(count);
             let input = format!("{repeated}https://user:password@two.invalid");
             assert_bounded_url_scan(&input, "custom://[redacted]@two.invalid");
+
+            // A raw @ in a separate URL cannot justify extending each entry.
+            let repeated = "custom://u:p%40://x".repeat(count);
+            let input = format!("{repeated} https://user:password@two.invalid");
+            let expected = format!(
+                "{}custom://[redacted]@two.invalid",
+                "custom://[redacted]%40://x".repeat(count - 1)
+            );
+            assert_bounded_url_scan(&input, &expected);
         }
     }
 
