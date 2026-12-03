@@ -1,16 +1,45 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, readFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { argument, authoritative, relationshipRoots } from './context-real-helpers.mts';
+import { signalProof, spawnProof } from './native-adapter-proof-process.mts';
 import { measure } from './latency-measure.mts';
 import { measureRuntimes } from './bench-schedule.mts';
 import { benchmarkOracleVersion } from './bench-oracle-version.mts';
+
+type ProofExit = { code: number | null; signal: NodeJS.Signals | null };
+
+/** Exercise a ready proof and retain its fixture until the supervisor and pipes close. */
+async function runInterruptProof(child: ReturnType<typeof spawnProof>, root: string,
+  interrupt: () => void, verify: (result: ProofExit) => void): Promise<void> {
+  const terminated = new Promise<ProofExit>(resolve => {
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+  // The supervisor can report a nested spawn error while it is still running.
+  let launchError: Error | undefined;
+  child.once('error', error => { launchError = error; });
+  try {
+    const ready = join(root, 'ready');
+    for (let attempt = 0; !launchError && !existsSync(ready) && attempt < 500; attempt++) await setTimeout(10);
+    if (launchError) throw launchError;
+    assert.ok(existsSync(ready), 'cargo never reached the rewritten-source phase');
+    interrupt();
+    const result = await terminated;
+    if (launchError) throw launchError;
+    verify(result);
+  } finally {
+    signalProof(child, 'SIGKILL');
+    await terminated;
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   for (const delivery of ['process group', 'parent only', 'cargo only'] as const) {
@@ -27,43 +56,79 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       writeFileSync(script, readFileSync(new URL('./perf-revert-proof.mts', import.meta.url)));
       const cargo = join(root, 'bin/cargo');
       const cargoProgram = join(root, 'cargo.mjs');
-      writeFileSync(cargoProgram, "import { renameSync, writeFileSync } from 'node:fs';\nwriteFileSync('ready.stage', String(process.pid));\nrenameSync('ready.stage', 'ready');\nsetInterval(() => {}, 1000);\n");
+      // Preload the interrupt listener only in the selected process. It never publishes its PID.
+      const interrupt = join(root, 'interrupt.mjs');
+      writeFileSync(interrupt, `import { existsSync } from 'node:fs';
+const poll = setInterval(() => {
+  if (existsSync('interrupt')) { clearInterval(poll); process.kill(process.pid, '${signal}'); }
+}, 10);
+poll.unref();
+`);
+      const cargoImports = delivery === 'cargo only' ? "import './interrupt.mjs';\n" : '';
+      writeFileSync(cargoProgram, cargoImports + "import { writeFileSync } from 'node:fs';\nwriteFileSync('ready', '');\nsetTimeout(() => process.exit(1), 12000);\n");
       writeFileSync(cargo, '#!/bin/sh\nexec "$PM_PROOF_NODE" "$PM_PROOF_CHILD"\n');
       chmodSync(cargo, 0o755);
-      const child = spawn(process.execPath, [script], {
-        cwd: root, detached: true, stdio: 'ignore',
+      const args = delivery === 'parent only' ? ['--import', pathToFileURL(interrupt).href, script] : [script];
+      const child = spawnProof(process.execPath, args, {
+        cwd: root,
         env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
           PM_PROOF_NODE: process.execPath, PM_PROOF_CHILD: cargoProgram },
       });
-      const completed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-        child.once('error', reject);
-        child.once('exit', (code, signal) => resolve({ code, signal }));
-      });
-      try {
-        for (let attempt = 0; !existsSync(join(root, 'ready')) && attempt < 500; attempt++) await setTimeout(10);
-        assert.ok(existsSync(join(root, 'ready')), 'cargo never reached the rewritten-source phase');
-        const rawPid = readFileSync(join(root, 'ready'), 'utf8');
-        assert.match(rawPid, /^[1-9][0-9]*$/);
-        const cargoPid = Number(rawPid);
-        assert.ok(Number.isSafeInteger(cargoPid) && cargoPid > 1, 'cargo PID must identify an ordinary child process');
+      await runInterruptProof(child, root, () => {
         for (const [name, bytes] of originals) assert.notEqual(readFileSync(join(root, `src/${name}.rs`), 'utf8'), bytes);
-        assert.ok(child.pid && child.pid > 1);
-        const target = delivery === 'process group' ? -child.pid : delivery === 'parent only' ? child.pid :
-          cargoPid;
-        process.kill(target, signal);
-        const result = await completed;
+        if (delivery === 'process group') signalProof(child, signal);
+        else writeFileSync(join(root, 'interrupt'), '');
+      }, result => {
         for (const [name, bytes] of originals) assert.equal(readFileSync(join(root, `src/${name}.rs`), 'utf8'), bytes);
         assert.deepEqual(result, { code: signal === 'SIGINT' ? 130 : 143, signal: null });
-      } finally {
-        if (child.pid) {
-          try { process.kill(-child.pid, 'SIGKILL'); } catch { /* The process group already exited. */ }
-        }
-        await completed;
-        rmSync(root, { recursive: true, force: true });
-      }
+      });
     });
   }
 }
+
+test('a nested launch failure ends readiness and retains the fixture until supervisor close', {
+  skip: process.platform === 'win32', timeout: 12000,
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-launch-error-'));
+  const child = spawnProof(join(root, 'missing-proof-command'), [], { cwd: root, env: {} });
+  const commands = child.stdio[4];
+  assert.ok(commands && 'write' in commands);
+  const write = commands.write.bind(commands);
+  const reported = once(child, 'error', { signal: AbortSignal.timeout(6000) });
+  const terminated = new Promise<boolean>(resolve => child.once('close', () => resolve(existsSync(root))));
+  // Hold both exit paths so the fixture can check its lifetime while cleanup is pending.
+  const cleanupRequested = new Promise<void>(resolve => {
+    commands.write = (...args: unknown[]) => {
+      if (args[0] === '"finish"\n') return true;
+      if (args[0] === '"SIGKILL"\n') {
+        resolve();
+        return true;
+      }
+      return Reflect.apply(write, commands, args);
+    };
+  });
+  const outcome = runInterruptProof(child, root,
+    () => assert.fail('unlaunchable work cannot reach readiness'),
+    () => assert.fail('a launch failure must be propagated')).catch((error: unknown) => error);
+  const wait = new AbortController();
+  try {
+    const [launchError] = await reported;
+    assert.match(launchError.message, /ENOENT|not found/i);
+    const requested = await Promise.race([cleanupRequested.then(() => true),
+      setTimeout(2500, false, { signal: wait.signal })]);
+    assert.equal(requested, true, 'launch failure must stop readiness polling immediately');
+    write('"SIGKILL"\n');
+    assert.equal(await terminated, true, 'fixture must still exist when the supervisor closes');
+    assert.equal(await outcome, launchError);
+    assert.equal(existsSync(root), false);
+  } finally {
+    wait.abort();
+    if (child.exitCode === null && child.signalCode === null) write('"SIGKILL"\n');
+    await terminated;
+    await outcome;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('README advertises every supported native context depth', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');

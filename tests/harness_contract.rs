@@ -14,6 +14,7 @@ fn harness_behavior() -> Result<(), Box<dyn std::error::Error>> {
         .arg("--test-concurrency=2")
         .args([
             "scripts/harness.test.mts",
+            "scripts/native-adapter-proof-process.test.mts",
             "scripts/crash-oracle-pin.test.mts",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))

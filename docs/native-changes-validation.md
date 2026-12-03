@@ -67,6 +67,22 @@ exclusive resume, prefix integrity, cancellation before checkpoint admission,
 canonical field projection, duplicate-event admission, delayed-reply correlation
 and UTF-8 filename admission. The fixed checkout is never modified by that harness.
 
+On POSIX, a watchdog joins the detached proof group before the command starts.
+It receives termination requests on a private channel and signals its own group.
+It also runs the timeout independently of the caller and supervisor. On a normal
+timeout it sends `SIGTERM` when it observes the deadline, then waits five seconds
+from that signal before sending `SIGKILL`. A failed timeout notice write
+triggers immediate `SIGKILL` before any `SIGTERM`. If the supervisor exits during
+the grace period after completion was accepted, the watchdog stays up until the
+scheduled `SIGKILL`. When the supervisor exits before the deadline after accepted
+completion, the watchdog exits without signals. The supervisor reports
+command status after both diagnostic pipes close. A descendant that keeps a
+pipe open can exhaust the deadline after the command exits successfully.
+The watchdog stays armed until the caller
+accepts completion within the deadline and the supervisor exits. This covers
+descendants that closed both diagnostic pipes and avoids signalling a reused
+group ID. Windows signals the spawned command through its child handle.
+
 ```sh
 cargo +1.90.0 test --locked --lib changes::tests -- --test-threads=2
 cargo +1.90.0 test --locked --test changes_contract -- --test-threads=2

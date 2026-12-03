@@ -7,13 +7,123 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#209","github_author:unbraind"
 created_at: "2026-11-29T16:05:03Z"
-updated_at: "2026-12-02T22:47:48.396Z"
+updated_at: "2026-12-03T07:57:19.848Z"
 author: pm-github
-deferred_fields[4]{field,reason}:
+deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #209. Required fields can be filled after triage.
-  assignee,Imported from GitHub issue #209. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #209. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #209. Required fields can be filled after triage.
+comments[24]{created_at,author,text}:
+  "2026-12-03T07:53:23.380Z",codex-sol,"Evidence recorded on 2026-11-30T23:54:13.828Z before the main merge.\n\nConfirmed both direct group-ID sends are still present on main after PR 210. Reproduce late signal attempts with a recording process double, then verify interrupt delivery and timeout cleanup with targeted tests."
+  "2026-12-03T07:53:25.084Z",codex-sol,"Evidence recorded on 2026-11-30T23:55:06.751Z before the main merge.\n\nOn main 98cc08a a recording process double executed the existing runner callbacks: owned SIGTERM, then three SIGKILL attempts against the simulated replacement (escalation, buffered diagnostic overflow, close). The fixture's original interrupt and finally blocks made two replacement attempts. Both zero-attempt assertions failed, with no OS signals. Use a private control channel so only the live POSIX group leader addresses its own group; remove the persisted cargo PID from the fixture."
+  "2026-12-03T07:53:26.807Z",codex-sol,"Evidence recorded on 2026-12-01T00:04:32.965Z before the main merge.\n\nSix isolated behavioral reverts failed their expected assertions: missing exitCode guard (2 failures), missing signalCode guard (2), accepting a disconnected supervisor (1), replacing private IPC with a numeric PID lookup during delivery (1), omitting escalation (1), and targeting only the exited command instead of its live group (1). In the last case the independent descendant connection reported expiry. Restoring the implementation passed all six tests."
+  "2026-12-03T07:53:28.310Z",codex-sol,"Evidence recorded on 2026-12-01T00:08:29.338Z before the main merge.\n\nThe POSIX supervisor accepts only group signals over private IPC. For single-process SIGINT/SIGTERM, only the chosen performance fixture process loads a listener and signals itself. The selected native revert command emitted byte-identical JSON receipts through Node and Bun with a recording cargo fixture. The pinned oracle's independently reproduced linked-test escalation is tracked in #219; #161 already tracks the separate context manager."
+  "2026-12-03T07:53:29.809Z",codex-sol,"Evidence recorded on 2026-12-01T00:26:26.589Z before the main merge.\n\nFinal named-file gates on Linux: Node 35/35; Rust harness_contract 3/3. The seven proof-process cases and six live interrupt cases pass on Bun. Across both named files the installed Bun 1.3.5 passed 33/35 on the final source; the CI-selected current Bun 1.4.5 passed 34/35. The paired-binary benchmark hit Bun's default five-second test deadline, as it also did on untouched main. The command-selection benchmark also timed out on 1.3.5. Both files and their time limits are intact. The linked Node and Cargo commands passed; the full linked Bun command records the baseline timeout. TypeScript project and touched-harness checks, ESLint, Rust formatting and all-target Clippy passed. Exact-prefix and public path checks passed; public evidence retained 37 references across 21 receipts. Six isolated ownership mutations failed, restoration passed 7/7. The release and four-dimension coverage gates belong to CI."
+  "2026-12-03T07:53:31.501Z",codex-sol,"Evidence recorded on 2026-12-01T00:34:08.237Z before the main merge.\n\nAdditional live-tree control on 7b0a3e9: after a timeout, the command exited and a TERM-resistant descendant with closed diagnostic pipes reported its watchdog expiry. The supervisor now retains its private endpoint through the five-second timeout grace even after the command and both pipes close. Ordinary performance interrupts keep their original exit codes."
+  "2026-12-03T07:53:33.506Z",codex-sol,"Evidence recorded on 2026-12-01T00:39:59.921Z before the main merge.\n\nSeven isolated ownership reverts on the revised source failed the named assertions. Numeric-exit and signal-exit guards failed two tests each; missing disconnect guard, numeric delivery and lost escalation each failed one. Signalling only the expired command failed both live-tree controls. Releasing the supervisor at pipe close failed the independent closed-pipe control with termexpired instead of term. Restored source passed 8/8. Disposable replay also confirmed the pinned importer leaves the assignee deferral absent after claim/release, and structured updates treat deferred_fields as read-only."
+  "2026-12-03T07:53:35.747Z",codex-sol,"Evidence recorded on 2026-12-01T00:46:52.646Z before the main merge.\n\nPR https://github.com/unbraind/pm-rust/pull/220. The closed-pipe control covers review threads PRRT_kwDOTwgMRs69zoL7 and PRRT_kwDOTwgMRs69zps5. First-head CI https://github.com/unbraind/pm-rust/actions/runs/46545403397 and CodeQL https://github.com/unbraind/pm-rust/actions/runs/46545402847 belong to 7b0a3e9. The follow-up head has its own checks at https://github.com/unbraind/pm-rust/pull/220/checks. Thread PRRT_kwDOTwgMRs69zps7 concerns importer creation deferral metadata: the repository-pinned claim resolves the assignee deferral, release removes the assignment, and re-import preserves that lifecycle result."
+  "2026-12-03T07:53:37.866Z",codex-sol,"Evidence recorded on 2026-12-01T00:48:56.162Z before the main merge.\n\nFinal targeted gates for the closed-pipe fix: all eight proof-process tests passed independently on Node and Bun 1.4.5, including both live descendants. The pinned linked runs passed Rust harness_contract 3/3, Node 35/36 and Bun 33/36. Only existing benchmark deadlines failed in the latter two: paired binaries on Node, plus command selections and invalid profiles on Bun. The paired benchmark also timed out on untouched main. A separate concurrent Rust invocation hit the paired benchmark timeout and could not relaunch its executable in two tests. The pinned linked Rust invocation subsequently passed all three. TypeScript, ESLint and formatting passed. Clippy had passed against the same Rust sources. No thresholds changed."
+  "2026-12-03T07:53:39.791Z",codex-sol,"Evidence recorded on 2026-12-01T01:51:14.083Z before the main merge.\n\nRound 1, PRRT_kwDOTwgMRs69zps7. Materialized tracker records must match their append-only histories. The pinned CLI prunes resolved creation deferrals on mutation. The first claim adds assignee and resolves its creation deferral. Release removes the assignment, so the open item has no assignee and retains the other three creation deferrals. The unclaimed #219 import retains all four. Confirmed both records with pinned strict history verification and reproduced 4 to 3 to 3 in a disposable non-git copy of main. As an adversarial control, restoring the proposed assignee row and count in a disposable copy of the PR item failed strict verification with current_item_hash_mismatch. The canonical item and its history already agree. Any policy to defer assignee again on release belongs to the published tracker CLI lifecycle."
+  "2026-12-03T07:53:42.157Z",codex-sol,"Evidence recorded on 2026-12-01T01:52:40.556Z before the main merge.\n\nRound 1 gates: both linked strict history checks passed. In protected disposable copies, restoring the assignee row on #209 or removing it on unclaimed #219 independently failed the same verifier with exit 1 and current_item_hash_mismatch. The checks compare the complete materialized item with the latest history hash, covering all persisted deferral rows and other fields. Named Node tests passed 36/36. Bun 1.4.5 passed 35/36, with only the paired-binary case reaching the existing five-second deadline already reproduced on main. TypeScript, ESLint and Rust formatting passed. The previous Rust harness passed 3/3 through the pinned CLI and carries the same source. Only tracker evidence changed this round."
+  "2026-12-03T07:53:44.609Z",codex-sol,"Evidence recorded on 2026-12-01T03:16:10.152Z before the main merge.\n\nRound 2 reproduction on 6ac4b2c: all three isolated controls failed. Suspending the detached supervisor kept escalation pending. Blocking the caller through the timeout allowed command close to retire control while a closed-pipe descendant survived. A shell terminated by SIGPIPE was reported with status zero. The same group needs an independently scheduled deadline and a completion handshake. Any signalled command needs a nonzero fallback status."
+  "2026-12-03T07:53:46.643Z",codex-sol,"Evidence recorded on 2026-12-01T03:24:12.544Z before the main merge.\n\nRound 2 class rules: hard stops must progress even when the process being stopped cannot service IPC; command completion must retain the watchdog until the caller accepts within the deadline and the supervisor actually exits; any signal exit must retain a nonzero fallback. The watchdog joins the detached group before work starts, accepts private requests directly, uses its own process-group membership, and owns soft and hard deadlines. Windows retains direct handle signalling. Revert proof in disposable copies: relaying SIGKILL via the supervisor failed both stopped-supervisor variants; allowing the watchdog to retire on command close failed the stalled-caller control; dropping the signalled-exit fallback failed SIGPIPE. The restored scoped file passed 12/12 on Node and Bun. The recording cargo control produced identical JSON through Node and Bun."
+  "2026-12-03T07:53:48.664Z",codex-sol,"Evidence recorded on 2026-12-01T03:24:34.973Z before the main merge.\n\nReview evidence: PRRT_kwDOTwgMRs692SvV is covered by the caller-stall test, which makes the command exit while the caller remains blocked and verifies the descendant connection closes on hard stop. PRRT_kwDOTwgMRs692Sva is covered by ignored and terminating signals. The orchestrator also supplied a stopped-supervisor report; the independent timer and explicit hard-stop tests cover it. The prior assignee-deferral disposition still applies."
+  "2026-12-03T07:53:50.823Z",codex-sol,"Evidence recorded on 2026-12-01T03:29:34.399Z before the main merge.\n\nThe same liveness rule applies if the timeout notice cannot be delivered. A dedicated real-process control closes the private notice pipe after readiness and stops the supervisor, then demands both a SIGKILL exit and descendant socket closure. Removing the watchdog fallback makes that test fail. This is the fourth independently rejected revert, alongside supervisor relay, disposal at command close, and zero exit for ignored signals."
+  "2026-12-03T07:53:52.472Z",codex-sol,"Evidence recorded on 2026-12-01T03:36:03.911Z before the main merge.\n\nRound 2 final targeted gates: the proof-process file passed 13/13 on Node and Bun. The two linked JavaScript files passed 40/41 each in the final direct runs, with only the existing paired-binary benchmark deadline. The earlier pinned linked runs before the notice-pipe case finished at Node 39/40 and Bun 37/40; Bun also exceeded its deadline in two real-copy cases. The final linked Rust harness_contract passed 3/3 after the notice-pipe change, and both linked strict history checks passed. TypeScript, ESLint, Rust formatting and byte-identical Node/Bun native proof JSON passed. Four independent behavioral reverts failed their expected checks with assertion counts 2, 1, 1 and 1. The proof and documentation files and targeted test commands are already linked on this item."
+  "2026-12-03T07:53:54.169Z",codex-sol,"Evidence recorded on 2026-12-01T03:59:02.722Z before the main merge.\n\nThree review findings after d7a55f2 extend the cleanup and completion contracts. PRRT_kwDOTwgMRs692_uK: normal completion is reported after both diagnostic pipes close. PRRT_kwDOTwgMRs692_uY: with the notice pipe lost, a SIGKILL after the deadline still reports timeout when no explicit stop was requested. PRRT_kwDOTwgMRs692_ue: the signal helper now accepts only SIGINT, SIGTERM and SIGKILL. A deadline is configured in the collector, with no silent timeout message left on the supervisor IPC."
+  "2026-12-03T07:53:55.821Z",codex-sol,"Evidence recorded on 2026-12-01T04:01:07.184Z before the main merge.\n\nLate round 2 reversible controls: discarding the lost-notice fallback failed the broken-notice timeout; treating an explicit SIGKILL as timeout failed the closed-notice explicit stop observed after deadline; reporting on child exit instead of diagnostic closure failed the inherited-pipe test. Reintroducing timeout as a signalProof literal failed the exhaustive TypeScript signal contract. All four disposable reverts independently rejected, and the final scoped file passed 14/14 on Node and Bun. Bun reports a deliberately destroyed notice pipe as ended; observing it close while the supervisor is live preserves the distinction on both runtimes."
+  "2026-12-03T07:53:57.396Z",codex-sol,"Evidence recorded on 2026-12-01T04:06:28.986Z before the main merge.\n\nFinal late round 2 gates: Node 26.13 passed 42/42 across the named harness files. Bun 1.4.5 passed 41/42 with the existing paired-binary deadline; both runtimes independently passed the 14 proof-process tests. The pinned linked Rust harness_contract repeated successfully at 3/3. TypeScript, ESLint, changelog, identity and privacy checks are required before push. All source and test paths were already linked. Prior-head CI passed 17/17 and CodeQL passed; the follow-up commit has its own runs."
+  "2026-12-03T07:53:58.931Z",codex-sol,"Evidence recorded on 2026-12-02T03:39:32.155Z before the main merge.\n\nRound 3. PRRT_kwDOTwgMRs69zps7 is still factually wrong. Strict history verification matches the materialized item: assignee is absent and three creation deferrals remain. The unclaimed #219 import still has four, including assignee. Restoring the assignee row in a disposable copy fails strict verification with current_item_hash_mismatch. The pinned claim resolves that deferral and release removes the assignment. Re-deferring assignee on release belongs to the published tracker CLI, not this PR.\n\nPRRT_kwDOTwgMRs694I8r is valid. The watchdog can accept completion, then send SIGTERM at the deadline, then see the supervisor exit during grace. The old disconnect handler called process.exit(0) because finished was true, which cancelled the pending SIGKILL. A TERM-resistant descendant then survived. Immediate hardStop on that disconnect is also wrong: it skips the remaining documented grace. Command-pipe EOF is not the same event, because the caller still holds that pipe, so the grace timer has to survive both disconnect and EOF.\n\nFix: after expire(), disconnect and command-pipe EOF leave the scheduled grace SIGKILL in place. Completion that never timed out still exits without signals. Caller loss before a timeout still hard-stops.\n\nRevert proof in disposable copies of the proof-process module, same named test: restoring exit-on-finished failed with \"the grace SIGKILL must still reap a TERM-resistant descendant\". Replacing the grace wait with immediate hardStop when timedOut failed with \"SIGKILL must wait out the grace period after the supervisor exits\". Restored source passed 15/15 on Node and Bun 1.3.5 for scripts/native-adapter-proof-process.test.mts."
+  "2026-12-03T07:54:00.612Z",codex-sol,"Evidence recorded on 2026-12-02T11:41:20.871Z before the main merge.\n\nRound 4 starts from the pulled 3f68136. Nine review threads remain open. The pinned 2026.11.18 CLI verifies the recorded assignee lifecycle. The eight remaining threads cover the timeout boundary, grace timing, notice documentation and process-fixture regressions. Use named-file tests and isolate each behavioral revert. Keep this item open and unclaimed."
+  "2026-12-03T07:56:24.374Z",codex-sol,"Round 4 evidence for c8377ec. Merged main at b7ccefe with the release proof sources unchanged. The tracker starts with main's #209 history and canonical #219 import. Re-recorded 21 evidence comments, eight source links, two docs links and six test commands with their existing execution settings.\n\nPRRT_kwDOTwgMRs69zps7 is factually wrong about the persisted record. The pinned claim resolves the assignee creation deferral and release clears the assignment. Strict history verification passes for unassigned #209 with three deferrals and unclaimed #219 with four. In a disposable copy of the merged tracker, restoring the proposed assignee row on #209 fails verification with exit 1 and current_item_hash_mismatch.\n"
+  "2026-12-03T07:56:27.617Z",codex-sol,"Round 4 disposable Node reverts for c8377ec. Each revert ran the matching test by name and exited 1. Restoring the source passed all nine focused tests.\n\nPRRT_kwDOTwgMRs6-cab4. Reverting the guide fails the normal grace and failed-notice documentation assertion. Letting expire continue after a failed notice separately makes the signal trace contain SIGTERM after immediate SIGKILL.\n\nPRRT_kwDOTwgMRs6-cab9. Removing the launch-error readiness check fails the prompt-cleanup assertion. Restoring a rejecting launch promise observed after polling separately fails with unhandledRejection.\n\nPRRT_kwDOTwgMRs6-cacA. Removing the supervisor close wait makes the nested-launch regression see the fixture missing at the close event. The fixed path propagates the same launch error after cleanup.\n\nPRRT_kwDOTwgMRs6-cacG. Removing the deadline check in the disconnect callback produces a quiet exit at the overdue boundary. The clocked watchdog test expects SIGTERM followed by the full grace.\n\nPRRT_kwDOTwgMRs6-cacS. Restoring a kill timer anchored to the configured deadline puts SIGTERM and SIGKILL in the same overdue tick. The clocked test expects SIGKILL at the end of the grace measured from the actual SIGTERM.\n\nPRRT_kwDOTwgMRs6-cacW. Bypassing the exited-handle guard only for registered children records a replacement SIGTERM and SIGKILL on the production command pipe. The existing IPC fallback tests are retained.\n\nPRRT_kwDOTwgMRs6-cacb. Forwarding finish before the stop reverses the order in the command-pipe regression. The live grace fixture also verifies the supervisor can be stopped before finish is forwarded.\n\nPRRT_kwDOTwgMRs6-cach. Restoring the unbounded polling race samples again after timeout and fails the missing-TERM regression. The test releases the simulated polling source in its own cleanup.\n"
+  "2026-12-03T07:57:19.838Z",codex-sol,"Round 4 gates on the merged source. The pinned linked runs passed 52/52 on Node 24.19.0 and 52/52 on Bun 1.3.5. Both selected only scripts/harness.test.mts and scripts/native-adapter-proof-process.test.mts. TypeScript project checks, explicit harness type checking and scoped ESLint passed. Strict history verification passed for #209 and #219 before this annotation. Ten isolated behavioral and documentation reverts failed their expected assertions.\n\nThe merge preserves main's GitHub metadata and the canonical #219 import. The merge receipt contains hashes only. Review this round's exact-head checks at https://github.com/unbraind/pm-rust/pull/220/checks. This item remains open and unclaimed.\n"
+files[8]:
+  - path: .agents/pm/history/pm-rust-github-209f88df620c-209.jsonl
+    scope: project
+    note: Records the assignee deferral resolution and later release
+  - path: .agents/pm/issues/pm-rust-github-209f88df620c-209.toon
+    scope: project
+    note: Claimed and released item verified against its history
+  - path: .agents/pm/issues/pm-rust-github-209f88df620c-219.toon
+    scope: project
+    note: Untouched imported creation-deferral control
+  - path: scripts/harness.test.mts
+    scope: project
+  - path: scripts/native-adapter-changes-revert.mts
+    scope: project
+  - path: scripts/native-adapter-proof-process.mts
+    scope: project
+  - path: scripts/native-adapter-proof-process.test.mts
+    scope: project
+  - path: tests/harness_contract.rs
+    scope: project
+tests[6]:
+  - command: node --test --test-concurrency=1 scripts/harness.test.mts scripts/native-adapter-proof-process.test.mts
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T07:53:19.247Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: bun test --max-concurrency=1 scripts/harness.test.mts scripts/native-adapter-proof-process.test.mts
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T07:53:19.247Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: cargo +1.90.0 test -j 2 --locked --test harness_contract -- --test-threads=1
+    scope: project
+    timeout_seconds: 900
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T07:53:19.247Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: npx --no-install pm history pm-rust-github-209f88df620c-209 --verify --strict-exit --json
+    scope: project
+    pm_context_mode: tracker
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T07:53:19.247Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: npx --no-install pm history pm-rust-github-209f88df620c-219 --verify --strict-exit --json
+    scope: project
+    pm_context_mode: tracker
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T07:53:19.247Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+    env_set:
+      PM_SENTRY_DISABLED: "1"
+      PM_TELEMETRY_DISABLED: "1"
+  - command: node --test --test-concurrency=1 scripts/native-adapter-proof-process.test.mts
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-03T07:53:19.247Z"
+      source_kind: local_mutation
+      source_ref: fix/proof-cleanup-after-leader-exit
+docs[2]{path,scope}:
+  docs/NATIVE_HOT_PATHS.md,project
+  docs/native-changes-validation.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-29T16:05:03Z"

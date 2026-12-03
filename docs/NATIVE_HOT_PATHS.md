@@ -187,6 +187,12 @@ History streams are verified before timing, read commands retain all authoritati
 
 `just perf-revert-proof` temporarily restores full payload retention in claim lineage and removes the unrelated-file fast path. It preserves the test observations, requires the two specific performance assertions to fail, restores the original source bytes in a `finally` block, and requires both tests to pass. A compiler or tool error is not accepted as a regression proof.
 
+The POSIX interrupt fixture checks SIGINT and SIGTERM delivered to the group,
+the proof process alone, and cargo alone. A watchdog inside the proof group
+delivers group signals and cleanup requests over a private channel, including
+if the supervisor is stopped. For single-process delivery, only the selected
+fixture process listens for the request and signals itself.
+
 At `32c1479`, both negative controls fail their intended assertion with exit 101 and one failed test each; both restored controls pass with one test each. The [receipt](benchmarks/native-hot-path-revert-2026-10-21.json) records exact source restoration and hashes for the combined implementation. Only the structured receipt is retained publicly.
 
 ## Historical validation (32c1479)
