@@ -990,11 +990,6 @@ pub(crate) fn apply_orientation_with_encoding(
         && result["context_intent"]["within_budget"] == true
         && result["context_intent"]["token_budget"].as_u64()
             == explicit.map(|budget| budget as u64);
-    let duplicate_budget_fields: &[&str] = if covered_intent {
-        &["budget_source", "budget_tokens"]
-    } else {
-        &[]
-    };
     let intent_omitted = result["budget_exceeded"]["omitted_result"] == true;
     if !intent_omitted
         && (explicit.is_none() || covered_intent)
@@ -1027,10 +1022,11 @@ pub(crate) fn apply_orientation_with_encoding(
         receipt["result_omitted"] = json!(true);
     }
     let refusal_receipt = receipt.clone();
-    receipt
-        .as_object_mut()
-        .into_iter()
-        .for_each(|map| map.retain(|key, _| !duplicate_budget_fields.contains(&key.as_str())));
+    if covered_intent {
+        for key in ["budget_source", "budget_tokens"] {
+            receipt.as_object_mut().map(|map| map.shift_remove(key));
+        }
+    }
     let states: Vec<_> = row_keys
         .iter()
         .map(|path| {

@@ -760,6 +760,36 @@ fn assert_toon_budget_contract() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// An explicit TOON alias is recorded even when the intent's result is omitted.
+#[test]
+fn orientation_explicit_toon_receipt_describes_encoding() -> Result<(), Box<dyn std::error::Error>>
+{
+    let output = super::apply_orientation_with_encoding(
+        json!({
+            "context_intent": {"command":"context","within_budget":false,"result_omitted":true},
+            "budget_exceeded": {"omitted_result":true},
+        })
+        .into(),
+        &ListOptions {
+            toon: true,
+            ..Default::default()
+        },
+        "context",
+        &[],
+        None,
+        true,
+    )?;
+    let receipt = &output["read_output"];
+    assert_eq!(receipt["result_omitted"], true);
+    assert_eq!(receipt["requested_dimensions"], json!(["encoding"]));
+    assert_eq!(receipt["legacy_aliases_used"], json!(["--format"]));
+    assert_eq!(
+        receipt["migration_hints"],
+        json!(["--format is a compatibility alias; prefer --output-format <toon|json>."])
+    );
+    Ok(())
+}
+
 /// Final self-referential receipts never advertise a ceiling smaller than the retained packet.
 #[test]
 fn stabilized_orientation_receipts_respect_final_ceilings() -> Result<(), Box<dyn std::error::Error>>
