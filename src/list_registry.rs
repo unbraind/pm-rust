@@ -28,13 +28,18 @@ impl Lifecycle {
     /// Loads embedded statuses, then optional schema-file additions and overrides.
     pub(crate) fn load(root: &Path) -> Result<Self, PmRustError> {
         let settings = crate::ownership::read_json(&root.join("settings.json"))?;
+        Self::load_from_settings(root, &settings)
+    }
+
+    /// Loads sidecars using one captured settings document.
+    pub(crate) fn load_from_settings(root: &Path, settings: &Value) -> Result<Self, PmRustError> {
         let mut schema = settings["schema"].clone();
         if !schema.is_object() {
             schema = json!({});
         }
         let external = optional_schema(root, &schema, "statuses")?;
         let workflow = optional_schema(root, &schema, "workflows")?;
-        Ok(Self::from_values(&settings, &external, &workflow))
+        Ok(Self::from_values(settings, &external, &workflow))
     }
 
     /// Resolves an already captured schema through the native registry normalizer.
