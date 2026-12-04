@@ -54,6 +54,7 @@ crash-check: oracle-install context-proof-unit
     node --test --test-concurrency=1 scripts/crash-*.test.mts scripts/native-adapter-*.test.mts
     node scripts/crash-history-prefix.mts
     node scripts/crash-evidence-commits.mts
+    tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts
 
 # Verify one context mutation through a passing control, behavioral failure and restored control.
 context-feature-revert-proof proof: oracle-install
