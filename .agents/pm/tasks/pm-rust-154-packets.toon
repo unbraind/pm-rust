@@ -1,0 +1,27 @@
+id: pm-rust-154-packets
+title: Bound dependency packet recovery and preserve wire tables
+description: "Part 2 of the split of PR #154. Tracks pm-rust-context-intents in the original pull request and preserves root evidence, bounded matching, retries and wire rendering."
+type: Task
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-04T01:34:18.663Z"
+updated_at: "2026-12-04T01:47:05.983Z"
+author: codex-sol
+acceptance_criteria: Reuse bounded producer work and verify the current published JSON and TOON contracts.
+comments[1]{created_at,author,text}:
+  "2026-12-04T01:47:02.804Z",codex-sol,"The shared renderer on main already emits compact list/null columns and grouped absent rows. Reused it, added JavaScript integer-key ordering, and verified reconstruction through the locked SDK. Main also owns the required-root-evidence ordering and cursor contract. This slice precomputes root reservations and reasons, reuses bounded producer results, and caps serialized render-cache keys. Dependency and TOON unit modules, relationship oracle differentials, formatting and all-target warnings-denied Clippy passed."
+files[6]{path,scope}:
+  scripts/context-table-decode.mts,project
+  src/orientation_deps/packet.rs,project
+  src/toon_output.rs,project
+  tests/support/orientation_deps_unit.rs,project
+  tests/support/orientation_packet_unit.rs,project
+  tests/support/toon_output_unit.rs,project
+tests[3]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "cargo test -j 2 --locked --lib orientation_deps:: -- --test-threads=2",project,900,codex-sol,"2026-12-04T01:34:59.180Z",local_mutation,split/154-dependency-packets
+  "cargo test -j 2 --locked --lib toon_output::tests -- --test-threads=2",project,900,codex-sol,"2026-12-04T01:35:01.472Z",local_mutation,split/154-dependency-packets
+  cargo test -j 2 --locked --test orientation_differential relationship_ -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:35:04.431Z",local_mutation,split/154-dependency-packets
+docs[1]{path,scope}:
+  docs/NATIVE_ORIENTATION.md,project
+body: ""
