@@ -2233,7 +2233,6 @@ fn unsupported_orientation_flags_refuse_explicitly() -> TestResult {
         (
             "context",
             vec![
-                "--for",
                 "--date",
                 "--from",
                 "--to",
@@ -2248,8 +2247,6 @@ fn unsupported_orientation_flags_refuse_explicitly() -> TestResult {
                 "--parent",
                 "--format",
                 "--fields",
-                "--section",
-                "--activity-limit",
                 "--stale-threshold",
                 "--explain-ranking",
             ],
