@@ -244,6 +244,21 @@ fn orientation_validation_precedes_sidecars_and_preserves_typed_refusals()
     };
     assert_eq!(error.settings_warning(), output.settings_warning());
     assert_eq!(std::fs::read_to_string(&path)?, settings);
+    // A hard refusal bypasses the configured sidecar and carries no fallback warning.
+    let unsupported = r#"{"context":[],"schema":{"files":{"statuses":"missing.json"}}}"#;
+    std::fs::write(&path, unsupported)?;
+    let result = workspace.context(&invalid, now);
+    let Err(error @ PmRustError::CommandRefusal { .. }) = result else {
+        return Err("expected a typed unsupported-context refusal".into());
+    };
+    assert!(matches!(
+        &error,
+        PmRustError::CommandRefusal { context, .. }
+            if context["code"] == "unsupported_native_context"
+    ));
+    assert_eq!(error.settings_warning(), None);
+    assert_eq!(std::fs::read_to_string(&path)?, unsupported);
+
     let error = PmRustError::Io {
         path,
         source: std::io::Error::other("read failed"),
