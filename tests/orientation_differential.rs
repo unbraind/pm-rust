@@ -1178,6 +1178,7 @@ fn compare(expected: &Output, actual: &Output, args: &[&str]) {
         String::from_utf8_lossy(&actual.stderr),
         String::from_utf8_lossy(&expected.stderr)
     );
+    // proof-behavior
     assert_eq!(
         String::from_utf8_lossy(&actual.stdout),
         String::from_utf8_lossy(&expected.stdout),
@@ -3228,7 +3229,6 @@ fn core_context_intents_match_published_wire() -> TestResult {
                     "oracle wrote settings for {args:?}"
                 );
                 let actual = native(root.path(), &args)?;
-                // proof-behavior
                 compare(&expected, &actual, &args);
                 assert_eq!(
                     fs::read(&path)?,
@@ -3269,6 +3269,68 @@ fn context_control_whitespace_matches_current_oracle() -> TestResult {
             assert_eq!(expected.status.code(), Some(code));
             compare(&expected, &native(root.path(), &args)?, &args);
         }
+    }
+    Ok(())
+}
+
+/// Parser refusals retain settings warnings from the argument-selected tracker.
+#[test]
+fn split_context_parser_warning_and_path_value_roles() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context refusal argument roles")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    for flag in ["--activity-limit", "--max-items", "--token_budget"] {
+        for encoding in [&[][..], &["--json"]] {
+            let mut args = vec!["context", flag, "--path"];
+            args.extend_from_slice(encoding);
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert_eq!(expected.status.code(), Some(2));
+            // proof-behavior
+            compare(&expected, &native(root.path(), &args)?, &args);
+        }
+    }
+
+    let path = root.path().join(".agents/pm/settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    settings["context"]["activity_limit"] = json!(0);
+    let bytes = serde_json::to_vec_pretty(&settings)?;
+    fs::write(&path, &bytes)?;
+    let plain = tempfile::tempdir()?;
+    let selected = format!("--path={}", root.path().display());
+    for args in [
+        vec![selected.as_str(), "context", "--output-cursor", " "],
+        vec![
+            selected.as_str(),
+            "context",
+            "--output-cursor",
+            " ",
+            "--json",
+        ],
+    ] {
+        let refusal = native(plain.path(), &args)?;
+        assert_eq!(refusal.status.code(), Some(2));
+        if args.last() == Some(&"--json") {
+            let payload: Value = serde_json::from_slice(&refusal.stderr)?;
+            // proof-behavior
+            assert_eq!(payload["warnings"], json!(["settings_read_invalid_schema"]));
+            assert_eq!(payload["code"], "unsupported_native_option");
+        } else {
+            // proof-behavior
+            assert!(
+                String::from_utf8_lossy(&refusal.stderr)
+                    .starts_with("[pm] warning: settings_read_invalid_schema",)
+            );
+        }
+        assert_eq!(fs::read(&path)?, bytes);
     }
     Ok(())
 }

@@ -127,6 +127,9 @@ jobs:
       env:
         PM_RUST_REQUIRE_PUBLISHED_CLI: '1'
       if: needs.changes.outputs.code == 'true'
+    - name: Verify the Windows context proof job
+      run: node --test --test-concurrency=1 --test-name-pattern='Windows proof jobs' scripts/context-proof-helpers.test.mts
+      if: needs.changes.outputs.code == 'true' && matrix.os == 'windows-latest' && matrix.shard == 1
     name: Quick Rust ${{ matrix.os }} shard ${{ matrix.shard }}
     strategy:
       fail-fast: false

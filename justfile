@@ -47,7 +47,7 @@ crash *args:
     node scripts/crash-cli.mts "$@"
 
 # Targeted TypeScript harness checks; Rust tests/build remain separate.
-crash-check: oracle-install
+crash-check: oracle-install context-proof-unit
     npm ci --prefix tests/harness --ignore-scripts --prefer-offline --maxsockets=2
     tests/harness/node_modules/.bin/tsc -p tests/harness/tsconfig.json
     tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-real*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts
@@ -55,6 +55,15 @@ crash-check: oracle-install
     node --test --test-concurrency=1 --test-name-pattern=real-copy scripts/harness.test.mts
     node scripts/crash-history-prefix.mts
     node scripts/crash-evidence-commits.mts
+    tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts
+
+# Verify one context mutation through a passing control, behavioral failure and restored control.
+context-feature-revert-proof proof: oracle-install
+    node scripts/context-feature-revert.mts {{quote(proof)}}
+
+# Validate proof admission and synthetic intent replay with bounded local fixtures.
+context-proof-unit:
+    node --test --test-concurrency=1 scripts/context-proof-helpers.test.mts
 
 # Reproduce large synthetic non-git trackers against the requested current oracle.
 bench-oracle-install:
