@@ -3682,3 +3682,54 @@ fn context_inline_invalid_section_reports_generic_recovery()
     );
     Ok(())
 }
+
+/// Explicit workspace options keep control bytes out of both refusal encodings.
+#[test]
+fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = workspace()?;
+    seed_item(&directory)?;
+    let scope = directory.path().to_str().ok_or("workspace path")?;
+    let rejected = "bad\x1bname\x07with\rcontrols";
+    for flag in ["--pm-path", "--path"] {
+        let attached = format!("{flag}={scope}");
+        for prefix in [vec![flag, scope], vec![attached.as_str()]] {
+            for invocation in [
+                &["context", "--limit", rejected][..],
+                &["deps", "sample-cli", "--format", rejected],
+                &["item", "deps", "sample-cli", "--format", rejected],
+            ] {
+                for encoding in [&[][..], &["--json"]] {
+                    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                        .args(&prefix)
+                        .args(invocation)
+                        .args(encoding)
+                        .output()?;
+                    assert_eq!(output.status.code(), Some(2));
+                    assert!(output.stdout.is_empty());
+                    let diagnostic = String::from_utf8(output.stderr)?;
+                    // proof-behavior
+                    assert!(
+                        !diagnostic.contains(['\x1b', '\x07', '\r']),
+                        "{diagnostic:?}"
+                    );
+                    if encoding.is_empty() {
+                        assert!(
+                            diagnostic.contains(r"bad\x1bname\x07with\rcontrols"),
+                            "{diagnostic:?}"
+                        );
+                    } else {
+                        let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
+                        assert!(
+                            receipt["recovery"]["normalized_args"]
+                                .as_array()
+                                .is_some_and(|args| args.iter().any(|arg| arg == rejected))
+                        );
+                        assert!(diagnostic.contains(r"bad\u001bname\u0007with\rcontrols"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}

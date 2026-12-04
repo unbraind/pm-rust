@@ -29,7 +29,7 @@ fn review154_lossless_retry_and_argument_roles() {
     );
     assert_eq!(
         super::orientation_diagnostic_text(&payload, "diagnostic\r\ntext\r".into()),
-        "diagnostic\ntext "
+        "diagnostic\ntext\\r"
     );
     for flag in ["--pm-path", "--path", "--workspace"] {
         for separator in [" ", "="] {
