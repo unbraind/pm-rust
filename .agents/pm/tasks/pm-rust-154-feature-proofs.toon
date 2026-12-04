@@ -6,17 +6,18 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-04T01:48:40.438Z"
-updated_at: "2026-12-04T03:13:52.194Z"
+updated_at: "2026-12-04T04:02:50.061Z"
 author: codex-sol
 acceptance_criteria: Each selected mutation reaches its named behavioral assertion between passing controls. The review ledger identifies current contracts and historical evidence.
 parent: pm-rust-context-intents
-comments[6]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-04T02:04:47.135Z",codex-sol,"The focused parser differential passed current-oracle value roles and argument-selected settings warnings. Seven harness tests passed and the Windows kernel job test skipped on Linux. Both the defaults and legacy-validation mutations passed the control, expected named behavioral failure and restored control. Formatting, all-target Clippy, TypeScript, ESLint and changelog verification passed. The real-copy intent regression refuses a mismatched native packet before timing."
   "2026-12-04T02:16:10.671Z",codex-sol,"The proof unit recipe and configuration now compose cleanly with independent PR #232. Verified the combined versions of justfile, the real-copy script, and both harness configurations against their common base. The dedicated recipe passed seven tests with one platform skip, and TypeScript and ESLint passed. This head also gives CI a fresh run against the updated context base."
   "2026-12-04T02:31:38.480Z",codex-sol,"The first macOS differential run identified a deferred-flag expectation inherited from the context base. PR #234 now excludes the three supported controls from that fixture, and its focused differential passes. The split ledger captures the final scope, review decisions and triage compatibility guard."
   "2026-12-04T02:56:37.022Z",codex-sol,"Greptile identified an omitted CI ESLint invocation. The crash-check recipe now lints each proof script explicitly. The exact ESLint command passed through pm test, TypeScript checking passed, and the proof unit suite passed with only its Windows-specific case skipped on this host. A temporary composition check with the independent supervisor recipe retained both lint commands without conflict."
   "2026-12-04T03:07:58.999Z",codex-sol,"The wire selector could not certify a call-site marker. Mark the stdout assertion reached by the selected published differential, and verify that the quick proof unit suite finds that real assertion. The linked wire mutation command passed all three states: baseline pass, expected failure at the marked assertion, and restored pass. TypeScript, proof ESLint, formatting, Clippy, and the tracker history-prefix check also pass."
   "2026-12-04T03:13:50.243Z",codex-sol,"Run the existing Windows job assertion on the Windows first shard. The Ubuntu crash gate and the local host skip that platform-only test, so the Windows shard now directly certifies argv preservation and the drained-job receipt. The workflow contract tests pass locally and the selected Windows case reports its platform skip here."
+  "2026-12-04T04:02:48.147Z",codex-sol,"Windows CI proved argv preservation and exposed a first-use PowerShell progress record on stderr. Disable progress in the Windows start and stop wrapper before module loading. The existing Windows test still requires the exact drained-job receipt. The focused Node suite, proof ESLint, TypeScript, and formatting passed locally. The platform-specific case is delegated to the Windows CI shard."
 files[12]{path,scope}:
   .github/workflows/ci.yml,project
   justfile,project

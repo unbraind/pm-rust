@@ -75,7 +75,7 @@ public static class ProofJob {
   const quote = (value: string): string => `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
   const line = [command, ...args].map(quote).join(' ');
   const payload = Buffer.from(JSON.stringify({ command, args, line, marker })).toString('base64');
-  const script = `$ErrorActionPreference='Stop'\n$invocation = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json\nAdd-Type -TypeDefinition @'\n${declarations}\n'@\nexit ([ProofJob]::Run($invocation.line,$invocation.marker))`;
+  const script = `$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\n$invocation = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json\nAdd-Type -TypeDefinition @'\n${declarations}\n'@\nexit ([ProofJob]::Run($invocation.line,$invocation.marker))`;
   return { command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
 }
 
@@ -103,6 +103,6 @@ public static class StopProofJob {
  }
 }`;
   const name = Buffer.from(marker).toString('base64');
-  const script = `$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition @'\n${declarations}\n'@\n[StopProofJob]::Run([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${name}')))`;
+  const script = `$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\nAdd-Type -TypeDefinition @'\n${declarations}\n'@\n[StopProofJob]::Run([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${name}')))`;
   return { command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
 }
