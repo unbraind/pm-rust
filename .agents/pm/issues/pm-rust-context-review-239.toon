@@ -2,17 +2,15 @@ id: pm-rust-context-review-239
 title: Finish native context intent and proof review follow-ups
 description: Resolve the six review follow-ups from the native context intent and proof split.
 type: Issue
-status: in_progress
+status: open
 priority: 2
 tags[3]: follow-up,"gh:unbraind/pm-rust#239",orientation
 created_at: "2026-12-04T09:57:46.037Z"
-updated_at: "2026-12-04T10:10:43.861Z"
-assignee: codex-sol
-claim_principal: codex-sol
+updated_at: "2026-12-04T10:25:01.946Z"
 author: codex-sol
 acceptance_criteria: Cover all six fixes with regressions and behavioral revert evidence.
 parent: pm-rust-context-intents
-comments[7]{created_at,author,text}:
+comments[10]{created_at,author,text}:
   "2026-12-04T09:57:49.445Z",codex-sol,"Starting with workspace-scoped refusal sanitization, followed by shared budget parsing, section recovery, the published omission contract, and the proof harness."
   "2026-12-04T10:00:54.449Z",codex-sol,"Workspace-scoped refusal rendering now locates context and dependency commands through the shared invocation parser. The regression checks ESC, BEL, and CR for both encodings and all four workspace argument forms."
   "2026-12-04T10:03:40.449Z",codex-sol,"The locked oracle gives intent preparation and collection different budgets for hexadecimal, exponent and signed spellings. Native uses the existing context numeric parser once and applies the same value to intent admission, collection and the final output ceiling. Ordinary context retains the published decimal-only output ceiling alias."
@@ -20,6 +18,9 @@ comments[7]{created_at,author,text}:
   "2026-12-04T10:08:17.365Z",codex-sol,The locked oracle reports declaration feasibility separately from effective omission. Both CLIs omit an 800-token handoff that fits the declaration and retain a 10000-token handoff that exceeds the declaration. pm-rust-context-omission-exit records the separate process-status drift.
   "2026-12-04T10:09:13.471Z",codex-sol,Proof copies exclude node_modules only below the copy root. A checkout nested under node_modules still copies tracked and untracked source files.
   "2026-12-04T10:10:43.860Z",codex-sol,"The production runner uses the tested async mutation verifier and proof admission filter. The command-level regression intercepts the shared verifier through the real entry point, and the helper test checks asynchronous sequencing and restoration after rejection."
+  "2026-12-04T10:24:36.879Z",codex-sol,"All 14 linked commands passed at quick CI depth with the published oracle required. This includes 56 context module tests, 27 read-output module tests, seven selected differentials, Rust formatting and strict clippy, ESLint, TypeScript, and the production defaults proof. The Node suite passed ten tests and skipped its Windows-only job locally. Private-item rustdoc also passed."
+  "2026-12-04T10:24:37.626Z",codex-sol,"Each isolated revert produced a passing control, the named assertion failure, and a passing control after byte-identical restoration. 3bf7e70 escaped controls (scoped_orientation_refusals_escape_rejected_controls, Rust 101). aa83d34 budget normalization (core_intent_budget_spellings_share_one_value, Rust 101). 34351d4 repeated section replay (repeated_section_recovery_is_executable, Rust 101). e1cc276 omission rule (context_intent_omission_documentation, Rust 101). 4f94f29 checkout under node_modules (proof copy keeps files from a checkout under a node_modules ancestor, Node 1). 991a902 production verifier invocation (feature proof runner invokes the shared mutation verifier, Node 1). The budget mutation also reverts the internal test-call signature adaptations so the regression reaches its assertion."
+  "2026-12-04T10:24:58.833Z",codex-sol,"Focused LLVM branch coverage exercised both outcomes at every changed production branch span. The expanded diagnostic selector regression, formatting, and strict clippy passed again. The linked gates and six isolated revert proofs are complete."
 files[14]{path,scope}:
   scripts/context-feature-revert.mts,project
   scripts/context-proof-helpers.test.mts,project
@@ -35,7 +36,7 @@ files[14]{path,scope}:
   tests/support/main_unit.rs,project
   tests/support/orientation_intent_unit.rs,project
   tests/support/read_output_unit.rs,project
-tests[13]:
+tests[14]:
   - command: cargo test -j 2 --locked --test cli_dispatch scoped_orientation_refusals_escape_rejected_controls -- --exact
     scope: project
     provenance:
@@ -126,6 +127,13 @@ tests[13]:
     provenance:
       author: codex-sol
       created_at: "2026-12-04T10:10:42.448Z"
+      source_kind: local_mutation
+      source_ref: fix/native-context-intent-review-239
+  - command: "cargo test -j 2 --locked --bin pm-rust tests::review154_lossless_retry_and_argument_roles -- --exact"
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-04T10:11:43.457Z"
       source_kind: local_mutation
       source_ref: fix/native-context-intent-review-239
 docs[1]{path,scope}:
