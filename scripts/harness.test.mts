@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { argument, authoritative, relationshipRoots } from './context-real-helpers.mts';
+import { argument, authoritative, benchmarkPreflight, relationshipRoots } from './context-real-helpers.mts';
 import { signalProof, spawnProof } from './native-adapter-proof-process.mts';
 import { measure } from './latency-measure.mts';
 import { measureRuntimes } from './bench-schedule.mts';
@@ -248,6 +248,32 @@ test('real-copy snapshot covers configuration writes by the version probe', { ti
     assert.ifError(run.error);
     assert.equal(run.status, 1, 'a version probe must not change the copy');
     assert.match(run.stderr, /Authoritative copy changed/);
+    assert.equal(existsSync(join(root, 'receipt.json')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('real-copy dependency timing admits only the matching structured budget refusal', () => {
+  const bytes = Buffer.from('\0' + JSON.stringify({
+    code: 'invalid_argument_value', recovery: { token_budget: { requested_tokens: 5000 } },
+  }));
+  const refusal = { bytes, status: 2 };
+  assert.equal(benchmarkPreflight(refusal, refusal, 'packet', true), 'dependency_token_budget_infeasible');
+  assert.throws(() => benchmarkPreflight(refusal, refusal, 'context'), /Benchmark preflight failed/);
+  assert.throws(() => benchmarkPreflight(refusal, { ...refusal, status: null }, 'packet', true), /Benchmark parity failed/);
+  const success = { bytes, status: 0 };
+  assert.equal(benchmarkPreflight(success, success, 'context'), undefined);
+});
+
+test('real-copy driver bytes must stay fixed during its version probe', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-context-driver-'));
+  try {
+    const run = runCopyParticipants(root, `writeFileSync(process.argv[1], 'changed'); ${reportVersion}`,
+      "throw new Error('unexpected packet');");
+    assert.ifError(run.error);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Oracle driver changed during the run/);
     assert.equal(existsSync(join(root, 'receipt.json')), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
