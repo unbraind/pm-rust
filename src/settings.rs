@@ -28,7 +28,9 @@ static LEGACY_SHAPE: LazyLock<Value> = LazyLock::new(|| {
 fn allow_partial(rule: &mut Value) {
     match rule {
         Value::Object(fields) => {
-            fields.shift_remove("required");
+            if fields.get("kind").is_some_and(|kind| kind == "object") {
+                fields.shift_remove("required");
+            }
             for value in fields.values_mut() {
                 allow_partial(value);
             }

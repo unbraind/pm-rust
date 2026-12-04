@@ -94,6 +94,20 @@ fn whole_settings_validation_preserves_legacy_documents() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// A stored field named required must still be validated in a legacy document.
+#[test]
+fn legacy_schema_field_required_retains_its_boolean_rule() {
+    let mut settings = json!({
+        "context": {"activity_limit":1},
+        "schema":{"fields":[{"key":"estimate","required":true}]},
+    });
+    assert!(valid(&settings));
+    settings["schema"]["fields"][0]["required"] = json!("yes");
+    let read = validated(settings);
+    assert!(read.fallback);
+    assert_eq!(read.value, json!({}));
+}
+
 /// Scalar, collection and range boundaries use the same validator as stored reads.
 #[test]
 fn settings_rule_boundaries() {
