@@ -365,6 +365,33 @@ fn project_omission(value: &Value) -> Option<Value> {
     Some(Value::Object(projected))
 }
 
+/// Orders object keys exactly like JavaScript `Object.keys` for table rows.
+///
+/// Integer-like keys (canonical array indices) come first in ascending
+/// numeric order; every other key keeps its insertion order, matching the
+/// pinned SDK encoder and decoder on the same rows.
+fn javascript_keys(map: &Map<String, Value>) -> Vec<&str> {
+    // JavaScript treats exactly the canonical array-index strings as integer keys.
+    let array_index = |key: &str| -> Option<u32> {
+        let index = key.parse::<u32>().ok()?;
+        (index != u32::MAX && index.to_string() == key).then_some(index)
+    };
+    let mut indices: Vec<(&str, u32)> = map
+        .keys()
+        .filter_map(|key| array_index(key).map(|index| (key.as_str(), index)))
+        .collect();
+    indices.sort_unstable_by_key(|&(_, index)| index);
+    indices
+        .into_iter()
+        .map(|(key, _)| key)
+        .chain(
+            map.keys()
+                .map(String::as_str)
+                .filter(|key| array_index(key).is_none()),
+        )
+        .collect()
+}
+
 /// Builds a bounded union-column table for nested or sparse object rows.
 fn table(value: &Value, compact: bool) -> Option<(Value, Value)> {
     let rows = value.as_array()?;
@@ -374,10 +401,10 @@ fn table(value: &Value, compact: bool) -> Option<(Value, Value)> {
     let mut columns = Vec::<String>::new();
     let mut present = 0;
     for row in rows {
-        for key in row.as_object().into_iter().flat_map(Map::keys) {
+        for key in row.as_object().into_iter().flat_map(javascript_keys) {
             present += 1;
-            if !columns.contains(key) {
-                columns.push(key.clone());
+            if !columns.iter().any(|column| column == key) {
+                columns.push(key.to_owned());
             }
         }
     }
