@@ -6,10 +6,10 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-rust#241"
 created_at: "2026-12-04T11:28:12.490Z"
-updated_at: "2026-12-04T12:42:40.957Z"
+updated_at: "2026-12-04T13:14:39.660Z"
 author: codex-sol
 parent: pm-rust-context-intents
-comments[14]{created_at,author,text}:
+comments[16]{created_at,author,text}:
   "2026-12-04T11:28:16.590Z",codex-sol,"PR #240 was open at start. Use origin/main and reproduce its 800-token handoff case alongside declared and explicit budgets in plain, JSON, and TOON. Capture status and both output streams before changing native status handling."
   "2026-12-04T11:34:11.196Z",codex-sol,Oracle 2026.11.18 exits 2 when context_intent.result_omitted is true. Both intents omit at 800 in JSON and fit in TOON on this fixture. At 500 both formats omit. A 100-row retained activity fixture exposes declared-budget omissions and missing native read_output bytes. Handoff JSON at 10000 delivers with declaration_feasible=false and exits 0. Keep stdout and SDK envelopes available while mapping omissions to the existing silent usage exit.
   "2026-12-04T11:36:50.733Z",codex-sol,"Revert proof: with the same 36-case differential and only the intent exit check in write_context_to removed, cargo test exited 101. The handoff --token-budget 800 --json row asserted native status 0 against oracle status 2. Restored the check. The baseline and fixed probes independently compared raw stdout and stderr bytes for every invocation."
@@ -24,17 +24,23 @@ comments[14]{created_at,author,text}:
   "2026-12-04T12:17:30.150Z",codex-sol,"The added differential passed all six continuation and three warning cases with exact bytes and statuses. On 95a15b7 the handoff continuation yielded native 0 and oracle 2 in default, JSON, and explicit TOON, with native stdout sizes 272/325/272 and oracle sizes 942/1294/1110. The fallback warning was 284 native stderr bytes versus 142 oracle bytes in both TOON invocations. JSON warning bytes already matched at 277. Each isolated revert failed with cargo status 101. The warning revert failed on stderr bytes and the continuation revert failed with native 0 versus oracle 2. Restoring both passed the 4 focused tests, the linked pm test, 111 orientation tests, 70 context tests, formatting and clippy."
   "2026-12-04T12:38:36.354Z",codex-sol,"Exact-head CI coverage reported 23460/23462 lines, 2448/2448 functions, 38414/38420 regions and 5366/5370 branches. Focused instrumented cases showed missing parser alternatives for a different context option and a non-context argument, plus the redundant two-marker read-output branch. Add boundary cases for those parser paths and use the existing budget_exceeded omission marker for read-output measurement. Coverage thresholds remain at 100 in all four gated dimensions."
   "2026-12-04T12:42:39.506Z",codex-sol,"The coverage follow-up passed the linked parser test, the four focused intent tests, 111 orientation tests, 70 context tests, formatting and clippy. Focused LLVM instrumentation now records both outcomes at the changed parser predicates, context omission writer, continuation gate and single read-output omission predicate. No CI settings, coverage filters or thresholds changed."
-files[6]{path,scope}:
+  "2026-12-04T13:05:55.784Z",codex-sol,All six Rust matrix jobs passed on 824819f. Exact coverage still reports two branch outcomes and two lines missing. The omitted continuation requires an SDK fixture in addition to the CLI fixture. Move duplicate-budget-field selection before the early return so the defensive receipt path can continue without an unreachable cleanup branch.
+  "2026-12-04T13:14:35.958Z",codex-sol,"All five linked tests passed with the locked oracle required and telemetry disabled, including exact status and stream parity, omitted SDK continuations, and a real Linux diagnostic-write failure. Formatting and clippy passed. Receipt pruning now selects duplicate keys on the covered intent decision and preserves the full universal refusal receipt. Full local instrumented and differential runs are in progress. The status-only revert proof still applies because the status decision is unchanged in this follow-up."
+files[8]{path,scope}:
   CHANGELOG.md,project
   src/cli.rs,project
   src/main.rs,project
   src/orientation_context.rs,project
   src/read_output.rs,project
+  tests/cli_dispatch.rs,project
   tests/orientation_differential.rs,project
-tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  tests/support/orientation_context_unit.rs,project
+tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   cargo test --locked --test orientation_differential context_intent_receipts_match_published_status_and_bytes -- --exact,project,codex-sol,"2026-12-04T11:35:28.744Z",local_mutation,fix/native-context-intent-exit-241
   cargo test --locked --test orientation_differential context_deferred_format_refusals_keep_output_encoding -- --exact,project,codex-sol,"2026-12-04T12:04:09.729Z",local_mutation,fix/native-context-intent-exit-241
   cargo test --locked --test orientation_differential context_intent_continuation_and_warning_receipts_match_published -- --exact,project,codex-sol,"2026-12-04T12:17:04.387Z",local_mutation,fix/native-context-intent-exit-241
+  cargo test --locked --lib context_intent_sdk_omitted_continuation,project,codex-sol,"2026-12-04T13:06:56.699Z",local_mutation,fix/native-context-intent-exit-241
+  cargo test --locked --test cli_dispatch context_warning_write_failure_stops_delivery,project,codex-sol,"2026-12-04T13:06:57.637Z",local_mutation,fix/native-context-intent-exit-241
 docs[2]{path,scope}:
   docs/NATIVE_CONTEXT_INTENTS.md,project
   docs/NATIVE_ORIENTATION.md,project
