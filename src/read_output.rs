@@ -190,12 +190,7 @@ fn compact_strings_at(value: &mut Value, preserve_intent: bool, envelope: bool) 
 }
 
 /// Lists arrays eligible for compaction, excluding immutable envelope metadata.
-fn collections(value: &Value, pointer: &str, candidates: &mut Vec<(String, usize)>) {
-    collections_with_policy(value, pointer, candidates, true);
-}
-
-/// Share collection discovery with the historical omitted-receipt measurement only.
-fn collections_with_policy(
+fn collections(
     value: &Value,
     pointer: &str,
     candidates: &mut Vec<(String, usize)>,
@@ -207,7 +202,7 @@ fn collections_with_policy(
                 candidates.push((pointer.to_owned(), rows.len()));
             }
             for (index, row) in rows.iter().enumerate() {
-                collections_with_policy(
+                collections(
                     row,
                     &format!("{pointer}/{index}"),
                     candidates,
@@ -239,7 +234,7 @@ fn collections_with_policy(
                 {
                     continue;
                 }
-                collections_with_policy(
+                collections(
                     row,
                     &format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1")),
                     candidates,
@@ -657,18 +652,8 @@ fn capture(result: &Value, options: &ListOptions, cursor: Option<&Value>) -> Con
     }
 }
 
-/// Retains feasible collection prefixes while the caller refreshes its command-specific receipts.
+/// Retains collection prefixes while the caller refreshes its command-specific receipts.
 fn compact_collections(
-    result: &mut ListOutput,
-    toon: bool,
-    budget: usize,
-    finalize: impl FnMut(&mut ListOutput),
-) {
-    compact_collections_with_policy(result, toon, budget, true, finalize);
-}
-
-/// Use the identical compactor for delivery and for the pinned historical omission measurement.
-fn compact_collections_with_policy(
     result: &mut ListOutput,
     toon: bool,
     budget: usize,
@@ -681,11 +666,7 @@ fn compact_collections_with_policy(
             break;
         }
         let mut candidates = Vec::new();
-        if preserve_intent {
-            collections(&result.value, "", &mut candidates);
-        } else {
-            collections_with_policy(&result.value, "", &mut candidates, false);
-        }
+        collections(&result.value, "", &mut candidates, preserve_intent);
         candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let Some((pointer, length)) = candidates.first() else {
             break;
@@ -763,11 +744,7 @@ fn compact_rows(
         );
         refresh_list_budget(page, toon, state.intent_feasible);
     };
-    if policy.preserve_intent {
-        compact_collections(result, toon, budget, finalize_rows);
-    } else {
-        compact_collections_with_policy(result, toon, budget, false, finalize_rows);
-    }
+    compact_collections(result, toon, budget, policy.preserve_intent, finalize_rows);
     finalize(
         &mut result.value,
         state,
@@ -1064,22 +1041,16 @@ pub(crate) fn apply_orientation(
         let compact = |target: &mut ListOutput, preserve_intent: bool| {
             let changed = compact_strings_with_intent(&mut target.value, preserve_intent);
             target.value["read_output"]["strings_compacted"] = json!(changed);
-            compact_collections_with_policy(
-                target,
-                options.toon,
-                budget,
-                preserve_intent,
-                |page| {
-                    let value = &mut page.value;
-                    // Binary-search probes can grow after a fitting shorter prefix.
-                    // Always classify from the captured full response, never a prior probe.
-                    if focus_row_states.is_object() {
-                        value["summary"]["focus_row_states"] = focus_row_states.clone();
-                    }
-                    finalize_orientation(value, &states, budget, source, &hints, measured, command);
-                    update_orientation_output(page, options.toon);
-                },
-            );
+            compact_collections(target, options.toon, budget, preserve_intent, |page| {
+                let value = &mut page.value;
+                // Binary-search probes can grow after a fitting shorter prefix.
+                // Always classify from the captured full response, never a prior probe.
+                if focus_row_states.is_object() {
+                    value["summary"]["focus_row_states"] = focus_row_states.clone();
+                }
+                finalize_orientation(value, &states, budget, source, &hints, measured, command);
+                update_orientation_output(page, options.toon);
+            });
             update_orientation_output(target, options.toon);
         };
         compact(&mut result, true);

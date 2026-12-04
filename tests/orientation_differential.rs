@@ -3241,3 +3241,34 @@ fn core_context_intents_match_published_wire() -> TestResult {
     assert!(!root.path().join(".git").exists());
     Ok(())
 }
+
+/// ECMAScript whitespace is accepted or refused in the same places as the published CLI.
+#[test]
+fn context_control_whitespace_matches_current_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context control whitespace") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    for (flag, value, code) in [
+        ("--for", "\u{feff}ORIENT\u{2003}", 0),
+        ("--activity-limit", "\u{feff}1", 0),
+        ("--activity-limit", "\u{0085}1", 2),
+        ("--section", "\u{0085}activity", 2),
+    ] {
+        for encoding in [&[][..], &["--json"]] {
+            let mut args = vec!["context", flag, value];
+            args.extend(encoding);
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert_eq!(expected.status.code(), Some(code));
+            compare(&expected, &native(root.path(), &args)?, &args);
+        }
+    }
+    Ok(())
+}

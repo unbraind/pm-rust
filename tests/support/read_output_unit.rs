@@ -21,11 +21,11 @@ fn intent_declarations_are_immutable_during_wire_compaction()
             // proof-behavior
             assert_eq!(source["context_intent"], declaration);
             let mut candidates = Vec::new();
-            super::collections(&source, "", &mut candidates);
+            super::collections(&source, "", &mut candidates, true);
             // proof-behavior
             assert_eq!(candidates, vec![("/activity".to_owned(), 2)]);
             let mut output = crate::ListOutput::from(source);
-            super::compact_collections(&mut output, toon, 1, |_| {});
+            super::compact_collections(&mut output, toon, 1, true, |_| {});
             // proof-behavior
             assert_eq!(output["context_intent"], declaration);
             // proof-behavior
@@ -1198,6 +1198,64 @@ fn review154_intent_measurement_and_feasibility_transitions() {
         assert_eq!(
             output["context_intent"]["estimated_tokens"],
             super::measure_intent(&output, toon)
+        );
+    }
+}
+
+/// An oversized omission replaces its existing details with a measured recovery receipt.
+#[test]
+fn oversized_terminal_omission_uses_the_canonical_ceiling() -> Result<(), Box<dyn std::error::Error>>
+{
+    for toon in [false, true] {
+        for command in ["list", "search"] {
+            let source = json!({
+                "budget_exceeded": {"omitted_result": true},
+                "next_cursor": "x".repeat(4_000)
+            });
+            let receipt = super::apply_command(
+                source.into(),
+                &ListOptions {
+                    toon,
+                    output_budget: Some("400".to_owned()),
+                    ..Default::default()
+                },
+                command,
+            )?;
+            assert_eq!(
+                receipt["output_budget_exceeded"]["reason"],
+                "requested_budget_infeasible"
+            );
+            assert_eq!(receipt["read_output"]["command"], command);
+            assert_eq!(receipt["read_output"]["result_omitted"], true);
+            assert!(receipt.get("next_cursor").is_none());
+            let tokens = super::measure(&receipt, toon);
+            assert_eq!(receipt["read_output"]["estimated_tokens"], tokens);
+            assert!(tokens <= 400);
+        }
+    }
+    Ok(())
+}
+
+/// The compatibility measurement finds a fitting prefix without touching the deliverable.
+#[test]
+fn historical_compaction_finds_a_fitting_prefix() {
+    for toon in [false, true] {
+        let groups: Vec<_> = (0..10)
+            .map(|id| format!("group-{id}-{}", "x".repeat(180)))
+            .collect();
+        let mut output =
+            crate::ListOutput::from(json!({"context_intent":{"included_field_groups":groups}}));
+        let full = super::measure(&output, toon);
+        let budget = full / 2;
+        super::compact_collections(&mut output, toon, budget, false, |_| {});
+        let retained = output["context_intent"]["included_field_groups"]
+            .as_array()
+            .map(Vec::len);
+        assert!(retained.is_some_and(|count| (2..groups.len()).contains(&count)));
+        assert!(super::measure(&output, toon) <= budget);
+        assert_eq!(
+            output["read_output"]["compacted_row_paths"],
+            json!(["context_intent.included_field_groups"])
         );
     }
 }

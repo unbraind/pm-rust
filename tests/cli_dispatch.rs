@@ -3580,3 +3580,48 @@ fn context_early_path_refusal_preserves_credential_redaction()
     }
     Ok(())
 }
+
+/// Both parser and execution refusals preserve context settings warnings and leave the file intact.
+#[test]
+fn context_refusals_report_stored_settings_warnings() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    let path = directory.path().join(".agents/pm/settings.json");
+    for (stored, warns) in [
+        (r#"{"context":{"activity_limit":0}}"#, true),
+        (r#"{"context":{"activity_limit":2}}"#, false),
+    ] {
+        fs::write(&path, stored)?;
+        for (flag, value, code) in [
+            ("--output-cursor", "invalid", "unsupported_native_option"),
+            ("--section", "invalid", "invalid_argument_value"),
+        ] {
+            for encoding in [&[][..], &["--json"]] {
+                let mut args = vec!["context", flag, value];
+                args.extend(encoding);
+                let output = pm_rust(&directory, &args)?;
+                assert_eq!(output.status.code(), Some(2));
+                assert!(output.stdout.is_empty());
+                let diagnostic = String::from_utf8(output.stderr)?;
+                if encoding.is_empty() {
+                    let has_warning = diagnostic
+                        .lines()
+                        .any(|line| line.starts_with("[pm] warning: settings_read_invalid_schema"));
+                    assert_eq!(has_warning, warns, "{diagnostic}");
+                } else {
+                    let refusal: serde_json::Value = serde_json::from_str(&diagnostic)?;
+                    assert_eq!(refusal["code"], code, "{diagnostic}");
+                    if warns {
+                        assert_eq!(
+                            refusal["warnings"],
+                            serde_json::json!(["settings_read_invalid_schema"])
+                        );
+                    } else {
+                        assert!(refusal.get("warnings").is_none(), "{diagnostic}");
+                    }
+                }
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, stored);
+    }
+    Ok(())
+}

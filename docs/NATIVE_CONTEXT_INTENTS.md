@@ -46,13 +46,10 @@ Richer history, canonical output continuation, remaining filters and custom
 intent declarations are specified in
 [pm-rust-context-history-output](../.agents/pm/features/pm-rust-context-history-output.toon).
 
-Published recovery receipts are preserved byte-for-byte. Producer `--after`
-continuations are native; generic `--output-cursor` and `--output-budget`
-continuations require the published CLI and receive `unsupported_native_option`
-when invoked natively. The reviewed-contract differential replays an actual
-output cursor through the published CLI and checks the explicit native refusal.
-It also retains the oracle's separate decimal intent and numeric producer
-domains, repeated-section diagnostics, and receipt-only recovery defaults.
+Producer `--after` continuations are native. Generic `--output-cursor` and
+`--output-budget` controls require the published CLI and receive
+`unsupported_native_option` when invoked natively. The parity tests compare
+the delivered packets and recovery receipts for the supported controls.
 
 Run the focused differential against the shared oracle:
 
