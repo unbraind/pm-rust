@@ -50,8 +50,9 @@ crash *args:
 crash-check: oracle-install context-proof-unit
     npm ci --prefix tests/harness --ignore-scripts --prefer-offline --maxsockets=2
     tests/harness/node_modules/.bin/tsc -p tests/harness/tsconfig.json
-    tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts
+    tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-real*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts
     node --test --test-concurrency=1 scripts/crash-*.test.mts scripts/native-adapter-*.test.mts
+    node --test --test-concurrency=1 --test-name-pattern=real-copy scripts/harness.test.mts
     node scripts/crash-history-prefix.mts
     node scripts/crash-evidence-commits.mts
     tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts
