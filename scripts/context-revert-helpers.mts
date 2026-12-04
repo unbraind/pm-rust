@@ -40,15 +40,15 @@ export function assertNamedTests(result: TestOutcome, names: string[], reverted:
 }
 
 /** Establish a passing control before mutation and rerun it after exact restoration. */
-export function verifyMutation(check: (reverted: boolean) => void, mutate: () => void, restore: () => void): void {
-  check(false);
+export async function verifyMutation(check: (reverted: boolean) => Promise<void>, mutate: () => void, restore: () => void): Promise<void> {
+  await check(false);
   try {
     mutate();
-    check(true);
+    await check(true);
   } finally {
     restore();
   }
-  check(false);
+  await check(false);
 }
 
 /** Run Git without discarding the diagnostic that explains a failed revert or source scan. */

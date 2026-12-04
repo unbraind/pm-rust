@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertionFailureDiagnostic } from './context-proof-diagnostics.mts';
-import { assertNamedTests, copyWorkingTree, proofCargoArgs } from './context-revert-helpers.mts';
+import { assertNamedTests, copyWorkingTree, proofCargoArgs, supportedProofs, verifyMutation } from './context-revert-helpers.mts';
 import { windowsJob, windowsJobStop } from './context-windows-job.mts';
 import { collectProof, signalProof, spawnProof } from './native-adapter-proof-process.mts';
 
@@ -43,12 +43,18 @@ const proofs = {
 } satisfies Record<string, Proof>;
 
 const selected = process.argv[2];
-if (selected === '--list') {
-  for (const name of Object.keys(proofs)) console.log(name);
+const list = selected === '--list';
+const candidates = Object.entries(proofs)
+  .filter(([name]) => list || name === selected)
+  .map(([name, proof]) => ({ name, ...proof }));
+const admitted = supportedProofs(candidates, list ? undefined : selected);
+if (list) {
+  for (const proof of admitted) console.log(proof.name);
 } else {
-  assert.ok(selected && Object.hasOwn(proofs, selected) && process.argv.length === 3,
+  const [proof] = admitted;
+  assert.ok(proof && process.argv.length === 3,
     'Select one proof with node scripts/context-feature-revert.mts <name>. Use --list to list proofs.');
-  await runProof(proofs[selected as keyof typeof proofs], selected);
+  await runProof(proof, proof.name);
 }
 
 /** Prove the release contract before mutation, during mutation and after byte restoration. */
@@ -67,14 +73,11 @@ async function runProof(proof: Proof, name: string): Promise<void> {
     const fixed = readFileSync(path, 'utf8');
     assert.equal(fixed.split(proof.before).length - 1, 1, 'Expected one source mutation anchor');
     const diagnostic = assertionFailureDiagnostic(scratch, [proof.test]);
-    await check(false);
-    try {
-      writeFileSync(path, fixed.replace(proof.before, proof.after));
-      await check(true);
-    } finally {
-      if (cleanupSafe) writeFileSync(path, fixed);
-    }
-    await check(false);
+    await verifyMutation(
+      check,
+      () => writeFileSync(path, fixed.replace(proof.before, proof.after)),
+      () => { if (cleanupSafe) writeFileSync(path, fixed); },
+    );
     console.log(JSON.stringify({ proof: name, test: proof.test, states: ['passed', 'expected assertion failure', 'restored pass'] }));
 
     async function check(reverted: boolean): Promise<void> {
