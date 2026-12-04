@@ -295,6 +295,22 @@ fn nonempty(value: Option<&str>) -> Option<&str> {
 pub(crate) fn runtime_settings(pm_root: &Path) -> Result<Value, PmRustError> {
     let mut settings = read_json(&pm_root.join("settings.json"))?;
     crate::mutation::normalize_mutation_settings(&mut settings);
+    overlay_runtime_schema(pm_root, &mut settings)?;
+    Ok(settings)
+}
+
+/// Loads captured orientation settings before consulting any explicit sidecar path.
+pub(crate) fn orientation_settings(
+    pm_root: &Path,
+) -> Result<crate::settings::SettingsRead, PmRustError> {
+    let mut read = crate::settings::read(pm_root)?;
+    if !read.unsupported_context {
+        overlay_runtime_schema(pm_root, &mut read.value)?;
+    }
+    Ok(read)
+}
+
+fn overlay_runtime_schema(pm_root: &Path, settings: &mut Value) -> Result<(), PmRustError> {
     let mut schema = settings["schema"].as_object().cloned().unwrap_or_default();
     for (name, keys) in [
         ("statuses", &["statuses"][..]),
@@ -385,7 +401,7 @@ pub(crate) fn runtime_settings(pm_root: &Path) -> Result<Value, PmRustError> {
         }
     }
     settings["schema"] = Value::Object(schema);
-    Ok(settings)
+    Ok(())
 }
 
 /// Reads one schema object with errors attributed to its actual file.

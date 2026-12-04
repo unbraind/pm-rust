@@ -43,6 +43,7 @@ mod read_session;
 pub mod refusal;
 mod search;
 mod selection;
+mod settings;
 pub mod strict_json;
 mod toon_input;
 mod toon_output;

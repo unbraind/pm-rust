@@ -1206,7 +1206,6 @@ impl Workspace {
     }
 
     /// Renders context using one captured global extension root for every boundary and diagnostic.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn context_with_global(
         &self,
         options: &ContextOptions,
@@ -1222,7 +1221,34 @@ impl Workspace {
                         json!({"code":"unknown_error"}),
                     )
                 })?;
-        let settings = crate::ownership::runtime_settings(self.pm_root())?;
+        let read = crate::ownership::orientation_settings(self.pm_root())?;
+        if read.unsupported_context {
+            return Err(crate::collections::refusal(
+                "Native context does not certify invalid context settings diagnostics; use the published pm CLI.",
+                2,
+                json!({"code":"unsupported_native_context","field":"settings.context","required":"Use object-valued context settings or the published pm CLI for schema-warning fallback."}),
+            ));
+        }
+        let fallback = read.fallback;
+        match self.context_with_settings(options, now, now_instant, global, read) {
+            Ok(mut output) => {
+                output.settings_warning = fallback;
+                Ok(output)
+            }
+            Err(error) => Err(error.with_settings_fallback(fallback)),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn context_with_settings(
+        &self,
+        options: &ContextOptions,
+        now: &str,
+        now_instant: time::OffsetDateTime,
+        global: Option<std::path::PathBuf>,
+        read: crate::settings::SettingsRead,
+    ) -> Result<ListOutput, PmRustError> {
+        let settings = read.value;
         let depth = options
             .depth
             .as_deref()
@@ -1279,7 +1305,11 @@ impl Workspace {
             .collect::<Result<Vec<_>, _>>()?;
         #[cfg(test)]
         crate::lifecycle_admission::before_path_read(self.pm_root());
-        let lifecycle = Lifecycle::load(self.pm_root())?;
+        let lifecycle = if read.fallback {
+            Lifecycle::load_from_settings(self.pm_root(), &Value::Null)?
+        } else {
+            Lifecycle::load(self.pm_root())?
+        };
         let blocked = crate::selection::dependency_blocked_ids(&documents, &lifecycle);
         // Keep the list's default source order while projecting this one captured corpus.
         documents.sort_by_cached_key(|document| {
