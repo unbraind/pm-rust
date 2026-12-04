@@ -280,6 +280,31 @@ test('real-copy driver bytes must stay fixed during its version probe', () => {
   }
 });
 
+test('real-copy driver changes during a timing sample refuse the final receipt', { timeout: 125_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-context-late-driver-'));
+  try {
+    const packet = [
+      "if (process.argv[1].endsWith('participant.mjs') && process.argv.includes('5000')) {",
+      "void import('node:fs').then(fs => {",
+      "if (fs.existsSync('timing-preflight')) {",
+      "  fs.appendFileSync(process.argv[1], '\\n// Changed during the timing sample.');",
+      "  fs.writeFileSync('timing-sample', 'reached');",
+      "} else fs.writeFileSync('timing-preflight', 'reached');",
+      "});",
+      "}",
+      "console.log(JSON.stringify({context:{meta:{}}}));",
+    ].join('\n');
+    const run = runCopyParticipants(root, reportVersion, packet);
+    assert.ifError(run.error);
+    assert.equal(run.status, 1);
+    assert.equal(readFileSync(join(root, 'timing-sample'), 'utf8'), 'reached');
+    assert.match(run.stderr, /Oracle driver changed during the run/);
+    assert.equal(existsSync(join(root, 'receipt.json')), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('packet roots require local targets even when an external ID collides', () => {
   const items = [
     { id: 'a-global', dependencies: [{ id: 'target', source_kind: 'global' }] },

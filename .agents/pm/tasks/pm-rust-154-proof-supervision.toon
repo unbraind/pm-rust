@@ -6,11 +6,12 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-04T01:34:18.753Z"
-updated_at: "2026-12-04T01:45:11.137Z"
+updated_at: "2026-12-04T01:51:04.079Z"
 author: codex-sol
 acceptance_criteria: "Reject signals, failed or mismatched driver versions and mutated authoritative copies before recording evidence."
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-04T01:45:02.553Z",codex-sol,"The main branch already owns proof supervision and checks signals, authoritative JSON and the oracle pin. This slice makes real-copy input invariants immediate after the version probe and final before the receipt, adds exact driver identity, and only records dependency timing for byte-identical successful preflights. The focused real-copy tests, TypeScript, ESLint, Rust formatting and library Clippy passed. Feature mutation supervision and proof assertions ride with part 5."
+  "2026-12-04T01:50:58.193Z",codex-sol,"Added a real-copy fixture that changes the driver after the timing preflight, during a timed sample. The sample finishes with matching output, and final input verification refuses to publish a receipt. The focused real-copy gate, TypeScript and ESLint pass."
 files[6]{path,scope}:
   justfile,project
   scripts/context-real-helpers.mts,project
