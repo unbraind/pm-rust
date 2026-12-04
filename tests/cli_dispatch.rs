@@ -3661,3 +3661,24 @@ fn orientation_executable_preserves_scope_and_history_diagnostics()
     assert_eq!(fs::read_to_string(history)?, conflicted);
     Ok(())
 }
+
+/// Inline section refusals keep the rejected value and use command-level recovery examples.
+#[test]
+fn context_inline_invalid_section_reports_generic_recovery()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    let rejected = pm_rust(&directory, &["context", "--section=invalid", "--json"])?;
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(rejected.stdout.is_empty());
+    let receipt: serde_json::Value = serde_json::from_slice(&rejected.stderr)?;
+    assert_eq!(receipt["code"], "invalid_argument_value");
+    assert_eq!(receipt["refusal"]["rejected_value"], "invalid");
+    assert_eq!(
+        receipt["examples"],
+        serde_json::json!([
+            "pm context --help",
+            "pm contracts --command <command> --flags-only --json"
+        ])
+    );
+    Ok(())
+}
