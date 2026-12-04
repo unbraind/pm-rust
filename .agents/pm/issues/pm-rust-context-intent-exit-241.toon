@@ -1,0 +1,36 @@
+id: pm-rust-context-intent-exit-241
+title: Match published exit status for native context intent receipts
+description: Fix unbraind/pm-rust#241. Related discovery item pm-rust-context-omission-exit is on PR #240. Compare exit status and output bytes against the locked oracle across intent budgets and formats.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-rust#241"
+created_at: "2026-12-04T11:28:12.490Z"
+updated_at: "2026-12-04T12:04:31.873Z"
+author: codex-sol
+parent: pm-rust-context-intents
+comments[10]{created_at,author,text}:
+  "2026-12-04T11:28:16.590Z",codex-sol,"PR #240 was open at start. Use origin/main and reproduce its 800-token handoff case alongside declared and explicit budgets in plain, JSON, and TOON. Capture status and both output streams before changing native status handling."
+  "2026-12-04T11:34:11.196Z",codex-sol,Oracle 2026.11.18 exits 2 when context_intent.result_omitted is true. Both intents omit at 800 in JSON and fit in TOON on this fixture. At 500 both formats omit. A 100-row retained activity fixture exposes declared-budget omissions and missing native read_output bytes. Handoff JSON at 10000 delivers with declaration_feasible=false and exits 0. Keep stdout and SDK envelopes available while mapping omissions to the existing silent usage exit.
+  "2026-12-04T11:36:50.733Z",codex-sol,"Revert proof: with the same 36-case differential and only the intent exit check in write_context_to removed, cargo test exited 101. The handoff --token-budget 800 --json row asserted native status 0 against oracle status 2. Restored the check. The baseline and fixed probes independently compared raw stdout and stderr bytes for every invocation."
+  "2026-12-04T11:37:31.086Z",codex-sol,"Locked oracle 2026.11.18 differential. Every cell gives oracle vs native before as exit/stdout bytes/stderr bytes. Native after exactly matches each oracle status and both raw streams. Plain means no format flag. TOON means explicit --format toon.\n| Intent | Controls | Plain | JSON | TOON |\n|---|---|---|---|---|\n| orient | defaults | 0/2757/0 vs 0/2757/0 bytes match | 0/4652/0 vs 0/4652/0 bytes match | 0/2757/0 vs 2/0/477 bytes differ |\n| orient | --token-budget 800 | 0/2099/0 vs 0/2099/0 bytes match | 2/1422/0 vs 0/1422/0 bytes match | 0/2099/0 vs 2/0/512 bytes differ |\n| orient | --token-budget 10000 | 0/6252/0 vs 0/6252/0 bytes match | 0/10818/0 vs 0/10818/0 bytes match | 0/6252/0 vs 2/0/514 bytes differ |\n| orient | --activity-limit 100 | 0/11184/0 vs 0/11184/0 bytes match | 2/1289/0 vs 0/824/0 bytes differ | 0/11184/0 vs 2/0/516 bytes differ |\n| orient | --token-budget 500 | 2/1109/0 vs 0/1109/0 bytes match | 2/1422/0 vs 0/1422/0 bytes match | 2/1202/0 vs 2/0/512 bytes differ |\n| orient | --token-budget 256 | 2/501/0 vs 2/501/0 bytes match | 2/727/0 vs 2/727/0 bytes match | 2/510/0 vs 2/0/512 bytes differ |\n| handoff | defaults | 0/2441/0 vs 0/2441/0 bytes match | 0/4093/0 vs 0/4093/0 bytes match | 0/2441/0 vs 2/0/478 bytes differ |\n| handoff | --token-budget 800 | 0/2099/0 vs 0/2099/0 bytes match | 2/1427/0 vs 0/1427/0 bytes match | 0/2099/0 vs 2/0/513 bytes differ |\n| handoff | --token-budget 10000 | 0/7520/0 vs 0/7520/0 bytes match | 0/13059/0 vs 0/13059/0 bytes match | 0/7520/0 vs 2/0/515 bytes differ |\n| handoff | --activity-limit 100 | 2/942/0 vs 0/667/0 bytes differ | 2/1294/0 vs 0/829/0 bytes differ | 2/1110/0 vs 2/0/517 bytes differ |\n| handoff | --token-budget 500 | 2/1114/0 vs 0/1114/0 bytes match | 2/1427/0 vs 0/1427/0 bytes match | 2/1207/0 vs 2/0/513 bytes differ |\n| handoff | --token-budget 256 | 2/501/0 vs 2/501/0 bytes match | 2/727/0 vs 2/727/0 bytes match | 2/510/0 vs 2/0/513 bytes differ |"
+  "2026-12-04T11:39:35.035Z",codex-sol,"The linked cargo test passed through pm test --run --progress with the locked oracle required and telemetry disabled. One test passed, zero failed or ignored, covering 36 receipt cases and the conflicting encoding flags. The project keeps linked result tracking disabled, so this comment retains the result."
+  "2026-12-04T11:54:07.588Z",codex-sol,"Local gates passed: cargo test --locked --lib orientation (110), cargo test --locked --lib --bin pm-rust context (69), cargo test --locked --test orientation_differential context_intent_receipts_match_published_status_and_bytes -- --exact (also on Node 26.13.0), cargo fmt --all -- --check, and cargo clippy --locked --all-targets --all-features -- -D warnings. The two broader orientation and output-parity targets are running. Local unit gates used the PR quick depth. The status-only revert assertion failed as expected and the restored control passed."
+  "2026-12-04T11:57:06.274Z",codex-sol,PR #240 merged after this task began and introduced conflicts with the first pushed head. Rebased onto its merge commit. Preserved shared numeric budget parsing and the original receipt test and now compare exit status and exact output in that test as well. The original related issue item remains linked in this item description.
+  "2026-12-04T11:58:59.325Z",codex-sol,Repeated the status-only revert after rebasing. The same 800-token handoff JSON comparison failed with native 0 and oracle 2. Cargo exited 101. Restored the exit check before running the gates.
+  "2026-12-04T12:00:28.785Z",codex-sol,"Greptile found that deferred format values went through an unstructured Clap error on the first pushed head. Route context format admission failures through the existing unsupported-native-option envelope, including the missing-value case covered by the original dispatch test. Added JSON and plain regression cases for deferred format values."
+  "2026-12-04T12:04:27.100Z",codex-sol,"Rebased gates passed: cargo test --locked --lib orientation (111), cargo test --locked --lib --bin pm-rust context (70), cargo test --locked --test orientation_differential context_intent_ (3 on Node 26.13.0), cargo fmt --all -- --check, and cargo clippy --locked --all-targets --all-features -- -D warnings. The linked matrix and deferred-format test both passed through pm test --run --progress. The original unsupported_orientation_flags_refuse_explicitly and orientation_refusals_name_the_rejected_argument tests also passed. The wider orientation and output-parity run continues with the final code."
+files[6]{path,scope}:
+  CHANGELOG.md,project
+  src/cli.rs,project
+  src/main.rs,project
+  src/orientation_context.rs,project
+  src/read_output.rs,project
+  tests/orientation_differential.rs,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test --locked --test orientation_differential context_intent_receipts_match_published_status_and_bytes -- --exact,project,codex-sol,"2026-12-04T11:35:28.744Z",local_mutation,fix/native-context-intent-exit-241
+  cargo test --locked --test orientation_differential context_deferred_format_refusals_keep_output_encoding -- --exact,project,codex-sol,"2026-12-04T12:04:09.729Z",local_mutation,fix/native-context-intent-exit-241
+docs[2]{path,scope}:
+  docs/NATIVE_CONTEXT_INTENTS.md,project
+  docs/NATIVE_ORIENTATION.md,project
+body: ""

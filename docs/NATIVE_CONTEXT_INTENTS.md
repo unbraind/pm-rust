@@ -14,11 +14,14 @@ controls retained history rows. The SDK exposes the same controls through
 The intents derive row ceilings from their token budgets, cap larger requested
 limits and disclose the original request, effective limit and recovery budget.
 Smaller explicit limits bind. Intent estimates and the final read-output ceiling
-measure the requested JSON or TOON wire representation.
+measure the requested JSON or TOON wire representation. The CLI uses TOON by
+default and accepts explicit `--format toon` or `--json`.
 After compaction, the intent omits the packet only if it exceeds the effective
-token budget. The `declaration_feasible` field compares the packet against the
+token budget. The CLI prints the omission receipt to stdout and exits 2.
+The `declaration_feasible` field compares the packet against the
 built-in declared token budget. A larger override can deliver the packet even
-when `declaration_feasible` is false. Budgets below 256 receive a usage refusal.
+when `declaration_feasible` is false. Such a delivery exits 0. Budgets below 256
+receive a usage refusal.
 Intent preparation and collection share the same numeric budget parser.
 Option normalization uses ECMAScript whitespace: BOM is trimmed and NEL is
 retained, so neither valid controls nor invalid numeric input change meaning.
@@ -56,7 +59,8 @@ Run the focused differential against the shared oracle:
 
 ```sh
 just oracle-install
-PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo test -j 2 --locked --test orientation_differential core_context_intents_match_published_wire -- --test-threads=2
+PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_RUST_REQUIRE_PUBLISHED_CLI=1 \
+  cargo test --locked --test orientation_differential context_intent_receipts_match_published_status_and_bytes -- --exact
 ```
 
 [Review decisions and historical measurements](https://github.com/unbraind/pm-rust/pull/154)

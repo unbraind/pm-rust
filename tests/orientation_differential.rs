@@ -1181,15 +1181,17 @@ fn compare(expected: &Output, actual: &Output, args: &[&str]) {
         String::from_utf8_lossy(&expected.stderr)
     );
     // proof-behavior
-    assert_eq!(
+    assert!(
+        actual.stdout == expected.stdout,
+        "{args:?}: stdout differs\nnative: {}\noracle: {}",
         String::from_utf8_lossy(&actual.stdout),
-        String::from_utf8_lossy(&expected.stdout),
-        "{args:?}: stdout"
+        String::from_utf8_lossy(&expected.stdout)
     );
-    assert_eq!(
+    assert!(
+        actual.stderr == expected.stderr,
+        "{args:?}: stderr differs\nnative: {}\noracle: {}",
         String::from_utf8_lossy(&actual.stderr),
-        String::from_utf8_lossy(&expected.stderr),
-        "{args:?}: stderr"
+        String::from_utf8_lossy(&expected.stderr)
     );
 }
 /// Seals a synthetic retained-history proof with an independently sorted JSON digest.
@@ -2286,6 +2288,37 @@ fn unsupported_orientation_flags_refuse_explicitly() -> TestResult {
     Ok(())
 }
 
+/// Deferred encodings retain structured native refusals after explicit TOON support.
+#[test]
+fn context_deferred_format_refusals_keep_output_encoding() -> TestResult {
+    let root = tempfile::tempdir()?;
+    for format in ["markdown", "json", "ndjson"] {
+        let args = ["context", "--format", format];
+        let plain = native(root.path(), &args)?;
+        assert_eq!(plain.status.code(), Some(2));
+        assert!(plain.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&plain.stderr)
+                .contains("Native context does not support --format;"),
+            "{args:?}"
+        );
+
+        let format_arg = format!("--format={format}");
+        for args in [
+            ["context", "--format", format, "--json"].as_slice(),
+            ["context", "--json", &format_arg].as_slice(),
+        ] {
+            let json = native(root.path(), args)?;
+            assert_eq!(json.status.code(), Some(2));
+            assert!(json.stdout.is_empty());
+            let payload: Value = serde_json::from_slice(&json.stderr)?;
+            assert_eq!(payload["code"], "unsupported_native_option");
+            assert_eq!(payload["flag"], "--format");
+        }
+    }
+    Ok(())
+}
+
 /// Default group caps and trusted session/feedback evidence preserve exact orientation bytes.
 #[test]
 fn context_group_caps_and_affinity_match_oracle() -> TestResult {
@@ -3369,17 +3402,7 @@ fn context_intent_omission_uses_effective_budget() -> TestResult {
             .status
             .success()
     );
-    let items: Vec<_> = (0..35)
-        .map(|index| {
-            let mut row = item(&format!("sample-{index:03}"), "Task", "open", 1);
-            row["title"] = json!(format!(
-                "Fixture work item {index} {}",
-                "retained context evidence ".repeat(9)
-            ));
-            row
-        })
-        .collect();
-    fixture(root.path(), &items)?;
+    fixture(root.path(), &context_intent_items())?;
     for (budget, feasible, omitted) in [("800", true, true), ("10000", false, false)] {
         let args = [
             "context",
@@ -3391,7 +3414,7 @@ fn context_intent_omission_uses_effective_budget() -> TestResult {
         ];
         let oracle = oracle(&driver, root.path(), &args)?;
         let native = native(root.path(), &args)?;
-        // This regression compares the receipt rule. Process status parity is tracked separately.
+        compare(&oracle, &native, &args);
         for (cli, output) in [("oracle", oracle), ("native", native)] {
             assert!(
                 !output.stdout.is_empty(),
@@ -3419,5 +3442,133 @@ fn context_intent_omission_uses_effective_budget() -> TestResult {
             }
         }
     }
+    Ok(())
+}
+
+/// Recreates the long-title corpus from the original 800-token reproduction.
+fn context_intent_items() -> Vec<Value> {
+    (0..35)
+        .map(|index| {
+            let mut row = item(&format!("sample-{index:03}"), "Task", "open", 1);
+            row["title"] = json!(format!(
+                "Fixture work item {index} {}",
+                "retained context evidence ".repeat(9)
+            ));
+            row
+        })
+        .collect()
+}
+
+/// Seeds the issue fixture and a second workspace that can exceed the declared budget.
+fn context_intent_fixtures(driver: &Path, basic: &Path, activity: &Path) -> TestResult {
+    let items = context_intent_items();
+    for root in [basic, activity] {
+        assert!(
+            oracle(driver, root, &["init", "sample-", "--defaults"])?
+                .status
+                .success()
+        );
+        fixture(root, &items)?;
+    }
+    let history: Vec<_> = (0..100)
+        .map(|index| json!({"ts":"2026-08-21T10:00:00.000Z","op":"update","author":"fixture","message":format!("Retained evidence row {index}")}))
+        .collect();
+    fs::write(
+        activity.join(".agents/pm/history/sample-deleted.jsonl"),
+        json_lines(&history),
+    )?;
+    Ok(())
+}
+
+/// Matches both streams and the exit status across declaration and override receipts.
+#[test]
+fn context_intent_receipts_match_published_status_and_bytes() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context intent exit status") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let basic = tempfile::tempdir()?;
+    let activity = tempfile::tempdir()?;
+    context_intent_fixtures(&driver, basic.path(), activity.path())?;
+
+    let effective = Some("effective_budget_infeasible");
+    let declared = Some("declared_budget_infeasible");
+    let requested = Some("requested_budget_infeasible");
+    for intent in ["handoff", "orient"] {
+        let cases = [
+            (
+                basic.path(),
+                &["--token-budget", "800"][..],
+                None,
+                effective,
+            ),
+            (basic.path(), &[], None, None),
+            (basic.path(), &["--token-budget", "10000"], None, None),
+            (
+                activity.path(),
+                &["--activity-limit", "100"],
+                declared.filter(|_| intent == "handoff"),
+                declared,
+            ),
+            (
+                basic.path(),
+                &["--token-budget", "500"],
+                effective,
+                effective,
+            ),
+            (
+                basic.path(),
+                &["--token-budget", "256"],
+                requested,
+                requested,
+            ),
+        ];
+        for (root, controls, toon_reason, json_reason) in cases {
+            for (format, reason) in [
+                (&[][..], toon_reason),
+                (&["--json"], json_reason),
+                (&["--format", "toon"], toon_reason),
+            ] {
+                let mut args = vec!["context", "--for", intent];
+                args.extend_from_slice(controls);
+                args.extend_from_slice(format);
+                let expected = oracle(&driver, root, &args)?;
+                let actual = native(root, &args)?;
+                assert_eq!(
+                    expected.status.code(),
+                    Some(if reason.is_some() { 2 } else { 0 }),
+                    "{args:?}: oracle exit"
+                );
+                compare(&expected, &actual, &args);
+                let result: Value = if format == ["--json"] {
+                    serde_json::from_slice(&expected.stdout)?
+                } else {
+                    toon_format::decode_default(std::str::from_utf8(&expected.stdout)?)?
+                };
+                assert_eq!(
+                    result["budget_exceeded"]["reason"]
+                        .as_str()
+                        .or_else(|| { result["output_budget_exceeded"]["reason"].as_str() }),
+                    reason,
+                    "{args:?}: omission reason"
+                );
+                if controls == ["--token-budget", "10000"] {
+                    assert_eq!(
+                        result["context_intent"]["declaration_feasible"],
+                        intent != "handoff" || format != ["--json"],
+                        "{args:?}: declaration feasibility after increasing budget"
+                    );
+                }
+            }
+        }
+    }
+
+    let conflict = ["context", "--for", "orient", "--format", "toon", "--json"];
+    compare(
+        &oracle(&driver, basic.path(), &conflict)?,
+        &native(basic.path(), &conflict)?,
+        &conflict,
+    );
     Ok(())
 }

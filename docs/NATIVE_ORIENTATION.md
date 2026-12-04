@@ -29,13 +29,14 @@ nonrecurring and weekly UTC scheduled events participate in the agenda, includin
 compact references to focus items.
 
 Supported controls: `--limit` / `--max-items`, `--token-budget` /
-`--token_budget`, `--depth brief|standard|deep|full`, `--after` / native `--cursor`, `--no-tags`, `--no-extension-health`, and
-`--json`. A hidden native `--timestamp` supplies the deterministic read clock
-used by conformance fixtures; it is excluded from published error recovery.
+`--token_budget`, `--depth brief|standard|deep|full`, `--after` / native `--cursor`,
+`--no-tags`, `--no-extension-health`, `--json`, and `--format toon`. A hidden native
+`--timestamp` supplies the deterministic read clock for conformance fixtures and
+stays out of published error recovery.
 
 Deferred context flags: `--for`, `--date`, `--from`, `--to`, `--past`, `--type`,
 `--tag`, `--priority`, `--assignee`, `--assignee-filter` / `--assignee_filter`,
-`--sprint`, `--release`, `--parent`, `--format`, `--fields`,
+`--sprint`, `--release`, `--parent`, `--format markdown|json|ndjson`, `--fields`,
 `--section`, `--activity-limit`, `--stale-threshold`, and
 `--explain-ranking` / `--explain_ranking`. Workspace-memory rollups at 10,000 items, non-weekly recurrence and
 non-UTC scheduled events are explicit native context refusals. Invalid or stale
