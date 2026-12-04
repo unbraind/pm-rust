@@ -7,13 +7,29 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#229","github_author:unbraind"
 created_at: "2026-12-03T08:23:48Z"
-updated_at: "2026-12-04T02:07:16.487Z"
+updated_at: "2026-12-04T22:48:31.965Z"
 author: pm-github
-deferred_fields[4]{field,reason}:
+deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #229. Required fields can be filled after triage.
-  assignee,Imported from GitHub issue #229. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #229. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #229. Required fields can be filled after triage.
+comments[4]{created_at,author,text}:
+  "2026-12-04T22:33:17.531Z",codex-sol,Reproducing the issue in the shared refusal corpus. The scanner will establish the authority before inspecting surrounding text and retain the existing unresolved-userinfo controls.
+  "2026-12-04T22:38:12.586Z",codex-sol,"The issue case reproduced on origin/main: expected the public query and custom scheme to survive, but the scanner emitted https://[redacted]@h. Candidate bounds now stop query and fragment text from participating in userinfo, and the shared corpus also exercises process refusals."
+  "2026-12-04T22:39:15.212Z",codex-sol,"Behavioral revert kept the fixture table and restored only the scanner implementation. The exact regression test exited 101 on the issue example and emitted https://[redacted]@h. After restoring the fix the same test passed. The full refusal unit module passed all 28 cases, including the repeated-candidate byte budget and unresolved-userinfo controls."
+  "2026-12-04T22:48:30.021Z",codex-sol,"All five linked gates passed via pm test. The broad Cargo refusal filter passed 133 tests, the dedicated regression passed, all four CLI corpus tests passed, rustfmt reported no changes, and all-target all-feature Clippy passed with warnings denied."
+files[3]{path,scope,note}:
+  src/refusal.rs,project,Native URL authority scanner and byte-exact regression test
+  tests/cli_dispatch.rs,project,Shared corpus through native JSON and human process refusals
+  tests/support/refusal_corpus.rs,project,Shared examples for adjacent URLs and credential boundaries
+tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "cargo test --locked -j 2 --lib refusal::tests::url_authority_boundaries_preserve_public_bytes -- --exact",project,codex-sol,"2026-12-04T22:35:47.674Z",local_mutation,fix/refusal-url-authority-229
+  cargo test --locked -j 2 refusal,project,codex-sol,"2026-12-04T22:35:47.674Z",local_mutation,fix/refusal-url-authority-229
+  cargo fmt --all -- --check,project,codex-sol,"2026-12-04T22:35:47.674Z",local_mutation,fix/refusal-url-authority-229
+  cargo clippy --locked -j 2 --all-targets --all-features -- -D warnings,project,codex-sol,"2026-12-04T22:35:47.674Z",local_mutation,fix/refusal-url-authority-229
+  cargo test --locked -j 2 --test cli_dispatch round17_email,project,codex-sol,"2026-12-04T22:38:10.829Z",local_mutation,fix/refusal-url-authority-229
+docs[1]{path,scope,note}:
+  CHANGELOG.md,project,Pinned changelog generation after tracker updates
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-03T08:23:48Z"

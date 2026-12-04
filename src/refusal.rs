@@ -334,6 +334,13 @@ fn nested_scheme_separator(candidate: &str, boundary: usize) -> bool {
     candidate[boundary..].starts_with("//") && candidate[..boundary].ends_with(':')
 }
 
+/// Locates public query or fragment data within the same whitespace-delimited URL.
+fn public_suffix_start(authority: &str, suffix: &str) -> Option<usize> {
+    let offset = suffix.find(|ch| matches!(ch, '?' | '#') || whitespace(ch))?;
+    (matches!(suffix.as_bytes()[offset], b'?' | b'#') && completed_authority(authority))
+        .then_some(authority.len() + offset)
+}
+
 /// Finds userinfo in every URL, allowing slash-bearing passwords under the GH-1707 rule.
 fn userinfos(text: &str) -> Vec<(usize, usize)> {
     let schemes = url_schemes(text);
@@ -350,11 +357,21 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         if spans.last().is_some_and(|&(_, end)| scheme.start < end) {
             continue;
         }
-        let mut stop = schemes.get(index + 1).map_or(text.len(), |next| next.start);
+        let next = schemes.get(index + 1);
+        let segment_end = next.map_or(text.len(), |next| next.start);
+        let segment = &text[start..segment_end];
+        let authority_end = segment
+            .find(|ch| matches!(ch, '/' | '?' | '#') || whitespace(ch))
+            .unwrap_or(segment.len());
+        let authority = &segment[..authority_end];
+        // A completed authority makes its query and fragment public. A colon
+        // or @ there cannot reopen the authority or consume a later scheme.
+        let public_suffix = public_suffix_start(authority, &segment[authority_end..]);
+        let mut stop = public_suffix.map_or(segment_end, |offset| start + offset);
         let prefix = &text[start..stop];
         let boundary = prefix.find(['/', '?', '#']);
-        let authority = &prefix[..boundary.unwrap_or(prefix.len())];
-        if let Some(next) = schemes.get(index + 1)
+        if public_suffix.is_none()
+            && let Some(next) = next
             && !prefix.contains('@')
             && prefix[..prefix.find('/').unwrap_or(prefix.len())].contains(':')
         {
@@ -1027,6 +1044,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Authority boundaries preserve the exact public bytes in neighboring URLs and diagnostics.
+    #[test]
+    fn url_authority_boundaries_preserve_public_bytes() {
+        for &(input, expected) in corpus::BOUNDED_URL_AUTHORITIES {
+            assert_eq!(redact_token(input), expected, "{input}");
+            assert_eq!(diagnostic(input, &[]), expected, "{input}");
+        }
+    }
+
     /// A completed credential host cannot enroll a later public email as password material.
     #[test]
     fn round17_email_boundary_preserves_password_registration() {
@@ -1085,6 +1111,11 @@ mod tests {
             let public = "custom://host.invalid:443 words ".repeat(count);
             let input = format!("{public}custom://user:password@two.invalid");
             let expected = format!("{public}custom://[redacted]@two.invalid");
+            assert_bounded_url_scan(&input, &expected);
+
+            let public = "https://public.invalid?time=12:30;".repeat(count);
+            let input = format!("{public}custom://placeholder-user@host.invalid");
+            let expected = format!("{public}custom://[redacted]@host.invalid");
             assert_bounded_url_scan(&input, &expected);
 
             let encoded = "custom://user:password%40one.invalid,".repeat(count);
