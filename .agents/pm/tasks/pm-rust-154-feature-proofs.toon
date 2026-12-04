@@ -6,13 +6,14 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-04T01:48:40.438Z"
-updated_at: "2026-12-04T02:16:14.190Z"
+updated_at: "2026-12-04T02:31:41.314Z"
 author: codex-sol
 acceptance_criteria: Each selected mutation reaches its named behavioral assertion between passing controls. The review ledger identifies current contracts and historical evidence.
 parent: pm-rust-context-intents
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-04T02:04:47.135Z",codex-sol,"The focused parser differential passed current-oracle value roles and argument-selected settings warnings. Seven harness tests passed and the Windows kernel job test skipped on Linux. Both the defaults and legacy-validation mutations passed the control, expected named behavioral failure and restored control. Formatting, all-target Clippy, TypeScript, ESLint and changelog verification passed. The real-copy intent regression refuses a mismatched native packet before timing."
   "2026-12-04T02:16:10.671Z",codex-sol,"The proof unit recipe and configuration now compose cleanly with independent PR #232. Verified the combined versions of justfile, the real-copy script, and both harness configurations against their common base. The dedicated recipe passed seven tests with one platform skip, and TypeScript and ESLint passed. This head also gives CI a fresh run against the updated context base."
+  "2026-12-04T02:31:38.480Z",codex-sol,"The first macOS differential run identified a deferred-flag expectation inherited from the context base. PR #234 now excludes the three supported controls from that fixture, and its focused differential passes. The split ledger captures the final scope, review decisions and triage compatibility guard."
 files[11]{path,scope}:
   justfile,project
   scripts/context-feature-revert.mts,project

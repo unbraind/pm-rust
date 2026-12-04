@@ -31,3 +31,27 @@ retain the full thread-by-thread history.
 The [historical benchmark fixture](benchmarks/native-context-intents-2026-11-06.json)
 records earlier measurements using pm 2026.11.5. Its measured source revision is
 unknown. Use the exact pushed heads for split CI and performance evidence.
+
+## Split follow-up decisions
+
+The settings, relationship, context, provenance and proof slices are tracked in
+[#231](https://github.com/unbraind/pm-rust/pull/231),
+[#233](https://github.com/unbraind/pm-rust/pull/233),
+[#234](https://github.com/unbraind/pm-rust/pull/234),
+[#232](https://github.com/unbraind/pm-rust/pull/232) and
+[#235](https://github.com/unbraind/pm-rust/pull/235).
+
+- A non-object context setting refuses before opening schema sidecars and carries
+  the native refusal code. A malformed supplied field on an otherwise supported
+  settings document uses the fallback warning.
+- The context parser projects credentials and scope before rendering the early
+  path-value refusal. The process regression checks JSON and text.
+- Unreadable-item warnings count toward the effective intent ceiling. The
+  handoff regression covers omission at the declared ceiling and delivered
+  warnings at a larger ceiling.
+- An infeasible terminal list triage response retains its intent recovery
+  receipt and reports the requested budget as infeasible. The no-oracle
+  regression compares the receipt in both encodings.
+- The context flag boundary tests retain explicit refusals for deferred
+  controls. The current oracle differential covers the supported intent,
+  section and activity controls.
