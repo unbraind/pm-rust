@@ -1104,3 +1104,29 @@ fn review154_canonical_recovery_reuses_bounded_producers() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+/// Individually admissible render keys cannot exceed the cumulative byte budget.
+#[test]
+fn render_measurements_reject_excess_serialized_keys() {
+    let mut measurements = RenderMeasurements::default();
+    let mut first = json!({
+        "context": {"meta": {"tokenBudget": 5000, "usedTokens": 1}},
+        "evidence": "a".repeat(1_100_000),
+    });
+    let mut second = first.clone();
+    second["evidence"] = json!("b".repeat(1_100_000));
+
+    assert_eq!(
+        measurements.settle(&mut first, false),
+        super::super::rendered_bytes(&first, false).div_ceil(4)
+    );
+    let retained = measurements.retained_bytes;
+    assert!((1_100_000..2 * 1024 * 1024).contains(&retained));
+
+    assert_eq!(
+        measurements.settle(&mut second, false),
+        super::super::rendered_bytes(&second, false).div_ceil(4)
+    );
+    assert_eq!(measurements.fixed_bytes.len(), 1);
+    assert_eq!(measurements.retained_bytes, retained);
+}
