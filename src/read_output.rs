@@ -582,7 +582,14 @@ fn terminal_receipt(
     result.value["read_output"]["within_budget"] = json!(false);
     result.value["read_output"]["result_omitted"] = json!(true);
     update_output(&mut result, options.toon);
-    if let Some(budget) = budget.filter(|budget| measure(&result, options.toon) > *budget) {
+    // A terminal triage receipt is the list command's recovery result, including
+    // when the requested budget cannot carry even that result.
+    let terminal_triage = command == "list"
+        && result["context_intent"]["intent"] == "triage"
+        && result["context_intent"]["result_omitted"] == true;
+    if !terminal_triage
+        && let Some(budget) = budget.filter(|budget| measure(&result, options.toon) > *budget)
+    {
         let mut state = capture(&result, options, cursor);
         state.command = command;
         result = compact_budget(result, options, &state, budget, default_budget);
