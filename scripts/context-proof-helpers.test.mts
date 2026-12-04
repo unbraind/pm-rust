@@ -34,6 +34,23 @@ test('review154 proof copy rejects cycles and reports link resolution errors', {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('proof copy keeps files from a checkout under a node_modules ancestor', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-proof-copy-'));
+  try {
+    const source = join(root, 'node_modules', 'checkout');
+    const nested = join(source, 'vendor', 'node_modules');
+    mkdirSync(nested, { recursive: true });
+    assert.equal(spawnSync('git', ['init', '--quiet'], { cwd: source }).status, 0);
+    writeFileSync(join(source, 'kept'), 'source');
+    writeFileSync(join(nested, 'dependency'), 'excluded dependency');
+    const copy = join(root, 'copy');
+    copyWorkingTree(source, copy);
+    assert.ok(existsSync(join(copy, 'kept')), 'checkout ancestors do not participate in exclusion');
+    assert.equal(readFileSync(join(copy, 'kept'), 'utf8'), 'source');
+    assert.ok(!existsSync(join(copy, 'vendor', 'node_modules')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('review154 dangling proof skips identify symlink coverage', () => {
   const receipts: string[] = [];
   supportedProofs([{ name: 'dangling links: runner', test: 'copy contract', unixOnly: true }], undefined, 'win32', message => receipts.push(message));
