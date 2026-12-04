@@ -15,10 +15,11 @@ The intents derive row ceilings from their token budgets, cap larger requested
 limits and disclose the original request, effective limit and recovery budget.
 Smaller explicit limits bind. Intent estimates and the final read-output ceiling
 measure the requested JSON or TOON wire representation.
-An infeasible declaration returns an omission receipt, rather than an approximate
-packet. Budgets below 256 receive the published usage refusal. Numeric parsing
-retains the distinction between decimal intent controls and the underlying
-context numeric domain.
+After compaction, the intent omits the packet only if it exceeds the effective
+token budget. The `declaration_feasible` field compares the packet against the
+built-in declared token budget. A larger override can deliver the packet even
+when `declaration_feasible` is false. Budgets below 256 receive a usage refusal.
+Intent preparation and collection share the same numeric budget parser.
 Option normalization uses ECMAScript whitespace: BOM is trimmed and NEL is
 retained, so neither valid controls nor invalid numeric input change meaning.
 
