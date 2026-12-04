@@ -2390,3 +2390,18 @@ fn unreadable_item_warnings_respect_handoff_ceiling() -> Result<(), Box<dyn std:
     }
     Ok(())
 }
+
+/// Warning lookup leaves sidecar IO failures to the typed context execution path.
+#[test]
+fn review154_unreadable_context_sidecar_warning_boundary() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_root, workspace, _) = workspace()?;
+    let sidecar = workspace.pm_root().join("schema/statuses.json");
+    fs::create_dir_all(&sidecar)?;
+    assert!(workspace.context_settings_warning().is_none());
+    assert!(matches!(
+        workspace.context_with_global(&ContextOptions::default(), NOW, None),
+        Err(PmRustError::Io { path, .. }) if path == sidecar
+    ));
+    Ok(())
+}

@@ -6,17 +6,18 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-04T01:40:00.479Z"
-updated_at: "2026-12-04T02:57:31.101Z"
+updated_at: "2026-12-04T03:40:00.810Z"
 author: codex-sol
 acceptance_criteria: Compare supported native intent commands with the current published oracle in JSON and TOON. Preserve explicit recovery and refusal boundaries.
 parent: pm-rust-context-intents
-comments[6]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-04T01:59:43.873Z",codex-sol,"The focused native context module passed the exhaustive budget corpus. Quick mode samples across the same range and retains decimal boundaries. The selected read-output and CLI unit tests, unreadable-item contract, triage continuation differential and 20 current-oracle intent comparisons pass. Updated stale assertions to preserve current main's omitted-character suffix and compare stabilized list receipts against actual delivered bytes. Formatting and all-target warnings-denied Clippy passed. This slice keeps the regression coverage with its runtime and exceeds the approximate line target."
   "2026-12-04T02:15:24.770Z",codex-sol,"The three findings on the first pushed head are addressed. Early parser refusals now go through existing credential and scope projection, and a process regression checks both encodings. Item read warnings are included before intent budget admission, with a regression for omitted default handoff and a measured generous budget. Discovery now names the actual differential, also resolving the exact-head Windows capability failure. Focused SDK, CLI, discovery and published intent tests, formatting and all-target Clippy passed."
   "2026-12-04T02:29:01.328Z",codex-sol,"The macOS shard found that the new shared terminal-budget pass dropped main's triage intent recovery receipt under a very small canonical output budget. Preserve that terminal list receipt and its false feasibility fields while measuring delivered bytes. The no-oracle JSON/TOON regression, pinned clipped-triage differential, read-output unit module, formatting and all-target Clippy pass."
   "2026-12-04T02:31:24.668Z",codex-sol,"The stacked proof PR's macOS differential exposed the old refusal fixture still treating the newly supported intent, section and activity flags as deferred. Removed those three from the deferred list, preserving every remaining rejection check. The focused deferred-option differential and all-target Clippy passed. The supported controls remain covered by the pinned-oracle comparison."
   "2026-12-04T02:52:26.807Z",codex-sol,"The first exact coverage run missed ten branches. Scope the fix to terminal omission compaction, whitespace and history marker boundaries, and context warnings through the real CLI. The branch now incorporates the settings regression coverage."
   "2026-12-04T02:57:28.524Z",codex-sol,"All 15 linked targeted commands passed, including the terminal triage oracle and no-oracle cases. Covered whitespace and NEL at the published boundary, parser and runtime warning delivery, and oversized generic omission receipts. The compactor now uses the same policy-driven traversal in delivery and historical measurement. The repeated credential finding describes the earlier revision; the current branch invokes complete_refusal before either encoding and the process regression passed."
+  "2026-12-04T03:39:57.965Z",codex-sol,"Exact CI run 47256067397 passed all function coverage with three missed branches and five missed regions. Added focused coverage for scope-only argument scanning, human history refusal reasons, and the typed sidecar failure behind warning discovery. Also exercised default, separate and inline tracker selection through the real CLI. The linked targeted tests, native format checks and warnings-denied Clippy passed. Scoped nightly measurements now reach the missed argument, history and sidecar branches or regions."
 files[11]{path,scope}:
   src/cli.rs,project
   src/discovery.rs,project
@@ -29,7 +30,7 @@ files[11]{path,scope}:
   tests/orientation_differential.rs,project
   tests/support/orientation_unit.rs,project
   tests/support/read_output_unit.rs,project
-tests[15]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[17]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   cargo test -j 2 --locked --test orientation_differential core_context_intents_match_published_wire -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:41:55.903Z",local_mutation,split/154-context-intents
   "cargo test -j 2 --locked --lib orientation_context:: -- --test-threads=2",project,900,codex-sol,"2026-12-04T01:47:46.900Z",local_mutation,split/154-context-intents
   "cargo test -j 2 --locked --lib read_output:: -- --test-threads=2",project,900,codex-sol,"2026-12-04T01:47:47.957Z",local_mutation,split/154-context-intents
@@ -45,6 +46,8 @@ tests[15]{command,scope,timeout_seconds,provenance{author,created_at,source_kind
   "cargo test -j 2 --locked --lib orientation::tests::history_storage_boundaries -- --test-threads=2",project,300,codex-sol,"2026-12-04T02:53:39.802Z",local_mutation,split/154-context-intents
   cargo test -j 2 --locked --test cli_dispatch context_refusals_report_stored_settings_warnings -- --test-threads=2,project,300,codex-sol,"2026-12-04T02:53:41.337Z",local_mutation,split/154-context-intents
   cargo test -j 2 --locked --test orientation_differential context_control_whitespace_matches_current_oracle -- --test-threads=2,project,300,codex-sol,"2026-12-04T02:53:42.935Z",local_mutation,split/154-context-intents
+  cargo test -j 2 --locked --bin pm-rust canonical_packet_retry_arguments_are_accepted -- --test-threads=2,project,300,codex-sol,"2026-12-04T03:37:05.061Z",local_mutation,split/154-context-intents
+  cargo test -j 2 --locked --lib review154_unreadable_context_sidecar_warning_boundary -- --test-threads=2,project,300,codex-sol,"2026-12-04T03:38:29.456Z",local_mutation,split/154-context-intents
 docs[2]{path,scope}:
   docs/NATIVE_CONTEXT_INTENTS.md,project
   docs/NATIVE_CONTEXT_SECTIONS.md,project

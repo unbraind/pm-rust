@@ -3595,10 +3595,17 @@ fn context_refusals_report_stored_settings_warnings() -> Result<(), Box<dyn std:
             ("--output-cursor", "invalid", "unsupported_native_option"),
             ("--section", "invalid", "invalid_argument_value"),
         ] {
-            for encoding in [&[][..], &["--json"]] {
-                let mut args = vec!["context", flag, value];
-                args.extend(encoding);
-                let output = pm_rust(&directory, &args)?;
+            for (scope, encoding) in [
+                (&[][..], &[][..]),
+                (&["--path", "."], &["--json"]),
+                (&["--workspace=."], &["--json"]),
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                    .current_dir(directory.path())
+                    .args(scope)
+                    .args(["context", flag, value])
+                    .args(encoding)
+                    .output()?;
                 assert_eq!(output.status.code(), Some(2));
                 assert!(output.stdout.is_empty());
                 let diagnostic = String::from_utf8(output.stderr)?;

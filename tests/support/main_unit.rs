@@ -149,6 +149,19 @@ fn orientation_error_recovery_contract() {
             ])
         );
     }
+    let why = "Conflict markers break JSONL parsing.";
+    let conflict = serde_json::json!({"code":"history_merge_conflict_markers_detected","why":why});
+    for encoding in [&[][..], &["--json"]] {
+        let mut args = vec!["history", "sample-a"];
+        args.extend(encoding);
+        let receipt = super::orientation_error_json(
+            "History contains merge conflict markers.",
+            &conflict,
+            &strings(&args),
+            1,
+        );
+        assert_eq!(receipt["why"], why);
+    }
     let retry = super::orientation_error_json(
         "Context --section must be one of hierarchy",
         &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
@@ -1420,6 +1433,7 @@ fn canonical_packet_retry_arguments_are_accepted() -> Result<(), Box<dyn std::er
         vec![],
         vec!["pm-rust"],
         vec!["pm-rust", "--workspace"],
+        vec!["pm-rust", "--workspace", "item"],
         vec!["pm-rust", "--workspace", "item", "deps", "root"],
         vec!["pm-rust", "item", "get", "root"],
         vec!["pm-rust", "deps", "item"],
