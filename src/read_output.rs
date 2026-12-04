@@ -1017,7 +1017,7 @@ pub(crate) fn apply_orientation_with_encoding(
         }
         receipt = Value::Object(ordered);
     }
-    if intent_omitted {
+    if intent_omitted || result["budget_exceeded"]["omitted_result"] == true {
         receipt["within_budget"] = json!(false);
         receipt["result_omitted"] = json!(true);
     }

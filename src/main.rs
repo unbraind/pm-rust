@@ -1400,6 +1400,13 @@ fn run_cli() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            // The budget receipt's writer already delivered its diagnostics.
+            if matches!(
+                error.downcast_ref::<pm_rust::PmRustError>(),
+                Some(pm_rust::PmRustError::OutputBudgetExceeded)
+            ) {
+                return ExitCode::from(2);
+            }
             if let Some(pm_rust::PmRustError::IdentityCredentials { identity_source }) =
                 error.downcast_ref::<pm_rust::PmRustError>()
             {
@@ -1500,12 +1507,6 @@ fn run_cli() -> ExitCode {
                     &complete_refusal(&payload, &raw_invocation()),
                 );
                 return ExitCode::from(4);
-            }
-            if matches!(
-                error.downcast_ref::<pm_rust::PmRustError>(),
-                Some(pm_rust::PmRustError::OutputBudgetExceeded)
-            ) {
-                return ExitCode::from(2);
             }
             if let Some(pm_rust::PmRustError::ReadCursor { code, detail }) =
                 error.downcast_ref::<pm_rust::PmRustError>()

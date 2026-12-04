@@ -1788,7 +1788,7 @@ impl Workspace {
         } else {
             append_item_warnings(&mut result, item_warnings);
         }
-        if options.after.is_some() {
+        if options.after.is_some() && result["context_intent"]["result_omitted"] != true {
             for key in [
                 "applied_limit",
                 "context_intent",

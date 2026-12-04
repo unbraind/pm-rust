@@ -3572,3 +3572,66 @@ fn context_intent_receipts_match_published_status_and_bytes() -> TestResult {
     );
     Ok(())
 }
+
+/// Omitted continuations keep their full receipts and settings warnings are delivered once.
+#[test]
+fn context_intent_continuation_and_warning_receipts_match_published() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context intent refusal delivery")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let basic = tempfile::tempdir()?;
+    let activity = tempfile::tempdir()?;
+    context_intent_fixtures(&driver, basic.path(), activity.path())?;
+    let path = basic.path().join(".agents/pm/settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    settings["context"]["activity_limit"] = json!(0);
+    fs::write(&path, serde_json::to_vec_pretty(&settings)?)?;
+
+    for format in [&[][..], &["--json"], &["--format", "toon"]] {
+        for intent in ["handoff", "orient"] {
+            let mut first = vec!["context", "--for", intent, "--activity-limit", "1"];
+            first.extend_from_slice(format);
+            let first = oracle(&driver, activity.path(), &first)?;
+            assert_eq!(first.status.code(), Some(0));
+            let result: Value = if format == ["--json"] {
+                serde_json::from_slice(&first.stdout)?
+            } else {
+                toon_format::decode_default(std::str::from_utf8(&first.stdout)?)?
+            };
+            let cursor = result["next_cursor"]
+                .as_str()
+                .ok_or("missing intent cursor")?;
+            let mut args = vec![
+                "context",
+                "--for",
+                intent,
+                "--activity-limit",
+                "100",
+                "--after",
+                cursor,
+            ];
+            args.extend_from_slice(format);
+            let expected = oracle(&driver, activity.path(), &args)?;
+            let omitted = intent == "handoff" || format == ["--json"];
+            assert_eq!(expected.status.code(), Some(if omitted { 2 } else { 0 }));
+            compare(&expected, &native(activity.path(), &args)?, &args);
+        }
+
+        let mut args = vec!["context", "--for", "handoff", "--token-budget", "500"];
+        args.extend_from_slice(format);
+        let expected = oracle(&driver, basic.path(), &args)?;
+        assert_eq!(expected.status.code(), Some(2));
+        let diagnostics = std::str::from_utf8(&expected.stderr)?;
+        assert_eq!(
+            diagnostics
+                .matches("[pm] warning: settings_read_invalid_schema")
+                .count(),
+            1
+        );
+        compare(&expected, &native(basic.path(), &args)?, &args);
+    }
+    Ok(())
+}
