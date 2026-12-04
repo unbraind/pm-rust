@@ -3218,6 +3218,7 @@ fn core_context_intents_match_published_wire() -> TestResult {
             &["--limit", "1"],
             &["--section", "activity", "--activity-limit", "0"],
             &["--token-budget", "256"],
+            &["--token-budget", "1.5"],
             &["--token-budget", "5000"],
         ] {
             for encoding in [&[][..], &["--json"]] {

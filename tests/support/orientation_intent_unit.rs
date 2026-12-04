@@ -224,6 +224,23 @@ fn core_intent_budget_spellings_share_one_value() -> Result<(), Box<dyn std::err
         r#"{"id_prefix":"sample-","item_format":"toon"}"#,
     )?;
     let workspace = Workspace::discover(root.path())?;
+    let run = |token_budget: String| {
+        workspace.context_with_global(
+            &ContextOptions {
+                intent: Some("orient".into()),
+                token_budget: Some(token_budget),
+                toon: true,
+                ..Default::default()
+            },
+            "2026-08-22T10:00:00.000Z",
+            None,
+        )
+    };
+    assert!(matches!(
+        run("1.5".into()),
+        Err(PmRustError::CommandRefusal { detail, exit_code: 2, .. })
+            if detail == "--token-budget must be a positive integer"
+    ));
     for (raw, budget) in [
         ("0x80", 128),
         ("0x400", 1024),
@@ -231,18 +248,6 @@ fn core_intent_budget_spellings_share_one_value() -> Result<(), Box<dyn std::err
         ("+5", 5),
         ("05", 5),
     ] {
-        let run = |token_budget: String| {
-            workspace.context_with_global(
-                &ContextOptions {
-                    intent: Some("orient".into()),
-                    token_budget: Some(token_budget),
-                    toon: true,
-                    ..Default::default()
-                },
-                "2026-08-22T10:00:00.000Z",
-                None,
-            )
-        };
         let actual = run(raw.into());
         if budget < 256 {
             // proof-behavior

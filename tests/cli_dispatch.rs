@@ -3690,7 +3690,7 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
     let directory = workspace()?;
     seed_item(&directory)?;
     let scope = directory.path().to_str().ok_or("workspace path")?;
-    let rejected = "bad\x1bname\x07with\rcontrols";
+    let rejected = "bad\x1bname\x07with\rcontrols\r\ncontinued";
     for flag in ["--pm-path", "--path"] {
         let attached = format!("{flag}={scope}");
         for prefix in [vec![flag, scope], vec![attached.as_str()]] {
@@ -3715,7 +3715,8 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                     );
                     if encoding.is_empty() {
                         assert!(
-                            diagnostic.contains(r"bad\x1bname\x07with\rcontrols"),
+                            diagnostic
+                                .contains(concat!(r"bad\x1bname\x07with\rcontrols", "\ncontinued")),
                             "{diagnostic:?}"
                         );
                     } else {
@@ -3725,7 +3726,9 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                                 .as_array()
                                 .is_some_and(|args| args.iter().any(|arg| arg == rejected))
                         );
-                        assert!(diagnostic.contains(r"bad\u001bname\u0007with\rcontrols"));
+                        assert!(
+                            diagnostic.contains(r"bad\u001bname\u0007with\rcontrols\r\ncontinued")
+                        );
                     }
                 }
             }
