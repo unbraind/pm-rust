@@ -214,6 +214,16 @@ fn owned_published_argument_streams() {
         (&[], &[]),
         (
             &[
+                "--author",
+                "fixture",
+                "--workspace=selected",
+                "context",
+                "--json",
+            ],
+            &["--author", "fixture", "context", "--json"],
+        ),
+        (
+            &[
                 "context",
                 "--workspace",
                 "fixture",
