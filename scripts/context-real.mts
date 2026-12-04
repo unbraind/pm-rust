@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { argument, authoritative, relationshipRoots } from './context-real-helpers.mts';
+import { argument, authoritative, benchmarkPreflight, relationshipRoots } from './context-real-helpers.mts';
 
 const root = resolve(argument('--copy'));
 const driver = resolve(argument('--driver'));
@@ -12,7 +12,9 @@ const sampleCount = Number(argument('--samples'));
 if (!Number.isSafeInteger(sampleCount) || sampleCount < 1) throw new Error('Samples must be a positive safe integer');
 const output = resolve(argument('--output'));
 if (!existsSync(join(root, '.pm-rust-read-copy'))) throw new Error('Only a marked scratch tracker copy is accepted');
-const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
+const digest = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
+const binaryHash = digest(binary);
+const driverHash = digest(driver);
 const clock = '2026-10-19T12:00:00.000Z';
 const home = join(root, 'synthetic-home');
 const environment = {
@@ -27,21 +29,33 @@ function run(runtime: 'native' | 'oracle', args: string[]): { bytes: Buffer; ms:
   const started = performance.now();
   const result = spawnSync(runtime === 'native' ? binary : process.execPath,
     runtime === 'native' ? [...args, ...(args[0] === 'context' ? ['--timestamp', clock] : [])] : [driver, ...args],
-    { cwd: root, env: environment, maxBuffer: 64 * 1024 * 1024 });
+    { cwd: root, env: environment, maxBuffer: 64 * 1024 * 1024, timeout: args[0] === '--version' ? 30_000 : undefined });
   const ms = performance.now() - started;
-  if (result.error) throw new Error(`${runtime} process failed`);
+  if (result.error) throw new Error(`${runtime} process failed: ${result.error.message}`);
   if (result.signal || result.status === null) throw new Error(`${runtime} process terminated without an exit code (${result.signal ?? 'unknown signal'})`);
   return { bytes: Buffer.concat([result.stdout, Buffer.from('\0'), result.stderr]), ms, status: result.status };
 }
 
 const tracker = join(root, '.agents/pm');
 const before = authoritative(tracker);
+
+/** Verify the measured programs and authoritative data prior to publishing any evidence. */
+function verifyInputs(): void {
+  if (digest(binary) !== binaryHash) throw new Error('Native binary changed during the run');
+  if (digest(driver) !== driverHash) throw new Error('Oracle driver changed during the run');
+  const current = authoritative(tracker);
+  if (before.size !== current.size || [...before].some(([key, hash]) => current.get(key) !== hash)) {
+    throw new Error('Authoritative copy changed');
+  }
+}
+
 const pin: string = JSON.parse(readFileSync(new URL('../tests/oracle/package.json', import.meta.url), 'utf8')).dependencies['@unbrained/pm-cli'];
 const version = run('oracle', ['--version']);
 const streams = version.bytes.toString().split('\0');
 if (version.status !== 0 || streams.length !== 2 || streams[1] !== '' || streams[0].trim() !== pin) {
   throw new Error('Real-copy driver must report the pinned oracle version');
 }
+verifyInputs();
 let comparisons = 0;
 rmSync(join(tracker, 'runtime'), { recursive: true, force: true });
 // Read decoded metadata so plain external namespaces cannot masquerade as local links.
@@ -124,34 +138,41 @@ function percentile(values: number[], quantile: number): number {
 
 const samples: { command: string; runtime: string; round: number; ms: number }[] = [];
 const timings = [];
-for (const depth of [[], ['--depth', 'deep']]) {
-  const args = ['context', ...depth, '--limit', '10'];
+const unavailableTimings: { command: string; reason: string }[] = [];
+const measurements = [
+  ...[[], ['--depth', 'deep']].map(controls => {
+    const args = ['context', ...controls, '--limit', '10'];
+    return { args, label: args.join(' ') };
+  }),
+  { args: ['deps', [...roots][0], '--format', 'context', '--token-budget', '5000', '--json'], label: 'deps <relationship-root> --format context --token-budget 5000 --json' },
+];
+for (const { args, label } of measurements) {
   rmSync(join(tracker, 'runtime'), { recursive: true, force: true });
-  run('oracle', args);
-  run('native', args);
+  const oracle = run('oracle', args);
+  const native = run('native', args);
+  const unavailable = benchmarkPreflight(oracle, native, label, args[0] === 'deps');
+  if (unavailable) { unavailableTimings.push({ command: label, reason: unavailable }); continue; }
   for (let round = 0; round < sampleCount; round += 1) {
     const order: ('native' | 'oracle')[] = round % 2 === 0 ? ['native', 'oracle'] : ['oracle', 'native'];
     for (const runtime of order) {
       const result = run(runtime, args);
-      if (result.status !== 0) throw new Error(`Benchmark failed: ${runtime}`);
-      samples.push({ command: args.join(' '), runtime, round, ms: result.ms });
+      benchmarkPreflight(oracle, result, label);
+      samples.push({ command: label, runtime, round, ms: result.ms });
     }
-    if ((round + 1) % 5 === 0) console.log(JSON.stringify({ phase: 'timing', command: args.join(' '), rounds: round + 1 }));
+    if ((round + 1) % 5 === 0) console.log(JSON.stringify({ phase: 'timing', command: label, rounds: round + 1 }));
   }
   for (const runtime of ['native', 'oracle']) {
-    const values = samples.filter(row => row.command === args.join(' ') && row.runtime === runtime).map(row => row.ms);
-    timings.push({ command: args.join(' '), runtime, samples: values.length, p50_ms: percentile(values, 0.5), p95_ms: percentile(values, 0.95) });
+    const values = samples.filter(row => row.command === label && row.runtime === runtime).map(row => row.ms);
+    timings.push({ command: label, runtime, samples: values.length, p50_ms: percentile(values, 0.5), p95_ms: percentile(values, 0.95) });
   }
 }
-const after = authoritative(tracker);
-if (createHash('sha256').update(readFileSync(binary)).digest('hex') !== binaryHash) throw new Error('Native binary changed during the run');
-if (before.size !== after.size || [...before].some(([key, hash]) => after.get(key) !== hash)) throw new Error('Authoritative copy changed');
+verifyInputs();
 const receipt = {
-  oracle: pin, clock, comparisons, context_comparisons: comparisons - packetComparisons, packet_comparisons: packetComparisons, packet_roots: roots.size,
+  oracle: pin, oracle_driver_sha256: driverHash, clock, comparisons, context_comparisons: comparisons - packetComparisons, packet_comparisons: packetComparisons, packet_roots: roots.size,
   item_count: [...before.keys()].filter(key => key.endsWith('.toon')).length,
   authoritative_files: before.size, authoritative_unchanged: true,
   binary_sha256: binaryHash,
-  timings, samples,
+  timings, samples, unavailable_timings: unavailableTimings,
 };
 writeFileSync(output, `${JSON.stringify(receipt, null, 2)}\n`);
 console.log(JSON.stringify({ comparisons, authoritative_unchanged: true, timings }));
