@@ -75,6 +75,11 @@ test('review154 legacy proofs require the selected assertion location', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('wire proof finds the marked stdout comparison in the selected Rust test', () => {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  assert.doesNotThrow(() => assertionFailureDiagnostic(root, ['core_context_intents_match_published_wire']));
+});
+
 test('behavioral mutation requires passing controls and restores bytes after failures', () => {
   const steps: string[] = [];
   const check = (reverted: boolean): void => { steps.push(reverted ? 'failure' : 'control'); };

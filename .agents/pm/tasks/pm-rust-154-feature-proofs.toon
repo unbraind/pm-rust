@@ -6,15 +6,16 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-04T01:48:40.438Z"
-updated_at: "2026-12-04T02:56:39.782Z"
+updated_at: "2026-12-04T03:08:00.598Z"
 author: codex-sol
 acceptance_criteria: Each selected mutation reaches its named behavioral assertion between passing controls. The review ledger identifies current contracts and historical evidence.
 parent: pm-rust-context-intents
-comments[4]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-04T02:04:47.135Z",codex-sol,"The focused parser differential passed current-oracle value roles and argument-selected settings warnings. Seven harness tests passed and the Windows kernel job test skipped on Linux. Both the defaults and legacy-validation mutations passed the control, expected named behavioral failure and restored control. Formatting, all-target Clippy, TypeScript, ESLint and changelog verification passed. The real-copy intent regression refuses a mismatched native packet before timing."
   "2026-12-04T02:16:10.671Z",codex-sol,"The proof unit recipe and configuration now compose cleanly with independent PR #232. Verified the combined versions of justfile, the real-copy script, and both harness configurations against their common base. The dedicated recipe passed seven tests with one platform skip, and TypeScript and ESLint passed. This head also gives CI a fresh run against the updated context base."
   "2026-12-04T02:31:38.480Z",codex-sol,"The first macOS differential run identified a deferred-flag expectation inherited from the context base. PR #234 now excludes the three supported controls from that fixture, and its focused differential passes. The split ledger captures the final scope, review decisions and triage compatibility guard."
   "2026-12-04T02:56:37.022Z",codex-sol,"Greptile identified an omitted CI ESLint invocation. The crash-check recipe now lints each proof script explicitly. The exact ESLint command passed through pm test, TypeScript checking passed, and the proof unit suite passed with only its Windows-specific case skipped on this host. A temporary composition check with the independent supervisor recipe retained both lint commands without conflict."
+  "2026-12-04T03:07:58.999Z",codex-sol,"The wire selector could not certify a call-site marker. Mark the stdout assertion reached by the selected published differential, and verify that the quick proof unit suite finds that real assertion. The linked wire mutation command passed all three states: baseline pass, expected failure at the marked assertion, and restored pass. TypeScript, proof ESLint, formatting, Clippy, and the tracker history-prefix check also pass."
 files[11]{path,scope}:
   justfile,project
   scripts/context-feature-revert.mts,project
@@ -27,11 +28,12 @@ files[11]{path,scope}:
   tests/harness/tsconfig.json,project
   tests/orientation_differential.rs,project
   tests/support/settings_unit.rs,project
-tests[4]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[5]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=1 scripts/context-proof-helpers.test.mts,project,120,codex-sol,"2026-12-04T01:48:52.431Z",local_mutation,split/154-feature-proofs
   cargo test -j 2 --locked --test orientation_differential split_context_parser_warning_and_path_value_roles -- --test-threads=2,project,900,codex-sol,"2026-12-04T02:00:26.410Z",local_mutation,split/154-feature-proofs
   node scripts/context-feature-revert.mts legacy-validation,project,900,codex-sol,"2026-12-04T02:00:27.605Z",local_mutation,split/154-feature-proofs
   tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts,project,120,codex-sol,"2026-12-04T02:56:16.210Z",local_mutation,split/154-feature-proofs
+  node scripts/context-feature-revert.mts wire,project,900,codex-sol,"2026-12-04T03:03:56.182Z",local_mutation,split/154-feature-proofs
 docs[2]{path,scope}:
   docs/benchmarks/native-context-intents-2026-11-06.json,project
   docs/NATIVE_CONTEXT_REVIEW_154_SPLIT.md,project

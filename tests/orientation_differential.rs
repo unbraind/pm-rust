@@ -1178,6 +1178,7 @@ fn compare(expected: &Output, actual: &Output, args: &[&str]) {
         String::from_utf8_lossy(&actual.stderr),
         String::from_utf8_lossy(&expected.stderr)
     );
+    // proof-behavior
     assert_eq!(
         String::from_utf8_lossy(&actual.stdout),
         String::from_utf8_lossy(&expected.stdout),
@@ -3228,7 +3229,6 @@ fn core_context_intents_match_published_wire() -> TestResult {
                     "oracle wrote settings for {args:?}"
                 );
                 let actual = native(root.path(), &args)?;
-                // proof-behavior
                 compare(&expected, &actual, &args);
                 assert_eq!(
                     fs::read(&path)?,
