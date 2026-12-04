@@ -297,12 +297,20 @@ fn run_with_io(
             after,
             no_tags,
             no_extension_health,
+            format,
             json,
             timestamp,
         } => {
             let workspace = discover()?;
+            if format.is_some() && json {
+                return Err(Box::new(pm_rust::PmRustError::CommandRefusal {
+                    detail: "Cannot combine --json with --format markdown|toon".to_owned(),
+                    exit_code: 2,
+                    context: serde_json::json!({"surface":"context"}),
+                }));
+            }
             let now = timestamp.unwrap_or_else(pm_rust::current_timestamp);
-            let result = workspace.context(
+            let result = workspace.context_for_cli(
                 &pm_rust::ContextOptions {
                     intent,
                     sections,
@@ -316,6 +324,7 @@ fn run_with_io(
                     toon: !json,
                 },
                 &now,
+                format.is_some(),
             )?;
             return write_context_to(writer, &mut std::io::stderr().lock(), &result, json);
         }
@@ -1271,7 +1280,16 @@ fn run_cli() -> ExitCode {
             let orientation = Invocation::parse(&args)
                 .command
                 .filter(|&index| matches!(args[index].as_str(), "context" | "history" | "deps"));
-            if error.kind() == clap::error::ErrorKind::UnknownArgument
+            // Context only admits TOON through --format. Preserve the native
+            // refusal envelope for deferred encodings and a missing value.
+            let deferred_context_format = error.kind() == clap::error::ErrorKind::InvalidValue
+                && orientation.is_some_and(|index| args[index] == "context")
+                && matches!(
+                    error.get(clap::error::ContextKind::InvalidArg),
+                    Some(clap::error::ContextValue::String(argument))
+                        if argument.split_ascii_whitespace().next() == Some("--format")
+                );
+            if (error.kind() == clap::error::ErrorKind::UnknownArgument || deferred_context_format)
                 && let Some(index) = orientation
             {
                 let command = args.remove(index);
@@ -1290,6 +1308,7 @@ fn run_cli() -> ExitCode {
                         "--cursor",
                         "--no-tags",
                         "--no-extension-health",
+                        "--format",
                         "--json",
                     ],
                     "history" => vec![
@@ -1317,7 +1336,11 @@ fn run_cli() -> ExitCode {
                         "--json",
                     ],
                 };
-                let flag = rejected_orientation_argument(&error, &args, &allowed);
+                let flag = if deferred_context_format {
+                    "--format"
+                } else {
+                    rejected_orientation_argument(&error, &args, &allowed)
+                };
                 let detail = format!(
                     "Native {} does not support {flag}; use the published pm CLI for this option.",
                     args[0]
@@ -1377,6 +1400,13 @@ fn run_cli() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            // The budget receipt's writer already delivered its diagnostics.
+            if matches!(
+                error.downcast_ref::<pm_rust::PmRustError>(),
+                Some(pm_rust::PmRustError::OutputBudgetExceeded)
+            ) {
+                return ExitCode::from(2);
+            }
             if let Some(pm_rust::PmRustError::IdentityCredentials { identity_source }) =
                 error.downcast_ref::<pm_rust::PmRustError>()
             {
@@ -1477,12 +1507,6 @@ fn run_cli() -> ExitCode {
                     &complete_refusal(&payload, &raw_invocation()),
                 );
                 return ExitCode::from(4);
-            }
-            if matches!(
-                error.downcast_ref::<pm_rust::PmRustError>(),
-                Some(pm_rust::PmRustError::OutputBudgetExceeded)
-            ) {
-                return ExitCode::from(2);
             }
             if let Some(pm_rust::PmRustError::ReadCursor { code, detail }) =
                 error.downcast_ref::<pm_rust::PmRustError>()
@@ -2987,7 +3011,11 @@ fn write_context_to(
     if let Some(warning) = result.settings_warning() {
         write_settings_warning_to(diagnostics, warning, json)?;
     }
-    write_search_to(writer, result, json)
+    write_search_to(writer, result, json)?;
+    if result["context_intent"]["result_omitted"] == true {
+        return Err(Box::new(pm_rust::PmRustError::OutputBudgetExceeded));
+    }
+    Ok(())
 }
 
 /// Counts distinct fields across close and its separately locked release, including intervening claims.

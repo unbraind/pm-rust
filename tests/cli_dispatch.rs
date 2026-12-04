@@ -3633,6 +3633,25 @@ fn context_refusals_report_stored_settings_warnings() -> Result<(), Box<dyn std:
     Ok(())
 }
 
+/// A failed context warning write stops delivery before stdout.
+#[cfg(target_os = "linux")]
+#[test]
+fn context_warning_write_failure_stops_delivery() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    fs::write(
+        directory.path().join(".agents/pm/settings.json"),
+        r#"{"context":{"activity_limit":0}}"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(directory.path())
+        .args(["context", "--for", "handoff"])
+        .stderr(fs::OpenOptions::new().write(true).open("/dev/full")?)
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    Ok(())
+}
+
 /// The executable treats an item-shaped scope value as data and retains history refusal reasons.
 #[test]
 fn orientation_executable_preserves_scope_and_history_diagnostics()

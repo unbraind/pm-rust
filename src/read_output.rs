@@ -363,6 +363,16 @@ fn receipt(options: &ListOptions, default_budget: bool) -> Value {
 
 /// Builds a receipt for a supported read command.
 fn receipt_for(options: &ListOptions, default_budget: bool, command: &str) -> Value {
+    receipt_for_encoding(options, default_budget, command, false)
+}
+
+/// Discloses an explicit context encoding alias alongside the other read controls.
+fn receipt_for_encoding(
+    options: &ListOptions,
+    default_budget: bool,
+    command: &str,
+    explicit_toon: bool,
+) -> Value {
     let mut dimensions = Vec::new();
     let mut canonical = Vec::new();
     let mut aliases = Vec::new();
@@ -403,6 +413,10 @@ fn receipt_for(options: &ListOptions, default_budget: bool, command: &str) -> Va
     if options.token_budget.is_some() {
         aliases.push("--token-budget");
     }
+    if explicit_toon {
+        dimensions.push("encoding");
+        aliases.push("--format");
+    }
     for alias in &aliases {
         hints.push(format!(
             "{alias} is a compatibility alias; prefer {}.",
@@ -413,6 +427,7 @@ fn receipt_for(options: &ListOptions, default_budget: bool, command: &str) -> Va
                 "--section" => "--output-include <csv>",
                 "--limit" => "--output-limit <n>",
                 "--token-budget" => "--output-budget <tokens>",
+                "--format" => "--output-format <toon|json>",
                 _ => "--output-limit unbounded",
             }
         ));
@@ -946,14 +961,26 @@ fn finalize_orientation(
     }
 }
 
-/// Applies the shared complete-response ceiling to brief context and history reads.
-#[allow(clippy::too_many_lines)]
+/// Applies the shared complete-response ceiling to orientation reads.
 pub(crate) fn apply_orientation(
+    result: ListOutput,
+    options: &ListOptions,
+    command: &'static str,
+    row_keys: &[&str],
+    explicit: Option<usize>,
+) -> Result<ListOutput, PmRustError> {
+    apply_orientation_with_encoding(result, options, command, row_keys, explicit, false)
+}
+
+/// Applies the orientation ceiling and discloses an explicit context encoding alias.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn apply_orientation_with_encoding(
     mut result: ListOutput,
     options: &ListOptions,
     command: &'static str,
     row_keys: &[&str],
     explicit: Option<usize>,
+    explicit_toon: bool,
 ) -> Result<ListOutput, PmRustError> {
     if options.full {
         return Ok(result);
@@ -963,7 +990,11 @@ pub(crate) fn apply_orientation(
         && result["context_intent"]["within_budget"] == true
         && result["context_intent"]["token_budget"].as_u64()
             == explicit.map(|budget| budget as u64);
-    if (explicit.is_none() || covered_intent) && measure(&result, options.toon) <= budget {
+    let intent_omitted = result["budget_exceeded"]["omitted_result"] == true;
+    if !intent_omitted
+        && (explicit.is_none() || covered_intent)
+        && measure(&result, options.toon) <= budget
+    {
         return Ok(result);
     }
     let source = if explicit.is_some() {
@@ -971,7 +1002,7 @@ pub(crate) fn apply_orientation(
     } else {
         "default"
     };
-    let mut receipt = receipt_for(options, explicit.is_none(), command);
+    let mut receipt = receipt_for_encoding(options, explicit.is_none(), command, explicit_toon);
     if explicit.is_some() {
         let mut ordered = serde_json::Map::new();
         for key in ["contract_version", "command", "requested_dimensions"] {
@@ -986,7 +1017,7 @@ pub(crate) fn apply_orientation(
         }
         receipt = Value::Object(ordered);
     }
-    if result["budget_exceeded"]["omitted_result"] == true {
+    if intent_omitted {
         receipt["within_budget"] = json!(false);
         receipt["result_omitted"] = json!(true);
     }

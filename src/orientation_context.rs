@@ -1215,13 +1215,36 @@ impl Workspace {
         self.context_with_global(options, now, extension_health_global())
     }
 
+    /// Renders a CLI context request and accounts for an explicit `--format toon` alias.
+    ///
+    /// # Errors
+    /// Returns context validation and storage errors.
+    pub fn context_for_cli(
+        &self,
+        options: &ContextOptions,
+        now: &str,
+        explicit_toon: bool,
+    ) -> Result<ListOutput, PmRustError> {
+        self.context_with_encoding(options, now, extension_health_global(), explicit_toon)
+    }
+
     /// Renders context using one captured global extension root for every boundary and diagnostic.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn context_with_global(
         &self,
         options: &ContextOptions,
         now: &str,
         global: Option<std::path::PathBuf>,
+    ) -> Result<ListOutput, PmRustError> {
+        self.context_with_encoding(options, now, global, false)
+    }
+
+    /// Applies context settings and diagnostic policy before preparing the response.
+    fn context_with_encoding(
+        &self,
+        options: &ContextOptions,
+        now: &str,
+        global: Option<std::path::PathBuf>,
+        explicit_toon: bool,
     ) -> Result<ListOutput, PmRustError> {
         let now_instant =
             time::OffsetDateTime::parse(now, &time::format_description::well_known::Rfc3339)
@@ -1250,6 +1273,7 @@ impl Workspace {
             global,
             settings,
             settings_fallback,
+            explicit_toon,
         )
         .map_err(|error| error.with_settings_fallback(settings_fallback))
     }
@@ -1272,7 +1296,7 @@ impl Workspace {
     }
 
     /// Evaluate one context request using the captured settings and warning policy.
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn context_with_settings(
         &self,
         options: &ContextOptions,
@@ -1281,6 +1305,7 @@ impl Workspace {
         global: Option<std::path::PathBuf>,
         mut settings: Value,
         settings_fallback: bool,
+        explicit_toon: bool,
     ) -> Result<ListOutput, PmRustError> {
         let original = options;
         let mut prepared = options.clone();
@@ -1763,7 +1788,7 @@ impl Workspace {
         } else {
             append_item_warnings(&mut result, item_warnings);
         }
-        if options.after.is_some() {
+        if options.after.is_some() && result["context_intent"]["result_omitted"] != true {
             for key in [
                 "applied_limit",
                 "context_intent",
@@ -1783,7 +1808,7 @@ impl Workspace {
             .as_deref()
             .filter(|raw| intent.is_some() || trim_control(raw).bytes().all(|b| b.is_ascii_digit()))
             .map(|_| budget);
-        crate::read_output::apply_orientation(
+        crate::read_output::apply_orientation_with_encoding(
             result.into(),
             &crate::ListOptions {
                 limit: original.limit.clone(),
@@ -1795,6 +1820,7 @@ impl Workspace {
             "context",
             &["high_level", "low_level"],
             explicit_budget,
+            explicit_toon,
         )
         .map(|mut result| {
             result.settings_warning = settings_fallback;

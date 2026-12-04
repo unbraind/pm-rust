@@ -160,6 +160,9 @@ pub enum Command {
         /// Omit static installed extension diagnostics.
         #[arg(long)]
         no_extension_health: bool,
+        /// Explicitly select TOON, the native context default.
+        #[arg(long, value_parser = ["toon"], ignore_case = true)]
+        format: Option<String>,
         /// Emit JSON.
         #[arg(long)]
         json: bool,

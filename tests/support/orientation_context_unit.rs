@@ -302,6 +302,61 @@ fn context_intent_sdk_budget_boundaries() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+/// An SDK continuation that exceeds the handoff budget keeps its omission receipts.
+#[test]
+fn context_intent_sdk_omitted_continuation() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace, _) = workspace()?;
+    for index in 0..4 {
+        let id = format!("sample-{index}");
+        let row = item(&id, "open");
+        fs::write(
+            workspace.pm_root().join(format!("tasks/{id}.toon")),
+            toon_format::encode_default(&row)?,
+        )?;
+    }
+    let mut history = String::new();
+    for index in 0..100 {
+        let row = json!({
+            "ts": "2026-08-21T10:00:00.000Z",
+            "op": "update",
+            "author": "fixture",
+            "message": format!("Retained evidence row {index}"),
+        });
+        writeln!(history, "{row}")?;
+    }
+    fs::write(
+        workspace.pm_root().join("history/sample-deleted.jsonl"),
+        history,
+    )?;
+    let options = ContextOptions {
+        intent: Some("handoff".to_owned()),
+        activity_limit: Some("1".to_owned()),
+        no_extension_health: true,
+        ..Default::default()
+    };
+    let first = workspace.context_with_global(&options, NOW, None)?;
+    let cursor = first["next_cursor"]
+        .as_str()
+        .ok_or("missing handoff cursor")?;
+    let continuation = workspace.context_with_global(
+        &ContextOptions {
+            after: Some(cursor.to_owned()),
+            activity_limit: Some("100".to_owned()),
+            ..options
+        },
+        NOW,
+        None,
+    )?;
+    assert_eq!(continuation["context_intent"]["result_omitted"], true);
+    assert_eq!(continuation["read_output"]["result_omitted"], true);
+    assert_eq!(
+        continuation["budget_exceeded"]["reason"],
+        "declared_budget_infeasible"
+    );
+    assert!(continuation.get("continuation_contract").is_none());
+    Ok(())
+}
+
 /// Explicit SDK controls retain their precedence over core intent defaults.
 fn assert_sdk_intent_overrides(workspace: &Workspace) -> Result<(), Box<dyn std::error::Error>> {
     let explicit = workspace.context_with_global(
