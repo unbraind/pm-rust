@@ -1,7 +1,8 @@
 //! Context ranking, focus packing, optional sections and omission receipts.
+mod intent;
 mod sections;
 use crate::list_registry::Lifecycle;
-use crate::orientation::{context_records, invalid, numeric};
+use crate::orientation::{context_records, invalid, numeric, trim_control};
 use crate::{ContextOptions, ListOutput, PmRustError, Workspace};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1200,12 +1201,13 @@ impl Workspace {
     /// Renders ranked focus, selected context sections and the oracle's omission receipt.
     ///
     /// # Errors
-    /// Returns clock, numeric, unsupported-depth, item or history read errors.
+    /// Returns invalid controls, unsupported runtime or settings contracts, and storage errors.
     pub fn context(&self, options: &ContextOptions, now: &str) -> Result<ListOutput, PmRustError> {
         self.context_with_global(options, now, extension_health_global())
     }
 
     /// Renders context using one captured global extension root for every boundary and diagnostic.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn context_with_global(
         &self,
         options: &ContextOptions,
@@ -1222,6 +1224,7 @@ impl Workspace {
                     )
                 })?;
         let read = crate::ownership::orientation_settings(self.pm_root())?;
+        let mut settings = read.value;
         if read.unsupported_context {
             return Err(crate::collections::refusal(
                 "Native context does not certify invalid context settings diagnostics; use the published pm CLI.",
@@ -1229,16 +1232,37 @@ impl Workspace {
                 json!({"code":"unsupported_native_context","field":"settings.context","required":"Use object-valued context settings or the published pm CLI for schema-warning fallback."}),
             ));
         }
-        let fallback = read.fallback;
-        match self.context_with_settings(options, now, now_instant, global, read) {
-            Ok(mut output) => {
-                output.settings_warning = fallback;
-                Ok(output)
-            }
-            Err(error) => Err(error.with_settings_fallback(fallback)),
-        }
+        let settings_fallback = read.fallback;
+        sections::normalize_settings(&mut settings);
+        self.context_with_settings(
+            options,
+            now,
+            now_instant,
+            global,
+            settings,
+            settings_fallback,
+        )
+        .map_err(|error| error.with_settings_fallback(settings_fallback))
     }
 
+    /// Reports the stored settings fallback warning for paths that refuse before execution.
+    ///
+    /// A parser refusal cannot run the settings-aware read pipeline, but the
+    /// published CLI still reports the settings warning before refusing, so the
+    /// same stored-context validation produces the warning here. A missing or
+    /// unreadable tracker produces no warning: the runtime path owns that error.
+    #[must_use]
+    pub fn context_settings_warning(&self) -> Option<&'static str> {
+        let read = crate::ownership::orientation_settings(self.pm_root()).ok()?;
+        if read.unsupported_context {
+            // The hard non-object refusal boundary matches the runtime path.
+            return None;
+        }
+        read.fallback
+            .then_some(crate::json_output::SETTINGS_FALLBACK_WARNING)
+    }
+
+    /// Evaluate one context request using the captured settings and warning policy.
     #[allow(clippy::too_many_lines)]
     fn context_with_settings(
         &self,
@@ -1246,20 +1270,25 @@ impl Workspace {
         now: &str,
         now_instant: time::OffsetDateTime,
         global: Option<std::path::PathBuf>,
-        read: crate::settings::SettingsRead,
+        mut settings: Value,
+        settings_fallback: bool,
     ) -> Result<ListOutput, PmRustError> {
-        let settings = read.value;
-        let depth = options
-            .depth
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| {
-                settings["context"]["default_depth"]
-                    .as_str()
-                    .unwrap_or("brief")
-            })
-            .trim()
-            .to_lowercase();
+        let original = options;
+        let mut prepared = options.clone();
+        let intent = intent::prepare(self, &mut prepared, global.as_deref())?;
+        let options = &prepared;
+        let depth = trim_control(
+            options
+                .depth
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    settings["context"]["default_depth"]
+                        .as_str()
+                        .unwrap_or("brief")
+                }),
+        )
+        .to_lowercase();
         if !["brief", "standard", "deep", "full"].contains(&depth.as_str()) {
             return Err(invalid(
                 "Context --depth must be one of brief|standard|deep|full",
@@ -1282,7 +1311,40 @@ impl Workspace {
             } else {
                 10
             });
-        let names = sections::selected(&depth, &settings);
+        let mut names = sections::selected(&depth, &settings);
+        if !options.sections.is_empty() {
+            names.clear();
+            for requested in &options.sections {
+                let normalized = trim_control(requested).to_lowercase();
+                let Some(name) = sections::NAMES.iter().find(|name| **name == normalized) else {
+                    let domain = sections::selected("full", &settings);
+                    return Err(crate::collections::refusal(
+                        format!("Context --section must be one of {}", domain.join("|")),
+                        2,
+                        json!({"code":"invalid_argument_value","next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
+                    ));
+                };
+                if !names.contains(name) {
+                    names.push(*name);
+                }
+            }
+        }
+        if let Some(raw) = options
+            .activity_limit
+            .as_deref()
+            .filter(|raw| !raw.is_empty())
+        {
+            if trim_control(raw).is_empty() {
+                return Err(invalid("--activity-limit must be a non-negative integer"));
+            }
+            let value = numeric(
+                raw,
+                true,
+                0,
+                "--activity-limit must be a non-negative integer".to_owned(),
+            )?;
+            settings["context"]["activity_limit"] = json!(value);
+        }
         let budget = options
             .token_budget
             .as_ref()
@@ -1296,16 +1358,32 @@ impl Workspace {
             })
             .transpose()?
             .unwrap_or_else(|| limit.saturating_mul(160).max(256));
-        let mut documents = self
-            .stream_items(if names.is_empty() {
-                crate::read_projection::Projection::Context
-            } else {
-                crate::read_projection::Projection::ContextSections
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut documents = Vec::new();
+        let mut item_warnings = Vec::new();
+        for document in self.stream_items(if names.is_empty() {
+            crate::read_projection::Projection::Context
+        } else {
+            crate::read_projection::Projection::ContextSections
+        })? {
+            match document {
+                Ok(document) => documents.push(document),
+                Err(
+                    PmRustError::InvalidItemDocument { path, .. } | PmRustError::Io { path, .. },
+                ) => {
+                    item_warnings.push(format!(
+                        "item_list_item_read_failed:{}",
+                        path.strip_prefix(self.pm_root())
+                            .unwrap_or(&path)
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                    ));
+                }
+                Err(error) => return Err(error),
+            }
+        }
         #[cfg(test)]
         crate::lifecycle_admission::before_path_read(self.pm_root());
-        let lifecycle = if read.fallback {
+        let lifecycle = if settings_fallback {
             Lifecycle::load_from_settings(self.pm_root(), &Value::Null)?
         } else {
             Lifecycle::load(self.pm_root())?
@@ -1414,6 +1492,9 @@ impl Workspace {
         }
         if let Some(budget) = &options.token_budget {
             semantic["tokenBudget"] = json!(budget);
+        }
+        if let Some(intent) = &options.intent {
+            semantic["for"] = json!(intent);
         }
         let contract = json!({"pmRoot":crate::pagination::query_root(&self.query_pm_root().to_string_lossy()),"options":semantic});
         let hash = crate::history::sha256_digest(
@@ -1675,9 +1756,23 @@ impl Workspace {
             .map(|name| json!({"name":name,"restore_with":format!("--section {name}")}))
             .collect();
         result["omission_receipt"] = json!({"has_omissions":!groups.is_empty(),"omitted_field_group_count":groups.len(),"omitted_field_groups":groups,"summary_scope":"matching_items"});
+        if let Some(intent) = &intent {
+            result = intent.attach(result.into(), original).value;
+        }
+        if !item_warnings.is_empty() {
+            let mut warnings = result["warnings"].as_array().cloned().unwrap_or_default();
+            warnings.extend(item_warnings.into_iter().map(Value::String));
+            result["warnings"] = json!(warnings);
+            let mut delivery: ListOutput = result.into();
+            if delivery.get("context_intent").is_some() {
+                crate::read_output::stabilize_intent(&mut delivery, original.toon);
+            }
+            result = delivery.value;
+        }
         if options.after.is_some() {
             for key in [
                 "applied_limit",
+                "context_intent",
                 "filters",
                 "has_more",
                 "now",
@@ -1691,14 +1786,22 @@ impl Workspace {
         crate::read_output::apply_orientation(
             result.into(),
             &crate::ListOptions {
-                limit: options.limit.clone(),
-                token_budget: options.token_budget.clone(),
+                limit: original.limit.clone(),
+                token_budget: original.token_budget.clone(),
+                brief: !original.sections.is_empty(),
                 toon: options.toon,
                 ..Default::default()
             },
             "context",
             &["high_level", "low_level"],
         )
+        .map(|mut result| {
+            result.settings_warning = settings_fallback;
+            if result.get("context_intent").is_some() && result.get("read_output").is_some() {
+                crate::read_output::stabilize_orientation(&mut result, options.toon);
+            }
+            result
+        })
     }
 }
 

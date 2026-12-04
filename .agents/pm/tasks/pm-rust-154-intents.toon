@@ -1,0 +1,35 @@
+id: pm-rust-154-intents
+title: Deliver native orient and handoff context intents
+description: "Part 3 of the split of PR #154. Port core intent selection, activity limits, partial context and delivered-budget receipts on the validated settings API."
+type: Task
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-04T01:40:00.479Z"
+updated_at: "2026-12-04T01:59:45.460Z"
+author: codex-sol
+acceptance_criteria: Compare supported native intent commands with the current published oracle in JSON and TOON. Preserve explicit recovery and refusal boundaries.
+parent: pm-rust-context-intents
+comments[1]{created_at,author,text}:
+  "2026-12-04T01:59:43.873Z",codex-sol,"The focused native context module passed the exhaustive budget corpus. Quick mode samples across the same range and retains decimal boundaries. The selected read-output and CLI unit tests, unreadable-item contract, triage continuation differential and 20 current-oracle intent comparisons pass. Updated stale assertions to preserve current main's omitted-character suffix and compare stabilized list receipts against actual delivered bytes. Formatting and all-target warnings-denied Clippy passed. This slice keeps the regression coverage with its runtime and exceeds the approximate line target."
+files[8]{path,scope}:
+  src/cli.rs,project
+  src/discovery.rs,project
+  src/main.rs,project
+  src/orientation_context.rs,project
+  src/orientation_context/intent.rs,project
+  src/orientation_context/sections.rs,project
+  src/read_output.rs,project
+  tests/orientation_differential.rs,project
+tests[7]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test -j 2 --locked --test orientation_differential core_context_intents_match_published_wire -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:41:55.903Z",local_mutation,split/154-context-intents
+  "cargo test -j 2 --locked --lib orientation_context:: -- --test-threads=2",project,900,codex-sol,"2026-12-04T01:47:46.900Z",local_mutation,split/154-context-intents
+  "cargo test -j 2 --locked --lib read_output:: -- --test-threads=2",project,900,codex-sol,"2026-12-04T01:47:47.957Z",local_mutation,split/154-context-intents
+  cargo test -j 2 --locked --bin pm-rust orientation -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:47:48.978Z",local_mutation,split/154-context-intents
+  cargo test -j 2 --locked --bin pm-rust review154 -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:47:49.932Z",local_mutation,split/154-context-intents
+  cargo test -j 2 --locked --test read_contract sdk_streaming_preserves_invalid_utf8_refusals -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:47:50.857Z",local_mutation,split/154-context-intents
+  cargo test -j 2 --locked --test pagination_differential triage_continuation_compaction_matches_the_published_cli -- --test-threads=2,project,900,codex-sol,"2026-12-04T01:56:37.199Z",local_mutation,split/154-context-intents
+docs[2]{path,scope}:
+  docs/NATIVE_CONTEXT_INTENTS.md,project
+  docs/NATIVE_CONTEXT_SECTIONS.md,project
+body: ""
