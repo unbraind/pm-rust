@@ -3549,3 +3549,136 @@ fn projected_collection_recovery_keeps_the_selected_binary()
     }
     Ok(())
 }
+
+/// Parser refusals redact synthetic URL userinfo in both encodings.
+#[test]
+fn context_early_path_refusal_preserves_credential_redaction()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    for encoding in [&[][..], &["--json"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(directory.path())
+            .args([
+                "context",
+                "--token-budget",
+                "--path=tracker",
+                "--for",
+                "https://fixture-name:fixture-value@example.invalid",
+            ])
+            .args(encoding)
+            .output()?;
+        assert_eq!(output.status.code(), Some(2));
+        let diagnostic = String::from_utf8(output.stderr)?;
+        assert!(!diagnostic.contains("fixture-name") && !diagnostic.contains("fixture-value"));
+        if encoding.is_empty() {
+            assert!(diagnostic.contains("Invalid command usage"));
+        } else {
+            let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
+            assert_eq!(receipt["code"], "invalid_command_usage");
+            assert_eq!(receipt["refusal"]["surface"], "--token-budget");
+        }
+    }
+    Ok(())
+}
+
+/// Both parser and execution refusals preserve context settings warnings and leave the file intact.
+#[test]
+fn context_refusals_report_stored_settings_warnings() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    let path = directory.path().join(".agents/pm/settings.json");
+    for (stored, warns) in [
+        (r#"{"context":{"activity_limit":0}}"#, true),
+        (r#"{"context":{"activity_limit":2}}"#, false),
+    ] {
+        fs::write(&path, stored)?;
+        for (flag, value, code) in [
+            ("--output-cursor", "invalid", "unsupported_native_option"),
+            ("--section", "invalid", "invalid_argument_value"),
+        ] {
+            for (scope, encoding) in [
+                (&[][..], &[][..]),
+                (&["--path", "."], &["--json"]),
+                (&["--workspace=."], &["--json"]),
+            ] {
+                let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                    .current_dir(directory.path())
+                    .args(scope)
+                    .args(["context", flag, value])
+                    .args(encoding)
+                    .output()?;
+                assert_eq!(output.status.code(), Some(2));
+                assert!(output.stdout.is_empty());
+                let diagnostic = String::from_utf8(output.stderr)?;
+                if encoding.is_empty() {
+                    let has_warning = diagnostic
+                        .lines()
+                        .any(|line| line.starts_with("[pm] warning: settings_read_invalid_schema"));
+                    assert_eq!(has_warning, warns, "{diagnostic}");
+                } else {
+                    let refusal: serde_json::Value = serde_json::from_str(&diagnostic)?;
+                    assert_eq!(refusal["code"], code, "{diagnostic}");
+                    if warns {
+                        assert_eq!(
+                            refusal["warnings"],
+                            serde_json::json!(["settings_read_invalid_schema"])
+                        );
+                    } else {
+                        assert!(refusal.get("warnings").is_none(), "{diagnostic}");
+                    }
+                }
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, stored);
+    }
+    Ok(())
+}
+
+/// The executable treats an item-shaped scope value as data and retains history refusal reasons.
+#[test]
+fn orientation_executable_preserves_scope_and_history_diagnostics()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    let missing_command = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(directory.path())
+        .args(["--workspace", "item"])
+        .output()?;
+    assert_eq!(missing_command.status.code(), Some(2));
+    assert!(missing_command.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing_command.stderr).contains("Usage:"));
+
+    seed_item(&directory)?;
+    let history = directory.path().join(".agents/pm/history/sample-cli.jsonl");
+    let conflicted = "<<<<<<< fixture\n=======\n>>>>>>> fixture\n";
+    fs::write(&history, conflicted)?;
+    let rejected = pm_rust(&directory, &["history", "sample-cli", "--full"])?;
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    let diagnostic = String::from_utf8(rejected.stderr)?;
+    assert!(
+        diagnostic.contains("Conflict markers break JSONL parsing"),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read_to_string(history)?, conflicted);
+    Ok(())
+}
+
+/// Inline section refusals keep the rejected value and use command-level recovery examples.
+#[test]
+fn context_inline_invalid_section_reports_generic_recovery()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    let rejected = pm_rust(&directory, &["context", "--section=invalid", "--json"])?;
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(rejected.stdout.is_empty());
+    let receipt: serde_json::Value = serde_json::from_slice(&rejected.stderr)?;
+    assert_eq!(receipt["code"], "invalid_argument_value");
+    assert_eq!(receipt["refusal"]["rejected_value"], "invalid");
+    assert_eq!(
+        receipt["examples"],
+        serde_json::json!([
+            "pm context --help",
+            "pm contracts --command <command> --flags-only --json"
+        ])
+    );
+    Ok(())
+}

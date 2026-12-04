@@ -2233,7 +2233,6 @@ fn unsupported_orientation_flags_refuse_explicitly() -> TestResult {
         (
             "context",
             vec![
-                "--for",
                 "--date",
                 "--from",
                 "--to",
@@ -2248,8 +2247,6 @@ fn unsupported_orientation_flags_refuse_explicitly() -> TestResult {
                 "--parent",
                 "--format",
                 "--fields",
-                "--section",
-                "--activity-limit",
                 "--stale-threshold",
                 "--explain-ranking",
             ],
@@ -3190,6 +3187,88 @@ fn round14_repeated_output_formats_match_oracle() -> TestResult {
             &native(root.path(), &args)?,
             &args,
         );
+    }
+    Ok(())
+}
+
+/// Both core intents use the locked oracle in a non-git workspace.
+#[test]
+fn core_context_intents_match_published_wire() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("native core context intents")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    rich_fixture(root.path())?;
+    let path = root.path().join(".agents/pm/settings.json");
+    let settings = fs::read(&path)?;
+    for intent in ["orient", "handoff"] {
+        for controls in [
+            &[][..],
+            &["--limit", "1"],
+            &["--section", "activity", "--activity-limit", "0"],
+            &["--token-budget", "256"],
+            &["--token-budget", "5000"],
+        ] {
+            for encoding in [&[][..], &["--json"]] {
+                let mut args = vec!["context", "--for", intent];
+                args.extend_from_slice(controls);
+                args.extend_from_slice(encoding);
+                let expected = oracle(&driver, root.path(), &args)?;
+                assert_eq!(
+                    fs::read(&path)?,
+                    settings,
+                    "oracle wrote settings for {args:?}"
+                );
+                let actual = native(root.path(), &args)?;
+                // proof-behavior
+                compare(&expected, &actual, &args);
+                assert_eq!(
+                    fs::read(&path)?,
+                    settings,
+                    "native wrote settings for {args:?}"
+                );
+            }
+        }
+    }
+    assert!(!root.path().join(".git").exists());
+    Ok(())
+}
+
+/// ECMAScript whitespace is accepted or refused in the same places as the published CLI.
+#[test]
+fn context_control_whitespace_matches_current_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context control whitespace") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    for (flag, value, code) in [
+        ("--for", "\u{feff}ORIENT\u{2003}", 0),
+        ("--activity-limit", "\u{feff}1", 0),
+        ("--activity-limit", "\u{0085}1", 2),
+        ("--section", "\u{0085}activity", 2),
+    ] {
+        for encoding in [&[][..], &["--json"]] {
+            let mut args = vec!["context", flag, value];
+            args.extend(encoding);
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert_eq!(expected.status.code(), Some(code));
+            compare(&expected, &native(root.path(), &args)?, &args);
+        }
     }
     Ok(())
 }

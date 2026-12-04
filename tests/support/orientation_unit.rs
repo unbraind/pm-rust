@@ -288,6 +288,11 @@ fn history_storage_boundaries() -> Result<(), Box<dyn std::error::Error>> {
         fs::write(&path, raw)?;
         assert!(records(&workspace, "sample-one").is_err());
     }
+    fs::write(&path, ">>>>>>>not-a-conflict-marker\n")?;
+    assert!(matches!(
+        records(&workspace, "sample-one"),
+        Err(crate::PmRustError::CommandRefusal { context, .. }) if context["code"] == "history_json_invalid"
+    ));
     fs::remove_file(&path)?;
     fs::create_dir(&path)?;
     assert!(records(&workspace, "sample-one").is_err());

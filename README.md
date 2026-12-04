@@ -311,6 +311,8 @@ including zero `fsync` calls in the published implementation.
 
 ## Current native slice
 
+[Native context intents](docs/NATIVE_CONTEXT_INTENTS.md) describes the intent defaults, receipts and refusal boundaries.
+
 ```bash
 cargo run -- --workspace /path/to/project list --status open
 cargo run -- --workspace /path/to/project list --type Feature
@@ -319,6 +321,8 @@ cargo run -- list --limit 20 --tag rust --sort updated --order desc
 cargo run -- list --cursor "$NEXT_CURSOR" --limit 20 --output-budget unbounded
 cargo run -- list --json --for triage --token-budget 1000
 cargo run -- context --limit 10
+cargo run -- context --for orient
+cargo run -- context --for handoff --activity-limit 3 --json
 cargo run -- context --depth deep --limit 10
 cargo run -- context --limit 10 --token-budget 4000 --json
 cargo run -- history pm-example --limit 10
