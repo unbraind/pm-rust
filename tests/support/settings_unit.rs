@@ -278,6 +278,8 @@ fn fallback_context_keeps_late_schema_error_typed() -> Result<(), Box<dyn std::e
     std::fs::create_dir(tracker.join("tasks"))?;
     let settings = r#"{"extensions":42}"#;
     std::fs::write(tracker.join("settings.json"), settings)?;
+    let workspace = Workspace::discover(temp.path())?;
+    let tracker = workspace.pm_root();
     let path = tracker.join("schema/statuses.json");
     std::fs::write(&path, "{}")?;
     let original = path.with_extension("before");
@@ -289,7 +291,6 @@ fn fallback_context_keeps_late_schema_error_typed() -> Result<(), Box<dyn std::e
         }));
     });
     let clear = crate::lifecycle_admission::tests::ClearPathRead;
-    let workspace = Workspace::discover(temp.path())?;
     let result = workspace.context_with_global(
         &crate::ContextOptions {
             no_extension_health: true,
