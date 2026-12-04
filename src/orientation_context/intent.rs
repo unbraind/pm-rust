@@ -4,7 +4,7 @@ use crate::{
 };
 use serde_json::json;
 
-/// Positive decimal controls accepted by the published intent layer.
+/// Positive decimal row limits accepted by the published intent layer.
 fn positive(raw: Option<&str>) -> Option<usize> {
     let raw = crate::orientation::trim_control(raw?);
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
@@ -88,7 +88,7 @@ pub(super) struct Intent {
     /// Built-in token declaration.
     declared: usize,
     /// Effective token budget.
-    budget: usize,
+    pub(super) budget: usize,
     /// Effective maximum producer rows.
     derived: usize,
     /// Fixed receipt overhead used to derive rows.
@@ -181,7 +181,7 @@ pub(super) fn prepare(
         sections,
         ..
     } = core.declaration();
-    let explicit = positive(options.token_budget.as_deref());
+    let explicit = super::token_budget(options.token_budget.as_deref())?;
     let budget = explicit.unwrap_or(declared);
     if budget < 256 {
         return Err(refusal(

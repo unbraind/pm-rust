@@ -1354,19 +1354,12 @@ impl Workspace {
             )?;
             settings["context"]["activity_limit"] = json!(value);
         }
-        let budget = options
-            .token_budget
-            .as_ref()
-            .map(|raw| {
-                numeric(
-                    raw,
-                    true,
-                    1,
-                    "--token-budget must be a positive integer".to_owned(),
-                )
-            })
-            .transpose()?
-            .unwrap_or_else(|| limit.saturating_mul(160).max(256));
+        let budget = if let Some(intent) = &intent {
+            intent.budget
+        } else {
+            token_budget(options.token_budget.as_deref())?
+                .unwrap_or_else(|| limit.saturating_mul(160).max(256))
+        };
         let mut documents = Vec::new();
         let mut item_warnings = Vec::new();
         for document in self.stream_items(if names.is_empty() {
@@ -1784,6 +1777,12 @@ impl Workspace {
             }
             result["continuation_contract"] = json!({"fingerprint":fingerprint,"metadata":"reference","restore_with":"omit --after"});
         }
+        // Ordinary context retains the published decimal-only output ceiling alias.
+        let explicit_budget = original
+            .token_budget
+            .as_deref()
+            .filter(|raw| intent.is_some() || trim_control(raw).bytes().all(|b| b.is_ascii_digit()))
+            .map(|_| budget);
         crate::read_output::apply_orientation(
             result.into(),
             &crate::ListOptions {
@@ -1795,6 +1794,7 @@ impl Workspace {
             },
             "context",
             &["high_level", "low_level"],
+            explicit_budget,
         )
         .map(|mut result| {
             result.settings_warning = settings_fallback;
@@ -1804,6 +1804,19 @@ impl Workspace {
             result
         })
     }
+}
+
+/// Validates the explicit token ceiling shared by context collection and intent preparation.
+fn token_budget(raw: Option<&str>) -> Result<Option<usize>, PmRustError> {
+    raw.map(|raw| {
+        numeric(
+            raw,
+            true,
+            1,
+            "--token-budget must be a positive integer".to_owned(),
+        )
+    })
+    .transpose()
 }
 
 #[cfg(test)]

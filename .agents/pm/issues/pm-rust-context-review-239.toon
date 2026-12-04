@@ -6,19 +6,29 @@ status: in_progress
 priority: 2
 tags[3]: follow-up,"gh:unbraind/pm-rust#239",orientation
 created_at: "2026-12-04T09:57:46.037Z"
-updated_at: "2026-12-04T10:02:04.370Z"
+updated_at: "2026-12-04T10:03:40.451Z"
 assignee: codex-sol
 claim_principal: codex-sol
 author: codex-sol
 acceptance_criteria: Cover all six fixes with regressions and behavioral revert evidence.
 parent: pm-rust-context-intents
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-04T09:57:49.445Z",codex-sol,"Starting with workspace-scoped refusal sanitization, followed by shared budget parsing, section recovery, the published omission contract, and the proof harness."
   "2026-12-04T10:00:54.449Z",codex-sol,"Workspace-scoped refusal rendering now locates context and dependency commands through the shared invocation parser. The regression checks ESC, BEL, and CR for both encodings and all four workspace argument forms."
-files[3]{path,scope}:
+  "2026-12-04T10:03:40.449Z",codex-sol,"The locked oracle gives intent preparation and collection different budgets for hexadecimal, exponent and signed spellings. Native uses the existing context numeric parser once and applies the same value to intent admission, collection and the final output ceiling. Ordinary context retains the published decimal-only output ceiling alias."
+files[10]{path,scope}:
   src/main.rs,project
+  src/orientation_context.rs,project
+  src/orientation_context/intent.rs,project
+  src/orientation_deps/packet.rs,project
+  src/orientation.rs,project
+  src/read_output.rs,project
   tests/cli_dispatch.rs,project
   tests/support/main_unit.rs,project
-tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  tests/support/orientation_intent_unit.rs,project
+  tests/support/read_output_unit.rs,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   cargo test -j 2 --locked --test cli_dispatch scoped_orientation_refusals_escape_rejected_controls -- --exact,project,codex-sol,"2026-12-04T10:02:04.286Z",local_mutation,fix/native-context-intent-review-239
+  "cargo test -j 2 --locked --lib orientation_context::",project,codex-sol,"2026-12-04T10:03:35.808Z",local_mutation,fix/native-context-intent-review-239
+  "cargo test -j 2 --locked --lib read_output::",project,codex-sol,"2026-12-04T10:03:38.095Z",local_mutation,fix/native-context-intent-review-239
 body: ""

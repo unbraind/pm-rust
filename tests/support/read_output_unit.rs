@@ -55,6 +55,7 @@ fn intent_declarations_are_immutable_during_wire_compaction()
                         },
                         "context",
                         &["activity"],
+                        Some(budget),
                     )?,
                     super::apply_command(
                         list_source.into(),
@@ -159,10 +160,10 @@ fn custom_focus_classification_survives_compaction() {
 #[allow(clippy::too_many_lines)]
 fn orientation_budget_recovery_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     for toon in [true, false] {
-        for budget in ["1", "800", "1600", "6000", "12000"] {
+        for budget in [1, 800, 1600, 6000, 12000] {
             let options = ListOptions {
                 toon,
-                token_budget: Some(budget.to_owned()),
+                token_budget: Some(budget.to_string()),
                 ..Default::default()
             };
             let source = json!({"depth":"brief","summary":{"returned_focus":{"active_items":40,"in_progress":40,"open":0,"blocked":0}},"high_level":[],"low_level":(0..40).map(|i|json!({"id":format!("sample-{i}"),"title":"x".repeat(500),"status":"in_progress","tags":vec!["a";40]})).collect::<Vec<_>>(),"blocked_fallback":[],"agenda":{"events":[]}});
@@ -176,6 +177,7 @@ fn orientation_budget_recovery_boundaries() -> Result<(), Box<dyn std::error::Er
                     "blocked_fallback",
                     "agenda.events",
                 ],
+                Some(budget),
             )?;
             assert!(output["read_output"].is_object());
             if output.get("output_budget_exceeded").is_none() {
@@ -196,11 +198,12 @@ fn orientation_budget_recovery_boundaries() -> Result<(), Box<dyn std::error::Er
             },
             "history",
             &["compact_history"],
+            None,
         )?;
         assert_eq!(output["read_output"]["within_budget"], true);
         assert!(output["count"].as_u64().is_some_and(|n| n < 400));
         assert_eq!(output["has_more"], true);
-        let output=super::apply_orientation(json!({"high_level":[],"low_level":[{"id":"sample-a","tags":vec!["abc";1000]}],"summary":{}}).into(),&ListOptions{toon,token_budget:Some("1000".to_owned()),..Default::default()},"context",&["low_level"])?;
+        let output=super::apply_orientation(json!({"high_level":[],"low_level":[{"id":"sample-a","tags":vec!["abc";1000]}],"summary":{}}).into(),&ListOptions{toon,token_budget:Some("1000".to_owned()),..Default::default()},"context",&["low_level"],Some(1000))?;
         assert!(output["read_output"].is_object());
     }
     for raw in ["", "bad"] {
@@ -212,7 +215,8 @@ fn orientation_budget_recovery_boundaries() -> Result<(), Box<dyn std::error::Er
                     ..Default::default()
                 },
                 "context",
-                &[]
+                &[],
+                None,
             )?
             .get("read_output")
             .is_none()
@@ -226,7 +230,8 @@ fn orientation_budget_recovery_boundaries() -> Result<(), Box<dyn std::error::Er
                 ..Default::default()
             },
             "history",
-            &[]
+            &[],
+            None,
         )?
         .get("read_output")
         .is_none()
@@ -270,7 +275,8 @@ fn orientation_toon_cut_refusal() {
                 ..Default::default()
             },
             "context",
-            &["high_level", "low_level"]
+            &["high_level", "low_level"],
+            Some(1000),
         )
         .is_ok()
     );
@@ -288,7 +294,8 @@ fn orientation_toon_cut_refusal() {
                 ..Default::default()
             },
             "context",
-            &["high_level", "low_level"]
+            &["high_level", "low_level"],
+            Some(1000),
         ),
         Err(crate::PmRustError::ToonEncoding { .. })
     ));
@@ -777,6 +784,7 @@ fn stabilized_orientation_receipts_respect_final_ceilings() -> Result<(), Box<dy
                     },
                     "context",
                     &["low_level"],
+                    Some(budget),
                 )?;
                 if output["context_intent"].is_object() && output["read_output"].is_object() {
                     both_receipts += 1;
@@ -957,6 +965,7 @@ fn orientation_wire_string_compaction_retains_fitting_rows()
                     },
                     command,
                     &["rows"],
+                    Some(budget),
                 )?;
                 // proof-behavior
                 assert_ne!(
@@ -1000,6 +1009,7 @@ fn growing_compaction_probes_preserve_custom_focus_classifications()
                 },
                 "context",
                 &["high_level", "low_level", "blocked_fallback"],
+                Some(budget),
             )?;
             let retained = output["low_level"].as_array().map_or(0, Vec::len);
             if (11..20).contains(&retained) {
