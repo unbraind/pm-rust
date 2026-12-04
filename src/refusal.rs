@@ -118,9 +118,21 @@ fn url_separator(ch: char) -> bool {
     whitespace(ch) || matches!(ch, ',' | ';')
 }
 
+/// Recognizes the path, query and fragment delimiters in rendered URLs.
+fn url_authority_delimiter(ch: char) -> bool {
+    matches!(ch, '/' | '\\' | '?' | '#')
+}
+
 /// Reads the authority before path, query or fragment data.
 fn url_head(text: &str) -> &str {
-    text.split(['/', '\\', '?', '#']).next().unwrap_or_default()
+    text.split(url_authority_delimiter)
+        .next()
+        .unwrap_or_default()
+}
+
+/// Identifies an escaped quote where a rendered URL could begin a backslash path.
+fn starts_with_escaped_quote(suffix: &str) -> bool {
+    suffix.starts_with('\\') && suffix.trim_start_matches('\\').starts_with(['\'', '"'])
 }
 
 /// Reads a destination authority without its trailing list separators.
@@ -152,7 +164,7 @@ fn has_network_destination(
         let authority = url_head(token);
         let suffix = &token[authority.len()..];
         // Keep an escaped quote at the authority boundary in the private span.
-        if suffix.starts_with('\\') && suffix.trim_start_matches('\\').starts_with(['\'', '"']) {
+        if starts_with_escaped_quote(suffix) {
             return false;
         }
         let authority = authority.trim_end_matches([',', ';']);
@@ -337,8 +349,10 @@ fn nested_scheme_separator(candidate: &str, boundary: usize) -> bool {
 /// Locates public query or fragment data within the same whitespace-delimited URL.
 fn public_suffix_start(authority: &str, suffix: &str) -> Option<usize> {
     let offset = suffix.find(|ch| matches!(ch, '?' | '#') || whitespace(ch))?;
-    (matches!(suffix.as_bytes()[offset], b'?' | b'#') && completed_authority(authority))
-        .then_some(authority.len() + offset)
+    (matches!(suffix.as_bytes()[offset], b'?' | b'#')
+        && !starts_with_escaped_quote(suffix)
+        && completed_authority(authority))
+    .then_some(authority.len() + offset)
 }
 
 /// Finds userinfo in every URL, allowing slash-bearing passwords under the GH-1707 rule.
@@ -361,7 +375,7 @@ fn userinfos(text: &str) -> Vec<(usize, usize)> {
         let segment_end = next.map_or(text.len(), |next| next.start);
         let segment = &text[start..segment_end];
         let authority_end = segment
-            .find(|ch| matches!(ch, '/' | '?' | '#') || whitespace(ch))
+            .find(|ch| url_authority_delimiter(ch) || whitespace(ch))
             .unwrap_or(segment.len());
         let authority = &segment[..authority_end];
         // A completed authority makes its query and fragment public. A colon

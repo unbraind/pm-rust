@@ -7,17 +7,20 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#229","github_author:unbraind"
 created_at: "2026-12-03T08:23:48Z"
-updated_at: "2026-12-04T22:48:31.965Z"
+updated_at: "2026-12-04T23:02:30.100Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #229. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #229. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #229. Required fields can be filled after triage.
-comments[4]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-04T22:33:17.531Z",codex-sol,Reproducing the issue in the shared refusal corpus. The scanner will establish the authority before inspecting surrounding text and retain the existing unresolved-userinfo controls.
   "2026-12-04T22:38:12.586Z",codex-sol,"The issue case reproduced on origin/main: expected the public query and custom scheme to survive, but the scanner emitted https://[redacted]@h. Candidate bounds now stop query and fragment text from participating in userinfo, and the shared corpus also exercises process refusals."
   "2026-12-04T22:39:15.212Z",codex-sol,"Behavioral revert kept the fixture table and restored only the scanner implementation. The exact regression test exited 101 on the issue example and emitted https://[redacted]@h. After restoring the fix the same test passed. The full refusal unit module passed all 28 cases, including the repeated-candidate byte budget and unresolved-userinfo controls."
   "2026-12-04T22:48:30.021Z",codex-sol,"All five linked gates passed via pm test. The broad Cargo refusal filter passed 133 tests, the dedicated regression passed, all four CLI corpus tests passed, rustfmt reported no changes, and all-target all-feature Clippy passed with warnings denied."
+  "2026-12-04T22:52:25.290Z",codex-sol,Sourcery finding 4806933427 on 7954c22 identified backslash-path authority handling. Checking a public backslash-path query and retaining the established handling for escaped quotes in unresolved credentials.
+  "2026-12-04T22:53:21.679Z",codex-sol,"Review thread PRRT_kwDOTwgMRs6_8kHw reproduced on 7954c22 with only the new fixtures present: url_authority_boundaries_preserve_public_bytes exited 101 and lost the public backslash path and query. The shared delimiter now handles backslash paths, and an escaped-quote control stays private. All 28 refusal unit tests passed after restoring the fix."
+  "2026-12-04T23:02:27.216Z",codex-sol,"All five linked gates passed again with the backslash-path fix: 133 refusal tests, four dedicated CLI corpus tests, the exact regression, rustfmt, and Clippy with warnings denied."
 files[3]{path,scope,note}:
   src/refusal.rs,project,Native URL authority scanner and byte-exact regression test
   tests/cli_dispatch.rs,project,Shared corpus through native JSON and human process refusals

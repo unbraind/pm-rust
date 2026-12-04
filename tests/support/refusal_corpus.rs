@@ -603,6 +603,14 @@ pub const BOUNDED_URL_AUTHORITIES: &[(&str, &str)] = &[
         "https://public.invalid:8443/path?ref=12:30@sample.invalid",
     ),
     (
+        r"https://public.invalid:8443\path?ref=12:30@sample.invalid;custom://placeholder-user@h",
+        r"https://public.invalid:8443\path?ref=12:30@sample.invalid;custom://[redacted]@h",
+    ),
+    (
+        r"https://placeholder.invalid:443\'?ref:placeholder@host.invalid",
+        "https://[redacted]@host.invalid",
+    ),
+    (
         "custom://placeholder-user:placeholder%40password@host.invalid;https://public.invalid",
         "custom://[redacted]@host.invalid;https://public.invalid",
     ),
