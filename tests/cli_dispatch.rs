@@ -3632,3 +3632,32 @@ fn context_refusals_report_stored_settings_warnings() -> Result<(), Box<dyn std:
     }
     Ok(())
 }
+
+/// The executable treats an item-shaped scope value as data and retains history refusal reasons.
+#[test]
+fn orientation_executable_preserves_scope_and_history_diagnostics()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    let missing_command = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(directory.path())
+        .args(["--workspace", "item"])
+        .output()?;
+    assert_eq!(missing_command.status.code(), Some(2));
+    assert!(missing_command.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing_command.stderr).contains("Usage:"));
+
+    seed_item(&directory)?;
+    let history = directory.path().join(".agents/pm/history/sample-cli.jsonl");
+    let conflicted = "<<<<<<< fixture\n=======\n>>>>>>> fixture\n";
+    fs::write(&history, conflicted)?;
+    let rejected = pm_rust(&directory, &["history", "sample-cli", "--full"])?;
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    let diagnostic = String::from_utf8(rejected.stderr)?;
+    assert!(
+        diagnostic.contains("Conflict markers break JSONL parsing"),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read_to_string(history)?, conflicted);
+    Ok(())
+}
