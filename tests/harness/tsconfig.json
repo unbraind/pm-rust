@@ -13,10 +13,10 @@
   },
   "include": [
     "../../scripts/crash-*.mts",
-    "../../scripts/context-proof-*.mts",
-    "../../scripts/context-feature-revert.mts",
     "../../scripts/native-adapter-*.mts",
     "../../scripts/perf-revert-proof.mts",
+    "../../scripts/context-proof-*.mts",
+    "../../scripts/context-feature-revert.mts",
     "../oracle/admission-oracle.mts"
   ]
 }
