@@ -32,6 +32,8 @@
 
 ### Bug Fixes
 
+- Guard native-adapter and performance proof cleanup after the process-group leader exits ([pm-rust-github-209f88df620c-209](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-209.toon)) _type:Issue; status:closed; P2_
+- Follow-up to \#165: keep URL redaction within one URL, and guard a permission test for root ([pm-rust-github-209f88df620c-167](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-167.toon)) _type:Issue; status:closed; P2_
 - Support explicit unset scope in published admission oracle comparisons ([pm-rust-oracle-unset](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-oracle-unset.toon)) _type:Issue; status:closed; P1_
 - Ignore managed extension files so the scheduled issue sync can commit ([pm-rust-z74f](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-z74f.toon)) _type:Issue; status:closed; P1_
 - Windows release gate covers the history-directory link refusal ([pm-rust-2g7c](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-2g7c.toon)) _type:Issue; status:closed; P1_
