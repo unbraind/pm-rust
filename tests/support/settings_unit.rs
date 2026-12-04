@@ -268,3 +268,44 @@ fn orientation_validation_precedes_sidecars_and_preserves_typed_refusals()
     assert_eq!(error.settings_warning(), None);
     Ok(())
 }
+
+/// Late default-sidecar failures stay typed even after stored settings fall back.
+#[test]
+fn fallback_context_keeps_late_schema_error_typed() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let tracker = temp.path().join(".agents/pm");
+    std::fs::create_dir_all(tracker.join("schema"))?;
+    std::fs::create_dir(tracker.join("tasks"))?;
+    let settings = r#"{"extensions":42}"#;
+    std::fs::write(tracker.join("settings.json"), settings)?;
+    let path = tracker.join("schema/statuses.json");
+    std::fs::write(&path, "{}")?;
+    let original = path.with_extension("before");
+    let (observed, saved) = (path.clone(), original.clone());
+    crate::lifecycle_admission::tests::PATH_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |_| {
+            assert!(std::fs::rename(&observed, &saved).is_ok());
+            assert!(std::fs::create_dir(&observed).is_ok());
+        }));
+    });
+    let clear = crate::lifecycle_admission::tests::ClearPathRead;
+    let workspace = Workspace::discover(temp.path())?;
+    let result = workspace.context_with_global(
+        &crate::ContextOptions {
+            no_extension_health: true,
+            ..Default::default()
+        },
+        "2026-11-18T12:00:00Z",
+        None,
+    );
+    drop(clear);
+    assert!(matches!(result, Err(PmRustError::Io { path: rejected, .. }) if rejected == path));
+    std::fs::remove_dir(&path)?;
+    std::fs::rename(original, &path)?;
+    assert_eq!(std::fs::read_to_string(path)?, "{}");
+    assert_eq!(
+        std::fs::read_to_string(tracker.join("settings.json"))?,
+        settings
+    );
+    Ok(())
+}
