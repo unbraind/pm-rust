@@ -572,7 +572,7 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Public query and fragment bytes stay outside neighboring URL credentials.
+/// Public query, fragment and surrounding prose stay outside neighboring URL credentials.
 pub const BOUNDED_URL_AUTHORITIES: &[(&str, &str)] = &[
     (
         "https://public.invalid?time=12:30;custom://token@h",
@@ -597,6 +597,10 @@ pub const BOUNDED_URL_AUTHORITIES: &[(&str, &str)] = &[
     (
         "https://public.invalid?ref=12:30@sample.invalid",
         "https://public.invalid?ref=12:30@sample.invalid",
+    ),
+    (
+        "https://public.invalid at 12:30;https://placeholder-user@host.invalid",
+        "https://public.invalid at 12:30;https://[redacted]@host.invalid",
     ),
     (
         "https://public.invalid:8443/path?ref=12:30@sample.invalid",
