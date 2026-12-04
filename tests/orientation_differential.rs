@@ -2316,6 +2316,23 @@ fn context_deferred_format_refusals_keep_output_encoding() -> TestResult {
             assert_eq!(payload["flag"], "--format");
         }
     }
+    for (args, required) in [
+        (
+            ["context", "--format", "toon", "--depth"].as_slice(),
+            "--depth",
+        ),
+        (
+            ["deps", "sample-a", "--direction"].as_slice(),
+            "--direction",
+        ),
+    ] {
+        let result = native(root.path(), args)?;
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty());
+        let stderr = std::str::from_utf8(&result.stderr)?;
+        assert!(stderr.contains("a value is required"));
+        assert!(stderr.contains(required), "{args:?}: {stderr}");
+    }
     Ok(())
 }
 

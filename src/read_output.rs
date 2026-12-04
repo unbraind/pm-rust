@@ -990,7 +990,7 @@ pub(crate) fn apply_orientation_with_encoding(
         && result["context_intent"]["within_budget"] == true
         && result["context_intent"]["token_budget"].as_u64()
             == explicit.map(|budget| budget as u64);
-    let intent_omitted = result["context_intent"]["result_omitted"] == true;
+    let intent_omitted = result["budget_exceeded"]["omitted_result"] == true;
     if !intent_omitted
         && (explicit.is_none() || covered_intent)
         && measure(&result, options.toon) <= budget
@@ -1017,7 +1017,7 @@ pub(crate) fn apply_orientation_with_encoding(
         }
         receipt = Value::Object(ordered);
     }
-    if intent_omitted || result["budget_exceeded"]["omitted_result"] == true {
+    if intent_omitted {
         receipt["within_budget"] = json!(false);
         receipt["result_omitted"] = json!(true);
     }
