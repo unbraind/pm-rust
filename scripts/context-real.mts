@@ -114,6 +114,25 @@ for (const depth of [[], ['--depth', 'deep']]) {
   }
 }
 
+for (const intent of ['orient', 'handoff']) {
+  for (const controls of [
+    [], ['--limit', '1'], ['--limit', '50'],
+    ['--token-budget', '256'], ['--token-budget', '1000'], ['--token-budget', '5000'],
+    ['--section', 'blockers'], ['--section', 'activity', '--activity-limit', '2'],
+  ]) {
+    for (const encoding of [[], ['--json']]) {
+      const args = ['context', '--for', intent, ...controls, ...encoding];
+      const oracle = run('oracle', args);
+      const native = run('native', args);
+      if (oracle.status !== native.status || !oracle.bytes.equals(native.bytes)) {
+        writeFileSync(join(root, 'oracle-output.private'), oracle.bytes);
+        writeFileSync(join(root, 'native-output.private'), native.bytes);
+        throw new Error(`Intent parity failed: ${args.join(' ')}`);
+      }
+      comparisons++;
+    }
+  }
+}
 console.log(JSON.stringify({ phase: 'context-parity', comparisons }));
 
 /** Return the nearest-rank latency percentile. */

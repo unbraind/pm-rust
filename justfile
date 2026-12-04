@@ -50,10 +50,14 @@ crash *args:
 crash-check: oracle-install
     npm ci --prefix tests/harness --ignore-scripts --prefer-offline --maxsockets=2
     tests/harness/node_modules/.bin/tsc -p tests/harness/tsconfig.json
-    tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts
-    node --test --test-concurrency=1 scripts/crash-*.test.mts scripts/native-adapter-*.test.mts
+    tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts
+    node --test --test-concurrency=1 scripts/crash-*.test.mts scripts/context-proof-*.test.mts scripts/native-adapter-*.test.mts
     node scripts/crash-history-prefix.mts
     node scripts/crash-evidence-commits.mts
+
+# Verify one context mutation through a passing control, behavioral failure and restored control.
+context-feature-revert-proof proof: oracle-install
+    node scripts/context-feature-revert.mts {{quote(proof)}}
 
 # Reproduce large synthetic non-git trackers against the requested current oracle.
 bench-oracle-install:

@@ -104,6 +104,7 @@ fn legacy_schema_field_required_retains_its_boolean_rule() {
     assert!(valid(&settings));
     settings["schema"]["fields"][0]["required"] = json!("yes");
     let read = validated(settings);
+    // proof-behavior
     assert!(read.fallback);
     assert_eq!(read.value, json!({}));
 }
