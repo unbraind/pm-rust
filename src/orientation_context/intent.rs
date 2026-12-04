@@ -229,7 +229,12 @@ impl Intent {
     /// The omission recovery command drops explicit sections and activity controls.
     /// Preserve the requested projection by retrying the original command with a
     /// higher `--token-budget`, starting with `restore_with` and increasing if needed.
-    pub(super) fn attach(&self, mut result: ListOutput, original: &ContextOptions) -> ListOutput {
+    pub(super) fn attach(
+        &self,
+        mut result: ListOutput,
+        original: &ContextOptions,
+        item_warnings: Vec<String>,
+    ) -> ListOutput {
         let Self {
             core,
             declared,
@@ -263,6 +268,7 @@ impl Intent {
             result.value["filters"]["requested_limit"] = json!(requested.to_string());
         }
         result.value["context_intent"] = receipt;
+        super::append_item_warnings(&mut result.value, item_warnings);
         read_output::update_intent_estimate(&mut result, original.toon);
         if read_output::measure_intent(&result, original.toon) > *budget {
             read_output::compact_strings_with_intent(&mut result.value, true);

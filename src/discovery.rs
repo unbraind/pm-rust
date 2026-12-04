@@ -526,9 +526,7 @@ fn operation(command: &clap::Command) -> Result<OperationContract, DiscoveryRefu
         ),
         "context" => (
             &["Workspace::context"],
-            Some(
-                "tests/orientation_differential.rs::context_intents_and_sections_match_current_oracle",
-            ),
+            Some("tests/orientation_differential.rs::core_context_intents_match_published_wire"),
             "Oracle 2026.11.11: core orient/handoff intents, explicit sections and activity limits; generic output cursors require the published CLI; refuses sources with 10000 or more items, invalid context-setting shapes and runtime intent declarations; no dynamic extension execution.",
         ),
         "history" => (

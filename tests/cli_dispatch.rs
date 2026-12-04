@@ -3549,3 +3549,34 @@ fn projected_collection_recovery_keeps_the_selected_binary()
     }
     Ok(())
 }
+
+/// Parser refusals redact synthetic URL userinfo in both encodings.
+#[test]
+fn context_early_path_refusal_preserves_credential_redaction()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    for encoding in [&[][..], &["--json"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(directory.path())
+            .args([
+                "context",
+                "--token-budget",
+                "--path=tracker",
+                "--for",
+                "https://fixture-name:fixture-value@example.invalid",
+            ])
+            .args(encoding)
+            .output()?;
+        assert_eq!(output.status.code(), Some(2));
+        let diagnostic = String::from_utf8(output.stderr)?;
+        assert!(!diagnostic.contains("fixture-name") && !diagnostic.contains("fixture-value"));
+        if encoding.is_empty() {
+            assert!(diagnostic.contains("Invalid command usage"));
+        } else {
+            let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
+            assert_eq!(receipt["code"], "invalid_command_usage");
+            assert_eq!(receipt["refusal"]["surface"], "--token-budget");
+        }
+    }
+    Ok(())
+}

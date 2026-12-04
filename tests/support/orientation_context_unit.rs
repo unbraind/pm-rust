@@ -2352,3 +2352,41 @@ fn review154_unsupported_settings_warning_boundary() -> Result<(), Box<dyn std::
     );
     Ok(())
 }
+
+/// Captured item warnings count against each intent before delivery.
+#[test]
+fn unreadable_item_warnings_respect_handoff_ceiling() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace, _) = workspace()?;
+    for index in 0..55 {
+        let filename = format!("sample-{index:02}-{}.toon", "a".repeat(165));
+        fs::write(workspace.pm_root().join("tasks").join(filename), [0xff])?;
+    }
+    for toon in [false, true] {
+        let options = ContextOptions {
+            intent: Some("handoff".to_owned()),
+            no_extension_health: true,
+            toon,
+            ..Default::default()
+        };
+        let omitted = workspace.context_with_global(&options, NOW, None)?;
+        assert_eq!(omitted["context_intent"]["result_omitted"], true);
+        assert_eq!(omitted["context_intent"]["within_budget"], false);
+        assert_eq!(omitted["context_intent"]["token_budget"], 2200);
+
+        let generous = workspace.context_with_global(
+            &ContextOptions {
+                token_budget: Some("5000".to_owned()),
+                ..options
+            },
+            NOW,
+            None,
+        )?;
+        assert_eq!(generous["context_intent"]["result_omitted"], false);
+        assert_eq!(generous["warnings"].as_array().map(Vec::len), Some(55));
+        assert_eq!(
+            generous["context_intent"]["estimated_tokens"],
+            crate::read_output::measure(&generous, toon)
+        );
+    }
+    Ok(())
+}

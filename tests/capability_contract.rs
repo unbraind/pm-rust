@@ -38,6 +38,7 @@ fn native(
         .current_dir(root)
         .args(args)
         .env("PATH", empty.path())
+        .env("PM_GLOBAL_PATH", empty.path())
         .env("GIT_CEILING_DIRECTORIES", root.parent().ok_or("parent")?)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

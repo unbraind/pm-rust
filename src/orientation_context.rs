@@ -1197,6 +1197,15 @@ fn context_history<'a>(
     })
 }
 
+/// Preserve producer warnings and append faults from the captured item stream.
+fn append_item_warnings(result: &mut Value, item_warnings: Vec<String>) {
+    if !item_warnings.is_empty() {
+        let mut warnings = result["warnings"].as_array().cloned().unwrap_or_default();
+        warnings.extend(item_warnings.into_iter().map(Value::String));
+        result["warnings"] = json!(warnings);
+    }
+}
+
 impl Workspace {
     /// Renders ranked focus, selected context sections and the oracle's omission receipt.
     ///
@@ -1757,17 +1766,9 @@ impl Workspace {
             .collect();
         result["omission_receipt"] = json!({"has_omissions":!groups.is_empty(),"omitted_field_group_count":groups.len(),"omitted_field_groups":groups,"summary_scope":"matching_items"});
         if let Some(intent) = &intent {
-            result = intent.attach(result.into(), original).value;
-        }
-        if !item_warnings.is_empty() {
-            let mut warnings = result["warnings"].as_array().cloned().unwrap_or_default();
-            warnings.extend(item_warnings.into_iter().map(Value::String));
-            result["warnings"] = json!(warnings);
-            let mut delivery: ListOutput = result.into();
-            if delivery.get("context_intent").is_some() {
-                crate::read_output::stabilize_intent(&mut delivery, original.toon);
-            }
-            result = delivery.value;
+            result = intent.attach(result.into(), original, item_warnings).value;
+        } else {
+            append_item_warnings(&mut result, item_warnings);
         }
         if options.after.is_some() {
             for key in [

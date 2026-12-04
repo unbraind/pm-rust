@@ -1242,8 +1242,10 @@ fn main() -> ExitCode {
 /// Parses and executes one invocation with isolated refusal credentials.
 #[allow(clippy::too_many_lines)]
 fn run_cli() -> ExitCode {
-    let args = published_read_arguments(std::env::args_os().skip(1));
+    let raw = raw_invocation();
+    let args = published_read_arguments(&raw);
     if let Some((payload, json)) = context_path_usage(&args) {
+        let payload = complete_refusal(&payload, &raw);
         let mut stderr = std::io::stderr().lock();
         let _ = if json {
             write_json_to(&mut stderr, &payload)

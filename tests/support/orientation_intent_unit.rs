@@ -46,7 +46,11 @@ fn core_intent_boundaries_and_budget_receipts() -> Result<(), Box<dyn std::error
             options.limit.as_deref(),
             Some(if name == "orient" { "3" } else { "2" })
         );
-        let result = intent.attach(json!({"filters":{}}).into(), &ContextOptions::default());
+        let result = intent.attach(
+            json!({"filters":{}}).into(),
+            &ContextOptions::default(),
+            vec![],
+        );
         // proof-behavior
         assert_eq!(result["context_intent"]["intent"], name);
         // proof-behavior
@@ -54,6 +58,7 @@ fn core_intent_boundaries_and_budget_receipts() -> Result<(), Box<dyn std::error
         let omitted = intent.attach(
             json!({"filters":{},"payload":vec!["retained evidence"; 2000]}).into(),
             &ContextOptions::default(),
+            vec![],
         );
         // proof-behavior
         assert_eq!(
@@ -78,7 +83,7 @@ fn core_intent_boundaries_and_budget_receipts() -> Result<(), Box<dyn std::error
                 let effective = if name == "orient" { "81" } else { "98" };
                 // proof-behavior
                 assert_eq!(prepared.limit.as_deref(), Some(effective));
-                let receipt = intent.attach(json!({"filters":{}}).into(), &original);
+                let receipt = intent.attach(json!({"filters":{}}).into(), &original, vec![]);
                 // proof-behavior
                 assert_eq!(
                     receipt["warnings"],
@@ -90,6 +95,7 @@ fn core_intent_boundaries_and_budget_receipts() -> Result<(), Box<dyn std::error
             let result = intent.attach(
                 json!({"filters":{},"payload":"long".repeat(6000)}).into(),
                 &original,
+                vec![],
             );
             // proof-behavior
             assert_eq!(result["context_intent"]["intent"], name);
@@ -178,6 +184,7 @@ fn retained_context_intent_feasibility_matches_projection() -> Result<(), Box<dy
                 let result = intent.attach(
                     json!({"filters":{},"payload":vec!["x".repeat(130); count]}).into(),
                     &original,
+                    vec![],
                 );
                 let measured = read_output::measure_intent(&result, toon);
                 // proof-behavior
