@@ -3733,3 +3733,44 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+/// Recovery replaces the rejected repeatable section and can be executed directly.
+#[test]
+fn repeated_section_recovery_is_executable() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    for (sections, expected) in [
+        (["activity", "invalid"], ["activity", "hierarchy"]),
+        (["invalid", "activity"], ["hierarchy", "activity"]),
+    ] {
+        let failure = pm_rust(
+            &directory,
+            &[
+                "context",
+                "--section",
+                sections[0],
+                "--section",
+                sections[1],
+                "--json",
+            ],
+        )?;
+        assert_eq!(failure.status.code(), Some(2));
+        let receipt: serde_json::Value = serde_json::from_slice(&failure.stderr)?;
+        let example = receipt["examples"][0].as_str().ok_or("recovery example")?;
+        let args = pm_rust::parse_command_args(example).ok_or("recovery argv")?;
+        let retry = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(directory.path())
+            .env("PM_GLOBAL_PATH", directory.path().join("synthetic-global"))
+            .args(&args[1..])
+            .output()?;
+        // proof-behavior
+        assert!(
+            retry.status.success(),
+            "{example}: {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        assert_eq!(receipt["refusal"]["rejected_value"], "invalid");
+        let result: serde_json::Value = serde_json::from_slice(&retry.stdout)?;
+        assert_eq!(result["sections_included"], serde_json::json!(expected));
+    }
+    Ok(())
+}

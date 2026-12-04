@@ -132,7 +132,7 @@ fn orientation_error_recovery_contract() {
         dangling.extend(strings(&suffix));
         let recovery = super::orientation_error_json(
             "Context --section must be one of hierarchy",
-            &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
+            &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
             &dangling,
             2,
         );
@@ -164,7 +164,7 @@ fn orientation_error_recovery_contract() {
     }
     let retry = super::orientation_error_json(
         "Context --section must be one of hierarchy",
-        &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
+        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
         &strings(&["context", "--section", "bad"]),
         2,
     );

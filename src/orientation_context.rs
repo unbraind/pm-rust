@@ -1323,14 +1323,14 @@ impl Workspace {
         let mut names = sections::selected(&depth, &settings);
         if !options.sections.is_empty() {
             names.clear();
-            for requested in &options.sections {
+            for (section_index, requested) in options.sections.iter().enumerate() {
                 let normalized = trim_control(requested).to_lowercase();
                 let Some(name) = sections::NAMES.iter().find(|name| **name == normalized) else {
                     let domain = sections::selected("full", &settings);
                     return Err(crate::collections::refusal(
                         format!("Context --section must be one of {}", domain.join("|")),
                         2,
-                        json!({"code":"invalid_argument_value","next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
+                        json!({"code":"invalid_argument_value","section_index":section_index,"next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
                     ));
                 };
                 if !names.contains(name) {

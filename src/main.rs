@@ -1816,20 +1816,24 @@ fn orientation_error_json(
     }
     if let Some(domain) = context["recovery"].get("allowed_values") {
         result["recovery"]["allowed_values"] = domain.clone();
-        result["refusal"] = serde_json::json!({"surface":"--section","rejected_value":result["refusal"]["rejected_value"],"legal_domain":domain,"exit_code":exit_code});
-        if let Some(index) = args
-            .iter()
-            .position(|arg| arg == "--section")
-            .filter(|&index| {
-                args.get(index + 1)
-                    .is_some_and(|value| !value.starts_with("--"))
-            })
-        {
+        let rejected = context["section_index"]
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| {
+                Invocation::parse(&args)
+                    .options
+                    .into_iter()
+                    .filter(|option| option.name == "section" && option.value.is_some())
+                    .nth(index)
+            });
+        let value = rejected.as_ref().and_then(|option| option.value);
+        result["refusal"] = serde_json::json!({"surface":"--section","rejected_value":value,"legal_domain":domain,"exit_code":exit_code});
+        if let Some(option) = rejected.filter(|option| option.end == option.start + 2) {
             let mut retry = args.clone();
             domain[0]
                 .as_str()
                 .unwrap_or_default()
-                .clone_into(&mut retry[index + 1]);
+                .clone_into(&mut retry[option.start + 1]);
             result["examples"] = serde_json::json!([
                 format!(
                     "pm {}",
