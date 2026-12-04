@@ -29,7 +29,7 @@ fn review154_lossless_retry_and_argument_roles() {
     );
     assert_eq!(
         super::orientation_diagnostic_text(&payload, "diagnostic\r\ntext\r".into()),
-        "diagnostic\ntext "
+        "diagnostic\ntext\\r"
     );
     for flag in ["--pm-path", "--path", "--workspace"] {
         for separator in [" ", "="] {
@@ -77,6 +77,32 @@ use pm_rust::{
 };
 
 use super::{Cli, Command, run, write_json_to};
+
+/// Diagnostic selection distinguishes bootstrap values from command and subcommand names.
+#[test]
+fn orientation_diagnostic_selects_parsed_commands() {
+    for (args, current) in [
+        (
+            &["--author", "fixture", "--pm-path=tracker", "context"][..],
+            true,
+        ),
+        (&["--path=tracker", "deps"], true),
+        (&["--path=tracker", "item", "deps"], true),
+        (&["--path=tracker", "history"], false),
+        (&["--path", "context", "item", "history"], false),
+        (&["--path=tracker", "item"], false),
+        (&["--path", "context"], false),
+    ] {
+        let payload = serde_json::json!({"recovery":{"normalized_args":args}});
+        assert_eq!(
+            super::current_orientation_refusal(&payload),
+            current,
+            "{args:?}"
+        );
+    }
+    let budget = serde_json::json!({"recovery":{"token_budget":{"requested_tokens":1}}});
+    assert!(super::current_orientation_refusal(&budget));
+}
 
 /// Orientation dispatch preserves budget exits and opt-in strict history verification.
 #[test]
@@ -132,7 +158,7 @@ fn orientation_error_recovery_contract() {
         dangling.extend(strings(&suffix));
         let recovery = super::orientation_error_json(
             "Context --section must be one of hierarchy",
-            &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
+            &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
             &dangling,
             2,
         );
@@ -149,6 +175,13 @@ fn orientation_error_recovery_contract() {
             ])
         );
     }
+    let absent_value = super::orientation_error_json(
+        "Context --section must be one of hierarchy",
+        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+        &strings(&["context", "--section", "--no-tags", "--section=bad"]),
+        2,
+    );
+    assert_eq!(absent_value["refusal"]["rejected_value"], "bad");
     let why = "Conflict markers break JSONL parsing.";
     let conflict = serde_json::json!({"code":"history_merge_conflict_markers_detected","why":why});
     for encoding in [&[][..], &["--json"]] {
@@ -164,7 +197,7 @@ fn orientation_error_recovery_contract() {
     }
     let retry = super::orientation_error_json(
         "Context --section must be one of hierarchy",
-        &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
+        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
         &strings(&["context", "--section", "bad"]),
         2,
     );

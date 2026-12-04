@@ -1147,6 +1147,8 @@ fn oracle(driver: &Path, root: &Path, args: &[&str]) -> Result<Output, Box<dyn s
         .env("USERPROFILE", root.join("synthetic-home"))
         .env("FIXED_CLOCK", CLOCK)
         .env("DO_NOT_TRACK", "1")
+        .env("PM_TELEMETRY_DISABLED", "1")
+        .env("PM_SENTRY_DISABLED", "1")
         .args(arguments);
     Ok(command.output()?)
 }
@@ -3216,6 +3218,7 @@ fn core_context_intents_match_published_wire() -> TestResult {
             &["--limit", "1"],
             &["--section", "activity", "--activity-limit", "0"],
             &["--token-budget", "256"],
+            &["--token-budget", "1.5"],
             &["--token-budget", "5000"],
         ] {
             for encoding in [&[][..], &["--json"]] {
@@ -3331,6 +3334,90 @@ fn split_context_parser_warning_and_path_value_roles() -> TestResult {
             );
         }
         assert_eq!(fs::read(&path)?, bytes);
+    }
+    Ok(())
+}
+
+/// The documentation distinguishes the omission ceiling from the feasibility comparison.
+#[test]
+fn context_intent_omission_documentation() {
+    let docs = include_str!("../docs/NATIVE_CONTEXT_INTENTS.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for rule in [
+        "omits the packet only if it exceeds the effective token budget",
+        "`declaration_feasible` field compares the packet against the built-in declared token budget",
+        "override can deliver the packet even when `declaration_feasible` is false",
+    ] {
+        // proof-behavior
+        assert!(docs.contains(rule), "missing documented rule: {rule}");
+    }
+}
+
+/// An intent omits at the effective ceiling, independently of declaration feasibility.
+#[test]
+fn context_intent_omission_uses_effective_budget() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("context intent omission") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    let items: Vec<_> = (0..35)
+        .map(|index| {
+            let mut row = item(&format!("sample-{index:03}"), "Task", "open", 1);
+            row["title"] = json!(format!(
+                "Fixture work item {index} {}",
+                "retained context evidence ".repeat(9)
+            ));
+            row
+        })
+        .collect();
+    fixture(root.path(), &items)?;
+    for (budget, feasible, omitted) in [("800", true, true), ("10000", false, false)] {
+        let args = [
+            "context",
+            "--for",
+            "handoff",
+            "--token-budget",
+            budget,
+            "--json",
+        ];
+        let oracle = oracle(&driver, root.path(), &args)?;
+        let native = native(root.path(), &args)?;
+        // This regression compares the receipt rule. Process status parity is tracked separately.
+        for (cli, output) in [("oracle", oracle), ("native", native)] {
+            assert!(
+                !output.stdout.is_empty(),
+                "{cli}, budget {budget}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let result: Value = serde_json::from_slice(&output.stdout)?;
+            assert_eq!(
+                result["context_intent"]["declaration_feasible"], feasible,
+                "{cli}"
+            );
+            assert_eq!(result["context_intent"]["result_omitted"], omitted, "{cli}");
+            if omitted {
+                assert_eq!(
+                    result["budget_exceeded"]["reason"], "effective_budget_infeasible",
+                    "{cli}"
+                );
+            } else {
+                assert!(
+                    result["low_level"]
+                        .as_array()
+                        .is_some_and(|rows| !rows.is_empty()),
+                    "{cli}"
+                );
+            }
+        }
     }
     Ok(())
 }

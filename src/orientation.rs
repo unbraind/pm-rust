@@ -332,6 +332,7 @@ impl Workspace {
             } else {
                 &["compact_history"]
             },
+            None,
         )
     }
 }

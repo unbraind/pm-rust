@@ -953,14 +953,8 @@ pub(crate) fn apply_orientation(
     options: &ListOptions,
     command: &'static str,
     row_keys: &[&str],
+    explicit: Option<usize>,
 ) -> Result<ListOutput, PmRustError> {
-    let explicit = options
-        .token_budget
-        .as_deref()
-        .map(crate::orientation::trim_control)
-        .filter(|raw| !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|raw| raw.parse::<usize>().ok())
-        .filter(|value| *value > 0);
     if options.full {
         return Ok(result);
     }

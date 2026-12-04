@@ -40,15 +40,15 @@ export function assertNamedTests(result: TestOutcome, names: string[], reverted:
 }
 
 /** Establish a passing control before mutation and rerun it after exact restoration. */
-export function verifyMutation(check: (reverted: boolean) => void, mutate: () => void, restore: () => void): void {
-  check(false);
+export async function verifyMutation(check: (reverted: boolean) => Promise<void>, mutate: () => void, restore: () => void): Promise<void> {
+  await check(false);
   try {
     mutate();
-    check(true);
+    await check(true);
   } finally {
     restore();
   }
-  check(false);
+  await check(false);
 }
 
 /** Run Git without discarding the diagnostic that explains a failed revert or source scan. */
@@ -72,29 +72,33 @@ export function absentLink(source: string): boolean {
 }
 
 /** Copy source entries while rejecting directory links that return to an ancestor. */
-export function proofCopyFilter(path: string): boolean {
-    if (path.split(/[\\/]/).includes('node_modules') || absentLink(path)) return false;
-    const entry = lstatSync(path, { throwIfNoEntry: false });
-    if (entry?.isSymbolicLink() && statSync(path).isDirectory()) {
-      const destination = realpathSync(path);
-      let parent = resolve(dirname(path));
-      for (;;) {
-        if (realpathSync(parent) === destination) throw new Error('Proof copy refuses an ancestor directory symlink cycle');
-        const next = dirname(parent);
-        if (next === parent) break;
-        parent = next;
-      }
-      // cp itself also rejects indirect directory cycles; never descend into a
-      // source ancestor through an external alias to the source root.
-      const back = relative(destination, resolve(path));
-      if (back && back !== '..' && !back.startsWith(`..${sep}`) && !back.startsWith(sep)) throw new Error('Proof copy refuses an ancestor directory symlink cycle');
+export function proofCopyFilter(root: string, path: string): boolean {
+  if (relative(root, path).split(sep).includes('node_modules') || absentLink(path)) return false;
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink() && statSync(path).isDirectory()) {
+    const destination = realpathSync(path);
+    let parent = resolve(dirname(path));
+    for (;;) {
+      if (realpathSync(parent) === destination) throw new Error('Proof copy refuses an ancestor directory symlink cycle');
+      const next = dirname(parent);
+      if (next === parent) break;
+      parent = next;
     }
-    return true;
+    // cp itself also rejects indirect directory cycles; never descend into a
+    // source ancestor through an external alias to the source root.
+    const back = relative(destination, resolve(path));
+    if (back && back !== '..' && !back.startsWith(`..${sep}`) && !back.startsWith(sep)) throw new Error('Proof copy refuses an ancestor directory symlink cycle');
+  }
+  return true;
 }
 
 /** Materialize symlinks only after checking cycles and dangling entries. */
 export function copyProofEntry(source: string, target: string): void {
-  cpSync(source, target, { dereference: true, recursive: true, filter: proofCopyFilter });
+  cpSync(source, target, {
+    dereference: true,
+    recursive: true,
+    filter: path => proofCopyFilter(source, path),
+  });
 }
 
 const cargoOrigins = new Map<string, string>();

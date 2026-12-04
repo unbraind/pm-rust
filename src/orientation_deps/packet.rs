@@ -958,6 +958,7 @@ fn disclose(result: ListOutput, options: &DepsOptions) -> Result<ListOutput, PmR
         },
         "deps",
         &["context.nodes", "context.edges"],
+        None,
     )
 }
 

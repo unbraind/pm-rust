@@ -212,3 +212,70 @@ fn retained_context_intent_feasibility_matches_projection() -> Result<(), Box<dy
     }
     Ok(())
 }
+
+/// Intent preparation and context collection use the same normalized token budget.
+#[test]
+fn core_intent_budget_spellings_share_one_value() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let pm = root.path().join(".agents/pm");
+    fs::create_dir_all(pm.join("tasks"))?;
+    fs::write(
+        pm.join("settings.json"),
+        r#"{"id_prefix":"sample-","item_format":"toon"}"#,
+    )?;
+    let workspace = Workspace::discover(root.path())?;
+    let run = |token_budget: String| {
+        workspace.context_with_global(
+            &ContextOptions {
+                intent: Some("orient".into()),
+                token_budget: Some(token_budget),
+                toon: true,
+                ..Default::default()
+            },
+            "2026-08-22T10:00:00.000Z",
+            None,
+        )
+    };
+    assert!(matches!(
+        run("1.5".into()),
+        Err(PmRustError::CommandRefusal { detail, exit_code: 2, .. })
+            if detail == "--token-budget must be a positive integer"
+    ));
+    for (raw, budget) in [
+        ("0x80", 128),
+        ("0x400", 1024),
+        ("1e3", 1000),
+        ("+5", 5),
+        ("05", 5),
+    ] {
+        let actual = run(raw.into());
+        if budget < 256 {
+            // proof-behavior
+            assert!(
+                matches!(&actual, Err(PmRustError::CommandRefusal { .. })),
+                "expected the minimum-budget refusal for {raw}"
+            );
+            let Err(PmRustError::CommandRefusal {
+                detail,
+                exit_code,
+                context,
+            }) = actual
+            else {
+                return Err("missing command refusal".into());
+            };
+            assert_eq!(exit_code, 2);
+            assert_eq!(detail, "Context intent token budget must be at least 256");
+            assert_eq!(context["reason"], "below_minimum");
+            assert_eq!(context["value"], raw);
+        } else {
+            let actual = actual?;
+            assert_eq!(actual["context_intent"]["token_budget"], budget);
+            assert_eq!(
+                actual["filters"]["token_budget"].as_f64(),
+                Some(f64::from(budget))
+            );
+            assert_eq!(actual.value, run(budget.to_string())?.value);
+        }
+    }
+    Ok(())
+}

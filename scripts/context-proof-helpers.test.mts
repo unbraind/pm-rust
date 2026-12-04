@@ -34,6 +34,23 @@ test('review154 proof copy rejects cycles and reports link resolution errors', {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('proof copy keeps files from a checkout under a node_modules ancestor', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-proof-copy-'));
+  try {
+    const source = join(root, 'node_modules', 'checkout');
+    const nested = join(source, 'vendor', 'node_modules');
+    mkdirSync(nested, { recursive: true });
+    assert.equal(spawnSync('git', ['init', '--quiet'], { cwd: source }).status, 0);
+    writeFileSync(join(source, 'kept'), 'source');
+    writeFileSync(join(nested, 'dependency'), 'excluded dependency');
+    const copy = join(root, 'copy');
+    copyWorkingTree(source, copy);
+    assert.ok(existsSync(join(copy, 'kept')), 'checkout ancestors do not participate in exclusion');
+    assert.equal(readFileSync(join(copy, 'kept'), 'utf8'), 'source');
+    assert.ok(!existsSync(join(copy, 'vendor', 'node_modules')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('review154 dangling proof skips identify symlink coverage', () => {
   const receipts: string[] = [];
   supportedProofs([{ name: 'dangling links: runner', test: 'copy contract', unixOnly: true }], undefined, 'win32', message => receipts.push(message));
@@ -80,20 +97,64 @@ test('wire proof finds the marked stdout comparison in the selected Rust test', 
   assert.doesNotThrow(() => assertionFailureDiagnostic(root, ['core_context_intents_match_published_wire']));
 });
 
-test('behavioral mutation requires passing controls and restores bytes after failures', () => {
+test('behavioral mutation awaits passing controls and restores bytes after failures', async () => {
   const steps: string[] = [];
-  const check = (reverted: boolean): void => { steps.push(reverted ? 'failure' : 'control'); };
+  const check = async (reverted: boolean): Promise<void> => {
+    await Promise.resolve();
+    steps.push(reverted ? 'failure' : 'control');
+  };
   const mutate = (): void => { steps.push('mutate'); };
   const restore = (): void => { steps.push('restore'); };
-  verifyMutation(check, mutate, restore);
+  await verifyMutation(check, mutate, restore);
   assert.deepEqual(steps, ['control', 'mutate', 'failure', 'restore', 'control']);
   steps.length = 0;
-  assert.throws(() => verifyMutation(() => { throw Error('control failed'); }, mutate, restore), /control failed/);
+  await assert.rejects(verifyMutation(async () => { throw Error('control failed'); }, mutate, restore), /control failed/);
   assert.deepEqual(steps, []);
-  assert.throws(() => verifyMutation(reverted => {
+  await assert.rejects(verifyMutation(async reverted => {
     if (reverted) throw Error('unexpected pass');
   }, mutate, restore), /unexpected pass/);
   assert.deepEqual(steps, ['mutate', 'restore']);
+});
+
+test('feature proof runner invokes the shared mutation verifier', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pm-rust-proof-verifier-'));
+  try {
+    const intent = join(root, 'src/orientation_context');
+    const oracle = join(root, 'tests/oracle/node_modules/@unbrained/pm-cli/dist');
+    mkdirSync(intent, { recursive: true });
+    mkdirSync(oracle, { recursive: true });
+    assert.equal(spawnSync('git', ['init', '--quiet'], { cwd: root }).status, 0);
+    writeFileSync(join(oracle, 'cli.js'), '');
+    writeFileSync(join(root, 'tests/oracle/package.json'), '{}');
+    writeFileSync(join(intent, 'intent.rs'), [
+      'struct Declaration { overhead: usize }',
+      'const DECLARATION: Declaration = Declaration { overhead: 1200, };',
+      'fn core_intent_boundaries_and_budget_receipts() { assert!(/* proof-behavior */ true); }',
+    ].join('\n'));
+    const hook = join(root, 'verifier.mjs');
+    const helper = new URL('./context-revert-helpers.mts', import.meta.url).href;
+    const substitute = [
+      'export * from ' + JSON.stringify(helper + '?original') + ';',
+      "export async function verifyMutation() { throw Error('fixture reached shared mutation verifier'); }",
+    ].join('\n');
+    writeFileSync(hook, [
+      "import { registerHooks } from 'node:module';",
+      'registerHooks({ load(url, context, next) {',
+      '  if (url !== ' + JSON.stringify(helper) + ') return next(url, context);',
+      "  return { format: 'module', shortCircuit: true, source: " + JSON.stringify(substitute) + ' };',
+      '} });',
+    ].join('\n'));
+    const output = spawnSync(process.execPath, [
+      '--import', pathToFileURL(hook).href,
+      fileURLToPath(new URL('./context-feature-revert.mts', import.meta.url)), 'defaults',
+    ], {
+      cwd: root, encoding: 'utf8', timeout: 30_000,
+      env: { ...process.env, PM_TELEMETRY_DISABLED: '1', PM_SENTRY_DISABLED: '1' },
+    });
+    assert.ifError(output.error);
+    assert.equal(output.status, 1, output.stderr);
+    assert.match(output.stderr, /fixture reached shared mutation verifier/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('Windows proof jobs preserve argv and attest that the job drained', {

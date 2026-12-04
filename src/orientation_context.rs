@@ -1323,14 +1323,14 @@ impl Workspace {
         let mut names = sections::selected(&depth, &settings);
         if !options.sections.is_empty() {
             names.clear();
-            for requested in &options.sections {
+            for (section_index, requested) in options.sections.iter().enumerate() {
                 let normalized = trim_control(requested).to_lowercase();
                 let Some(name) = sections::NAMES.iter().find(|name| **name == normalized) else {
                     let domain = sections::selected("full", &settings);
                     return Err(crate::collections::refusal(
                         format!("Context --section must be one of {}", domain.join("|")),
                         2,
-                        json!({"code":"invalid_argument_value","next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
+                        json!({"code":"invalid_argument_value","section_index":section_index,"next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
                     ));
                 };
                 if !names.contains(name) {
@@ -1354,19 +1354,12 @@ impl Workspace {
             )?;
             settings["context"]["activity_limit"] = json!(value);
         }
-        let budget = options
-            .token_budget
-            .as_ref()
-            .map(|raw| {
-                numeric(
-                    raw,
-                    true,
-                    1,
-                    "--token-budget must be a positive integer".to_owned(),
-                )
-            })
-            .transpose()?
-            .unwrap_or_else(|| limit.saturating_mul(160).max(256));
+        let budget = if let Some(intent) = &intent {
+            intent.budget
+        } else {
+            token_budget(options.token_budget.as_deref())?
+                .unwrap_or_else(|| limit.saturating_mul(160).max(256))
+        };
         let mut documents = Vec::new();
         let mut item_warnings = Vec::new();
         for document in self.stream_items(if names.is_empty() {
@@ -1784,6 +1777,12 @@ impl Workspace {
             }
             result["continuation_contract"] = json!({"fingerprint":fingerprint,"metadata":"reference","restore_with":"omit --after"});
         }
+        // Ordinary context retains the published decimal-only output ceiling alias.
+        let explicit_budget = original
+            .token_budget
+            .as_deref()
+            .filter(|raw| intent.is_some() || trim_control(raw).bytes().all(|b| b.is_ascii_digit()))
+            .map(|_| budget);
         crate::read_output::apply_orientation(
             result.into(),
             &crate::ListOptions {
@@ -1795,6 +1794,7 @@ impl Workspace {
             },
             "context",
             &["high_level", "low_level"],
+            explicit_budget,
         )
         .map(|mut result| {
             result.settings_warning = settings_fallback;
@@ -1804,6 +1804,19 @@ impl Workspace {
             result
         })
     }
+}
+
+/// Validates the explicit token ceiling shared by context collection and intent preparation.
+fn token_budget(raw: Option<&str>) -> Result<Option<usize>, PmRustError> {
+    raw.map(|raw| {
+        numeric(
+            raw,
+            true,
+            1,
+            "--token-budget must be a positive integer".to_owned(),
+        )
+    })
+    .transpose()
 }
 
 #[cfg(test)]

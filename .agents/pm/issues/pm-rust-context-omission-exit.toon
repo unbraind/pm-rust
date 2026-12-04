@@ -1,0 +1,17 @@
+id: pm-rust-context-omission-exit
+title: Align exit status for an effective context intent omission
+description: The published oracle exits 2 after emitting the effective intent omission receipt while native exits 0. Verify the exit-status contract independently of the documented omission predicate.
+type: Issue
+status: open
+priority: 3
+tags[3]: follow-up,oracle,orientation
+created_at: "2026-12-04T10:08:04.754Z"
+updated_at: "2026-12-04T10:08:06.961Z"
+author: codex-sol
+parent: pm-rust-context-review-239
+repro_steps: Use the 800-token handoff case in context_intent_omission_uses_effective_budget with the locked published oracle.
+expected_result: Native and the locked published oracle agree on the exit status for the effective omission receipt.
+actual_result: Native exits 0 and the locked published oracle exits 2. Both emit the effective omission receipt.
+files[1]{path,scope}:
+  tests/orientation_differential.rs,project
+body: ""

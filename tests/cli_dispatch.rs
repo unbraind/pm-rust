@@ -3682,3 +3682,98 @@ fn context_inline_invalid_section_reports_generic_recovery()
     );
     Ok(())
 }
+
+/// Explicit workspace options keep control bytes out of both refusal encodings.
+#[test]
+fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = workspace()?;
+    seed_item(&directory)?;
+    let scope = directory.path().to_str().ok_or("workspace path")?;
+    let rejected = "bad\x1bname\x07with\rcontrols\r\ncontinued";
+    for flag in ["--pm-path", "--path"] {
+        let attached = format!("{flag}={scope}");
+        for prefix in [vec![flag, scope], vec![attached.as_str()]] {
+            for invocation in [
+                &["context", "--limit", rejected][..],
+                &["deps", "sample-cli", "--format", rejected],
+                &["item", "deps", "sample-cli", "--format", rejected],
+            ] {
+                for encoding in [&[][..], &["--json"]] {
+                    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                        .args(&prefix)
+                        .args(invocation)
+                        .args(encoding)
+                        .output()?;
+                    assert_eq!(output.status.code(), Some(2));
+                    assert!(output.stdout.is_empty());
+                    let diagnostic = String::from_utf8(output.stderr)?;
+                    // proof-behavior
+                    assert!(
+                        !diagnostic.contains(['\x1b', '\x07', '\r']),
+                        "{diagnostic:?}"
+                    );
+                    if encoding.is_empty() {
+                        assert!(
+                            diagnostic
+                                .contains(concat!(r"bad\x1bname\x07with\rcontrols", "\ncontinued")),
+                            "{diagnostic:?}"
+                        );
+                    } else {
+                        let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
+                        assert!(
+                            receipt["recovery"]["normalized_args"]
+                                .as_array()
+                                .is_some_and(|args| args.iter().any(|arg| arg == rejected))
+                        );
+                        assert!(
+                            diagnostic.contains(r"bad\u001bname\u0007with\rcontrols\r\ncontinued")
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Recovery replaces the rejected repeatable section and can be executed directly.
+#[test]
+fn repeated_section_recovery_is_executable() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = workspace()?;
+    for (sections, expected) in [
+        (["activity", "invalid"], ["activity", "hierarchy"]),
+        (["invalid", "activity"], ["hierarchy", "activity"]),
+    ] {
+        let failure = pm_rust(
+            &directory,
+            &[
+                "context",
+                "--section",
+                sections[0],
+                "--section",
+                sections[1],
+                "--json",
+            ],
+        )?;
+        assert_eq!(failure.status.code(), Some(2));
+        let receipt: serde_json::Value = serde_json::from_slice(&failure.stderr)?;
+        let example = receipt["examples"][0].as_str().ok_or("recovery example")?;
+        let args = pm_rust::parse_command_args(example).ok_or("recovery argv")?;
+        let retry = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(directory.path())
+            .env("PM_GLOBAL_PATH", directory.path().join("synthetic-global"))
+            .args(&args[1..])
+            .output()?;
+        // proof-behavior
+        assert!(
+            retry.status.success(),
+            "{example}: {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        assert_eq!(receipt["refusal"]["rejected_value"], "invalid");
+        let result: serde_json::Value = serde_json::from_slice(&retry.stdout)?;
+        assert_eq!(result["sections_included"], serde_json::json!(expected));
+    }
+    Ok(())
+}
