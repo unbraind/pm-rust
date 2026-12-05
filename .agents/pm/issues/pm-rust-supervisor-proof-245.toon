@@ -1,0 +1,23 @@
+id: pm-rust-supervisor-proof-245
+title: "Tighten two supervisor proof tests: timed-out close record and early descendant kill"
+description: Prove the socket close was recorded before caller resume and that a TERM-resistant descendant remains alive for watchdog grace after supervisor death.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-rust#245"
+created_at: "2026-12-05T05:28:07.625Z"
+updated_at: "2026-12-05T05:31:53.144Z"
+author: codex-sol
+comments[3]{created_at,author,text}:
+  "2026-12-05T05:28:11.492Z",codex-sol,"Scope: test precision only. Prove each updated assertion rejects its own local regression before restoring the fixture and running the focused harness gates."
+  "2026-12-05T05:31:49.840Z",codex-sol,"Revert proof 1: a marker-only predicate reproduced the timeout bug. The filtered a late close record test exited 1 on timed-out plus marker 1 (true instead of false). Revert proof 2: making caller loss an immediate hard stop in watchdog grace made the filtered accepted completion keeps test exit 1. Its socket observer recorded close at fake tick 10, before the grace boundary at tick 30. Both mutations were removed."
+  "2026-12-05T05:31:50.867Z",codex-sol,"Restored linked gates passed: 31 tests, zero skipped or failed, harness tsc and scripts ESLint. No production source changed. npm reported advisories during installation of the unchanged development dependencies; Node harness dependency review is tracked in pm-rust-node-tooling-audit."
+files[1]{path,scope}:
+  scripts/native-adapter-proof-process.test.mts,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=1 scripts/native-adapter-proof-process.test.mts,project,codex-sol,"2026-12-05T05:30:25.231Z",local_mutation,fix/supervisor-proof-245
+  tests/harness/node_modules/.bin/tsc -p tests/harness/tsconfig.json,project,codex-sol,"2026-12-05T05:30:26.462Z",local_mutation,fix/supervisor-proof-245
+  tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-real*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts,project,codex-sol,"2026-12-05T05:30:27.362Z",local_mutation,fix/supervisor-proof-245
+docs[1]{path,scope}:
+  docs/native-changes-validation.md,project
+body: ""
