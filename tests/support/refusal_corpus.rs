@@ -572,6 +572,66 @@ pub const NEIGHBORING_URLS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Public query, fragment and surrounding prose stay outside neighboring URL credentials.
+pub const BOUNDED_URL_AUTHORITIES: &[(&str, &str)] = &[
+    (
+        "https://public.invalid?time=12:30;custom://token@h",
+        "https://public.invalid?time=12:30;custom://[redacted]@h",
+    ),
+    (
+        "https://public.invalid?time=12:30,custom://placeholder-user:placeholder-password@host.invalid",
+        "https://public.invalid?time=12:30,custom://[redacted]@host.invalid",
+    ),
+    (
+        "custom://public.invalid?time=12:30;http://placeholder-user@host.invalid",
+        "custom://public.invalid?time=12:30;http://[redacted]@host.invalid",
+    ),
+    (
+        "custom://placeholder-user@host.invalid,http://public.invalid?time=12:30",
+        "custom://[redacted]@host.invalid,http://public.invalid?time=12:30",
+    ),
+    (
+        "https://public.invalid:8443?ref=12:30@sample.invalid;custom://placeholder-user@h",
+        "https://public.invalid:8443?ref=12:30@sample.invalid;custom://[redacted]@h",
+    ),
+    (
+        "https://public.invalid?ref=12:30@sample.invalid",
+        "https://public.invalid?ref=12:30@sample.invalid",
+    ),
+    (
+        "https://public.invalid at 12:30;https://placeholder-user@host.invalid",
+        "https://public.invalid at 12:30;https://[redacted]@host.invalid",
+    ),
+    (
+        "https://public.invalid:8443/path?ref=12:30@sample.invalid",
+        "https://public.invalid:8443/path?ref=12:30@sample.invalid",
+    ),
+    (
+        r"https://public.invalid:8443\path?ref=12:30@sample.invalid;custom://placeholder-user@h",
+        r"https://public.invalid:8443\path?ref=12:30@sample.invalid;custom://[redacted]@h",
+    ),
+    (
+        r"https://placeholder.invalid:443\'?ref:placeholder@host.invalid",
+        "https://[redacted]@host.invalid",
+    ),
+    (
+        "custom://placeholder-user:placeholder%40password@host.invalid;https://public.invalid",
+        "custom://[redacted]@host.invalid;https://public.invalid",
+    ),
+    (
+        "https://placeholder-user:placeholder-password%40host.invalid;custom://public.invalid",
+        "https://[redacted]%40host.invalid;custom://public.invalid",
+    ),
+    (
+        "https://[2001:db8::1]:8443?ref=12:30@sample.invalid;custom://placeholder-user@[2001:db8::2]",
+        "https://[2001:db8::1]:8443?ref=12:30@sample.invalid;custom://[redacted]@[2001:db8::2]",
+    ),
+    (
+        "custom://public.invalid:8443#ref=12:30@sample.invalid",
+        "custom://public.invalid:8443#ref=12:30@sample.invalid",
+    ),
+];
+
 /// Unmatched neighboring quotes keep the entire credential private, including copied scheme text.
 pub const UNMATCHED_NEIGHBOR_QUOTES: &[(&str, &str)] = &[
     (

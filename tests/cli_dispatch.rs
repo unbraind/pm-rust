@@ -2464,6 +2464,7 @@ fn email_boundary_refusals(json: bool, stored: bool) -> Result<(), Box<dyn std::
     for &(input, expected) in refusal_corpus::EMAIL_AFTER_CREDENTIALS
         .iter()
         .chain(refusal_corpus::NEIGHBORING_URLS)
+        .chain(refusal_corpus::BOUNDED_URL_AUTHORITIES)
         .chain(refusal_corpus::UNMATCHED_NEIGHBOR_QUOTES)
     {
         if stored {
