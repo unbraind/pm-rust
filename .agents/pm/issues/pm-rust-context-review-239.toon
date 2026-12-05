@@ -2,14 +2,19 @@ id: pm-rust-context-review-239
 title: Finish native context intent and proof review follow-ups
 description: Resolve the six review follow-ups from the native context intent and proof split.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: follow-up,"gh:unbraind/pm-rust#239",orientation
 created_at: "2026-12-04T09:57:46.037Z"
-updated_at: "2026-12-04T10:48:45.736Z"
+updated_at: "2026-12-05T11:29:20.143Z"
+closed_at: "2026-12-05T11:29:20.099Z"
+completed_at: "2026-12-05T11:29:20.099Z"
 author: codex-sol
 acceptance_criteria: Cover all six fixes with regressions and behavioral revert evidence.
 parent: pm-rust-context-intents
+resolution: "Fixed by unbraind/pm-rust#240, merged as 90fb195."
+expected_result: "The fix for GitHub issue #239 lands with regressions that fail on revert, and exact-head CI passes."
+actual_result: unbraind/pm-rust#240 merged as 90fb195 with exact-head CI green; issue #239 is closed.
 comments[12]{created_at,author,text}:
   "2026-12-04T09:57:49.445Z",codex-sol,"Starting with workspace-scoped refusal sanitization, followed by shared budget parsing, section recovery, the published omission contract, and the proof harness."
   "2026-12-04T10:00:54.449Z",codex-sol,"Workspace-scoped refusal rendering now locates context and dependency commands through the shared invocation parser. The regression checks ESC, BEL, and CR for both encodings and all four workspace argument forms."
@@ -154,4 +159,7 @@ tests[16]:
       source_ref: fix/native-context-intent-review-239
 docs[1]{path,scope}:
   docs/NATIVE_CONTEXT_INTENTS.md,project
+close_reason: Merged in unbraind/pm-rust#240 (90fb195); GitHub issue #239 closed by that PR. github_url linked so the gated importer updates this item instead of creating a duplicate mirror.
+github_number: 239
+github_url: "https://github.com/unbraind/pm-rust/issues/239"
 body: ""

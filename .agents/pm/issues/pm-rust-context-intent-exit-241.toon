@@ -2,13 +2,18 @@ id: pm-rust-context-intent-exit-241
 title: Match published exit status for native context intent receipts
 description: Fix unbraind/pm-rust#241. Related discovery item pm-rust-context-omission-exit is on PR #240. Compare exit status and output bytes against the locked oracle across intent budgets and formats.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-rust#241"
 created_at: "2026-12-04T11:28:12.490Z"
-updated_at: "2026-12-04T13:32:58.242Z"
+updated_at: "2026-12-05T11:28:49.852Z"
+closed_at: "2026-12-05T11:28:49.817Z"
+completed_at: "2026-12-05T11:28:49.817Z"
 author: codex-sol
 parent: pm-rust-context-intents
+resolution: "Fixed by unbraind/pm-rust#242, merged as 587f940."
+expected_result: "The fix for GitHub issue #241 lands with regressions that fail on revert, and exact-head CI passes."
+actual_result: unbraind/pm-rust#242 merged as 587f940 with exact-head CI green and the revert proofs recorded on this item; issue #241 is closed.
 comments[18]{created_at,author,text}:
   "2026-12-04T11:28:16.590Z",codex-sol,"PR #240 was open at start. Use origin/main and reproduce its 800-token handoff case alongside declared and explicit budgets in plain, JSON, and TOON. Capture status and both output streams before changing native status handling."
   "2026-12-04T11:34:11.196Z",codex-sol,Oracle 2026.11.18 exits 2 when context_intent.result_omitted is true. Both intents omit at 800 in JSON and fit in TOON on this fixture. At 500 both formats omit. A 100-row retained activity fixture exposes declared-budget omissions and missing native read_output bytes. Handoff JSON at 10000 delivers with declaration_feasible=false and exits 0. Keep stdout and SDK envelopes available while mapping omissions to the existing silent usage exit.
@@ -48,4 +53,7 @@ tests[6]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/NATIVE_CONTEXT_INTENTS.md,project
   docs/NATIVE_ORIENTATION.md,project
+close_reason: Merged in unbraind/pm-rust#242 (587f940); GitHub issue #241 closed by that PR. github_url linked so the gated importer updates this item instead of creating a duplicate mirror.
+github_number: 241
+github_url: "https://github.com/unbraind/pm-rust/issues/241"
 body: ""
