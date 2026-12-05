@@ -7,13 +7,27 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#230","github_author:unbraind"
 created_at: "2026-12-03T08:52:52Z"
-updated_at: "2026-12-04T02:07:16.420Z"
+updated_at: "2026-12-05T00:38:50.803Z"
 author: pm-github
-deferred_fields[4]{field,reason}:
+deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #230. Required fields can be filled after triage.
-  assignee,Imported from GitHub issue #230. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #230. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #230. Required fields can be filled after triage.
+comments[5]{created_at,author,text}:
+  "2026-12-05T00:30:02.517Z",codex-sol,"Reusing the imported issue. I will inject a spawn failure, drive watchdog escalation with a fake clock, and use an independent socket observer to verify cleanup before caller resumption. Each regression will be checked against its reverted behavior."
+  "2026-12-05T00:38:04.306Z",codex-sol,"Revert proof 1 (missing pipes): the focused \"launch failure without stdio\" test passed with the fix. Restoring early stdio indexing and removing the early error listener exited 1 with a TypeError at stdio[4] and an uncaught queued EMFILE. Restoring the collector diagnostic-pipe throw independently exited 1 with \"Proof diagnostics require piped stdout and stderr\". The fixed regression injects both EMFILE and ENFILE and requires the original Error and close status."
+  "2026-12-05T00:38:05.515Z",codex-sol,"Revert proof 2 (watchdog grace): restoring immediate abandon on caller IPC disconnect exited 1 in \"caller IPC disconnect keeps watchdog grace after TERM\". At fake time 11 the reverted code recorded SIGKILL where the test expected no signal. The restored code records SIGTERM at 10 and SIGKILL at 30. The pre-expiry disconnect still kills immediately."
+  "2026-12-05T00:38:06.423Z",codex-sol,"Revert proof 3 (cleanup ordering): withholding the watchdog deadline request until the caller resumed delayed both timeout signals. The proof still ended with the expected timeout and SIGKILL, but the focused caller-stall test exited 1 at the assertion that the independent observer must record descendant close before caller resumption. All mutations were restored byte for byte."
+  "2026-12-05T00:38:48.700Z",codex-sol,Restored controls passed via pm test --run --progress. The proof process suite passed 26 of 26 tests. The repository TypeScript check and script ESLint gates passed. The local test budget was limited to those three commands.
+files[2]{path,scope}:
+  scripts/native-adapter-proof-process.mts,project
+  scripts/native-adapter-proof-process.test.mts,project
+tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=1 scripts/native-adapter-proof-process.test.mts,project,codex-sol,"2026-12-05T00:36:09.961Z",local_mutation,fix/native-adapter-proof-supervisor-230
+  tests/harness/node_modules/.bin/tsc -p tests/harness/tsconfig.json,project,codex-sol,"2026-12-05T00:36:09.961Z",local_mutation,fix/native-adapter-proof-supervisor-230
+  tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-real*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts,project,codex-sol,"2026-12-05T00:36:09.961Z",local_mutation,fix/native-adapter-proof-supervisor-230
+docs[1]{path,scope}:
+  docs/native-changes-validation.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-03T08:52:52Z"
