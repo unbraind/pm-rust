@@ -510,7 +510,8 @@ fn context_settings_shape_boundaries() -> Result<(), Box<dyn std::error::Error>>
 
 /// The SDK context read retains custom progress classifications and non-active count boundaries.
 #[test]
-fn custom_progress_receipts_use_active_summary_counts() -> Result<(), Box<dyn std::error::Error>> {
+fn custom_progress_receipts_count_every_configured_progress_item()
+-> Result<(), Box<dyn std::error::Error>> {
     let (_root, workspace, _) = workspace()?;
     fs::write(
         workspace.pm_root().join("settings.json"),
@@ -540,7 +541,7 @@ fn custom_progress_receipts_use_active_summary_counts() -> Result<(), Box<dyn st
     )?;
     assert_eq!(HISTORY_READS.get(), 1);
     assert_eq!(result["summary"]["open"], 0);
-    assert_eq!(result["summary"]["in_progress"], 0);
+    assert_eq!(result["summary"]["in_progress"], 1);
     assert_eq!(result["summary"]["returned_focus"]["in_progress"], 1);
     assert_eq!(
         result["summary"]["focus_row_states"]["blocked_fallback"],
@@ -1078,7 +1079,8 @@ fn context_disabled_extension_policy() -> Result<(), Box<dyn std::error::Error>>
     for (minimum, accepted) in [
         (json!("2026.10.14"), true),
         (json!("2026.8.1"), true),
-        (json!("2026.10.15"), false),
+        (json!(crate::COMPATIBLE_PM_VERSION), true),
+        (json!("2026.12.6"), false),
         (json!("2026.10"), false),
         (json!("2026.10.14.1"), false),
         (json!("2026.08.1"), false),
@@ -1961,7 +1963,7 @@ fn stored_settings_lifecycle_fixture(
     fs::create_dir_all(workspace.pm_root().join("schema"))?;
     fs::write(
         workspace.pm_root().join("schema/workflows.json"),
-        r#"{"workflow":{"in_progress_status":"queued","close_status":"done","open_status":"todo"}}"#,
+        r#"{"workflow":{"in_progress_status":"waiting","close_status":"done","open_status":"todo"}}"#,
     )?;
     let history = (0..12).fold(String::new(), |mut output, i| {
         let _ = writeln!(output, "{}", json!({"ts":format!("2026-08-21T10:00:{i:02}.000Z"),"op":"update","author":"fixture","patch":[]}));
@@ -2016,7 +2018,7 @@ fn context_stored_settings_fallback_precedes_overrides() -> Result<(), Box<dyn s
             let settings = json!({
                 "id_prefix":"sample-",
                 "item_format":"toon",
-                "schema":{"statuses":[{"id":"queued","aliases":["waiting"],"roles":["active"]}],"workflow":{"in_progress_status":"queued","close_status":"done","open_status":"todo"}},
+                "schema":{"statuses":[{"id":"queued","aliases":["waiting"],"roles":["active"]}],"workflow":{"in_progress_status":"waiting","close_status":"done","open_status":"todo"}},
                 "context":context
             });
             let before = settings.to_string();

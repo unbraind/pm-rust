@@ -1,5 +1,126 @@
 //! Argument-vector construction for executable recovery advice.
 
+/// Shell selected for recovery commands and their corresponding nonexecuting parser.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dialect {
+    /// Bourne-family command syntax.
+    Posix,
+    /// Interactive Windows command processor.
+    Cmd,
+    /// `PowerShell` literal arguments.
+    PowerShell,
+}
+
+impl Dialect {
+    /// Resolves an explicitly declared supported shell, then the platform default.
+    fn current() -> Self {
+        match std::env::var("PM_COMMAND_SHELL")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "posix" | "sh" | "bash" | "zsh" => Self::Posix,
+            "cmd" | "cmd.exe" => Self::Cmd,
+            "powershell" | "pwsh" => Self::PowerShell,
+            _ if cfg!(windows) => Self::Cmd,
+            _ => Self::Posix,
+        }
+    }
+
+    /// Renders one token, leaving only this shell's bare-token vocabulary unquoted.
+    fn quote(self, value: &str) -> String {
+        let bare = !value.is_empty()
+            && value.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || b"_.:/@=-".contains(&b)
+                    || self != Self::Posix && b == b'\\'
+            });
+        if bare
+            && !(self == Self::Posix && value.starts_with('=')
+                || self == Self::PowerShell && (value.starts_with('@') || value == "--"))
+        {
+            return value.to_owned();
+        }
+        match self {
+            Self::Posix if value.contains(['!', '\r', '\n']) || value.ends_with('\\') => {
+                format!("'{}'", value.replace('\'', "'\\''"))
+            }
+            Self::Posix => {
+                let mut quoted = String::from("\"");
+                for ch in value.chars() {
+                    if matches!(ch, '"' | '\\' | '$' | '`') {
+                        quoted.push('\\');
+                    }
+                    quoted.push(ch);
+                }
+                quoted.push('"');
+                quoted
+            }
+            Self::Cmd => quote_cmd(value),
+            Self::PowerShell => format!(
+                "'{}'",
+                value.chars().fold(String::new(), |mut output, ch| {
+                    output.push(ch);
+                    if is_apostrophe(ch) {
+                        output.push(ch);
+                    }
+                    output
+                })
+            ),
+        }
+    }
+}
+
+/// Quotes one argument using the published recovery shell selection.
+#[must_use]
+pub fn quote_command_arg(value: &str) -> String {
+    Dialect::current().quote(value)
+}
+
+/// `PowerShell` recognizes the typographic forms as single quotes.
+fn is_apostrophe(ch: char) -> bool {
+    matches!(ch, '\'' | '‘' | '’' | '‚' | '‛')
+}
+
+/// Shell metacharacters that cmd removes a caret from before invoking a native binary.
+fn cmd_meta(ch: char) -> bool {
+    "()!^\"<>&|".contains(ch)
+}
+
+/// Applies Windows argv quoting, then cmd's caret quoting for percent and inner quotes.
+fn quote_cmd(value: &str) -> String {
+    let value = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    let mut quoted = String::from("\"");
+    let mut slashes = 0;
+    for ch in value.chars() {
+        if ch == '\\' {
+            slashes += 1;
+            continue;
+        }
+        quoted.push_str(&"\\".repeat(if ch == '"' { slashes * 2 + 1 } else { slashes }));
+        slashes = 0;
+        quoted.push(ch);
+    }
+    quoted.push_str(&"\\".repeat(slashes * 2));
+    quoted.push('"');
+    if !value.contains(['"', '%']) {
+        return quoted;
+    }
+    let mut chars = quoted.chars().peekable();
+    let mut escaped = String::new();
+    while let Some(ch) = chars.next() {
+        if cmd_meta(ch) {
+            escaped.push('^');
+        }
+        escaped.push(ch);
+        if ch == '%' && !chars.peek().is_some_and(|next| cmd_meta(*next)) {
+            escaped.push('^');
+        }
+    }
+    escaped
+}
+
 /// Builds bootstrap arguments that preserve a flag-shaped tracker path.
 #[doc(hidden)]
 #[must_use]
@@ -38,13 +159,11 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    format!(
-        "{binary} {}",
-        args.into_iter()
-            .map(|arg| crate::quote_command_arg(arg.as_ref()))
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
+    let shell = Dialect::current();
+    std::iter::once(binary.to_owned())
+        .chain(args.into_iter().map(|arg| shell.quote(arg.as_ref())))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Decodes argument quoting without evaluating shell operators or substitutions.
@@ -69,17 +188,20 @@ pub fn parse_recovery_command(text: &str) -> Option<Vec<String>> {
 
 /// Shares quoting rules while distinguishing multiline text from executable advice.
 fn parse_args(text: &str, single_command: bool) -> Option<Vec<String>> {
+    parse_for_shell(text, single_command, Dialect::current())
+}
+
+/// Parses the quoting produced for one declared shell without evaluating expressions.
+fn parse_for_shell(text: &str, single_command: bool, shell: Dialect) -> Option<Vec<String>> {
     let mut chars = text.chars().peekable();
     let mut args = Vec::new();
     let mut arg = String::new();
     let mut quote = None;
     let mut started = false;
     while let Some(ch) = chars.next() {
-        if single_command && quote.is_none() && matches!(ch, '\r' | '\n') {
-            return None;
-        }
-        #[cfg(windows)]
-        if single_command && quote.is_none() && matches!(ch, '&' | '|' | '<' | '>' | '(' | ')') {
+        let line_break = matches!(ch, '\r' | '\n');
+        let cmd_operator = shell == Dialect::Cmd && "&|<>()".contains(ch);
+        if single_command && quote.is_none() && (line_break || cmd_operator) {
             return None;
         }
         if quote.is_none() && matches!(ch, ' ' | '\t' | '\n') {
@@ -89,53 +211,75 @@ fn parse_args(text: &str, single_command: bool) -> Option<Vec<String>> {
             }
             continue;
         }
-        #[cfg(not(windows))]
-        if quote != Some('\'') && ch == '\\' && chars.peek() == Some(&'\n') {
+        if shell == Dialect::Posix
+            && quote != Some('\'')
+            && ch == '\\'
+            && chars.peek() == Some(&'\n')
+        {
             chars.next();
             continue;
         }
-        #[cfg(not(windows))]
-        if (quote.is_none() && matches!(ch, ';' | '&' | '|' | '<' | '>' | '(' | ')'))
-            || (quote != Some('\'') && matches!(ch, '$' | '`'))
+        if shell == Dialect::Posix
+            && ((quote.is_none() && matches!(ch, ';' | '&' | '|' | '<' | '>' | '(' | ')'))
+                || (quote != Some('\'') && matches!(ch, '$' | '`')))
         {
             return None;
         }
-        started = true;
-        #[cfg(not(windows))]
-        match (quote, ch) {
-            (None, '\'' | '"') => quote = Some(ch),
-            (Some(delimiter), ch) if ch == delimiter => quote = None,
-            (None | Some('"'), '\\') => {
-                let escaped = chars.next()?;
-                if quote.is_some() && !matches!(escaped, '$' | '`' | '"' | '\\') {
-                    arg.push('\\');
-                }
-                arg.push(escaped);
-            }
-            _ => arg.push(ch),
+        if shell == Dialect::Cmd && !started && ch == '^' && chars.peek() == Some(&'"') {
+            arg = decode_caret_argument(&mut chars)?;
+            started = true;
+            continue;
         }
-        #[cfg(windows)]
-        match ch {
-            '"' => quote = if quote.is_some() { None } else { Some('"') },
-            '\\' => {
-                let mut count = 1;
-                while chars.peek() == Some(&'\\') {
-                    chars.next();
-                    count += 1;
-                }
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    arg.push_str(&"\\".repeat(count / 2));
-                    if count % 2 == 1 {
-                        arg.push('"');
-                    } else {
-                        quote = if quote.is_some() { None } else { Some('"') };
+        started = true;
+        if shell == Dialect::Posix {
+            match (quote, ch) {
+                (None, '\'' | '"') => quote = Some(ch),
+                (Some(delimiter), ch) if ch == delimiter => quote = None,
+                (None | Some('"'), '\\') => {
+                    let escaped = chars.next()?;
+                    if quote.is_some() && !matches!(escaped, '$' | '`' | '"' | '\\') {
+                        arg.push('\\');
                     }
-                } else {
-                    arg.push_str(&"\\".repeat(count));
+                    arg.push(escaped);
                 }
+                _ => arg.push(ch),
             }
-            _ => arg.push(ch),
+        } else if shell == Dialect::PowerShell {
+            if is_apostrophe(ch) {
+                if quote.is_some() && chars.peek().is_some_and(|next| is_apostrophe(*next)) {
+                    chars.next();
+                    arg.push(ch);
+                } else {
+                    quote = if quote.is_some() { None } else { Some(ch) };
+                }
+            } else if quote.is_none() && !ch.is_ascii_alphanumeric() && !"_./@:=\\-".contains(ch) {
+                return None;
+            } else {
+                arg.push(ch);
+            }
+        } else {
+            match ch {
+                '"' => quote = if quote.is_some() { None } else { Some('"') },
+                '\\' => {
+                    let mut count = 1;
+                    while chars.peek() == Some(&'\\') {
+                        chars.next();
+                        count += 1;
+                    }
+                    if chars.peek() == Some(&'"') {
+                        chars.next();
+                        arg.push_str(&"\\".repeat(count / 2));
+                        if count % 2 == 1 {
+                            arg.push('"');
+                        } else {
+                            quote = if quote.is_some() { None } else { Some('"') };
+                        }
+                    } else {
+                        arg.push_str(&"\\".repeat(count));
+                    }
+                }
+                _ => arg.push(ch),
+            }
         }
     }
     if quote.is_some() {
@@ -145,6 +289,47 @@ fn parse_args(text: &str, single_command: bool) -> Option<Vec<String>> {
         args.push(arg);
     }
     Some(args)
+}
+
+/// Decodes a canonical caret-quoted argv word, rejecting a spliced command or malformed escape.
+fn decode_caret_argument(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    chars.next()?;
+    let mut encoded = String::from("^\"");
+    let mut decoded = String::from("\"");
+    let mut slashes = 0;
+    while let Some(ch) = chars.next() {
+        encoded.push(ch);
+        let literal = if ch == '^' {
+            let next = *chars.peek()?;
+            if !cmd_meta(next) {
+                if decoded.ends_with('%') {
+                    continue;
+                }
+                return None;
+            }
+            chars.next();
+            encoded.push(next);
+            next
+        } else {
+            if cmd_meta(ch) || matches!(ch, '\n' | '\r') {
+                return None;
+            }
+            ch
+        };
+        decoded.push(literal);
+        if literal == '"' && slashes % 2 == 0 {
+            if !chars.peek().is_none_or(|next| next.is_whitespace()) {
+                return None;
+            }
+            let args = parse_for_shell(&decoded, false, Dialect::Cmd)?;
+            let [value] = args.as_slice() else {
+                return None;
+            };
+            return (quote_cmd(value) == encoded).then(|| value.clone());
+        }
+        slashes = if literal == '\\' { slashes + 1 } else { 0 };
+    }
+    None
 }
 
 #[cfg(test)]

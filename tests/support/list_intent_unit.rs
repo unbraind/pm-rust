@@ -346,7 +346,12 @@ fn round5_unbounded_intent_keeps_rows_and_receipt_guards() -> Result<(), Box<dyn
     for marker in ["budget_exceeded", "output_budget_exceeded"] {
         let mut source = json!({"context_intent":{"result_omitted":true}});
         source[marker] = json!({"omitted_result":true});
-        let result = super::finalize(source.into(), &ListOptions::default(), Some("fingerprint"))?;
+        let result = super::finalize(
+            source.into(),
+            &ListOptions::default(),
+            Some("fingerprint"),
+            None,
+        )?;
         assert!(result.get("continuation_contract").is_none());
         assert!(result.get(marker).is_some());
     }
@@ -430,7 +435,7 @@ fn replay_keeps_the_accepted_snapshot_after_receipt_growth()
     let cursor = crate::pagination::encode(
         &json!({"v":1,"c":"list","p":"items","o":0,"n":43,"f":fingerprint}),
     );
-    crate::pagination::output_command(&cursor, &first["items"], &fingerprint, "list")?;
+    crate::pagination::output_command(&cursor, 43, &fingerprint, "list")?;
     options.output_cursor = Some(cursor);
     let outcome = super::deliver(source.clone().into(), &options, &options, Some(3236), None)?;
     assert_eq!(outcome["items"][0]["id"], "demo-0");
@@ -468,7 +473,7 @@ fn oversized_final_projection_returns_a_recovery_receipt() -> Result<(), Box<dyn
     };
     let first = super::attach(source, &options, budget);
     let receipt = first["context_intent"].clone();
-    let delivered = super::finalize(first, &options, None)?;
+    let delivered = super::finalize(first, &options, None, None)?;
     assert!(super::settled(&delivered, &receipt, &options).is_some());
     let mut recovery = options.clone();
     recovery.output_cursor = Some("cursor-for-original-rows".into());

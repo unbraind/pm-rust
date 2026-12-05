@@ -1,4 +1,6 @@
 //! Context ranking, focus packing, optional sections and omission receipts.
+mod extension_health;
+use extension_health::extension_health;
 mod intent;
 mod sections;
 use crate::list_registry::Lifecycle;
@@ -33,7 +35,7 @@ fn date_compare(a: &str, b: &str) -> std::cmp::Ordering {
 /// Implements the structural status ordering before relevance scoring.
 fn status_rank(item: &Value, lifecycle: &Lifecycle) -> u8 {
     let status = text(item, "status");
-    if lifecycle.matches(status, "in_progress") {
+    if lifecycle.context_progress(status) {
         0
     } else if lifecycle.role(status, "active") {
         1
@@ -406,7 +408,7 @@ fn ranked(
                     .get(text(item, "id"))
                     .copied()
                     .unwrap_or_else(|| {
-                        if lifecycle.matches(text(item, "status"), "in_progress") {
+                        if lifecycle.context_progress(text(item, "status")) {
                             1.0
                         } else if assigned {
                             0.75
@@ -964,132 +966,6 @@ fn extension_health_global() -> Option<std::path::PathBuf> {
                 .map(|home| std::path::PathBuf::from(home).join(".pm-cli"))
         })
 }
-/// Certifies canonical calendar-version triples up to the locked oracle contract.
-fn compatible_minimum(value: &Value) -> bool {
-    let Some(value) = value.as_str() else {
-        return false;
-    };
-    let parts: Option<Vec<u64>> = value
-        .split('.')
-        .map(|part| {
-            part.parse()
-                .ok()
-                .filter(|number: &u64| number.to_string() == part)
-        })
-        .collect();
-    parts.is_some_and(|parts| parts.len() == 3 && parts.as_slice() <= [2026, 10, 14].as_slice())
-}
-
-/// Validates the supported static fields using the published manifest parser domains.
-fn static_manifest_valid(manifest: &Value) -> bool {
-    ["name", "version", "entry"].iter().all(|key| {
-        manifest[key]
-            .as_str()
-            .is_some_and(|value| !value.trim().is_empty())
-    }) && manifest
-        .get("priority")
-        .filter(|value| !value.is_null())
-        .is_none_or(|value| value.as_f64().is_some_and(|value| value.fract() == 0.0))
-        && manifest
-            .get("capabilities")
-            .filter(|value| !value.is_null())
-            .is_none_or(|value| {
-                value
-                    .as_array()
-                    .is_some_and(|values| values.iter().all(Value::is_string))
-            })
-}
-
-/// Reads bounded static extension diagnostics without executing code or certifying unknown version ranges.
-fn extension_health(
-    workspace: &Workspace,
-    settings: &Value,
-    global: Option<std::path::PathBuf>,
-) -> Result<Option<Value>, PmRustError> {
-    let roots = global
-        .into_iter()
-        .chain(std::iter::once(workspace.pm_root().to_path_buf()));
-    let mut packages = Vec::new();
-    for root in roots {
-        for entry in std::fs::read_dir(root.join("extensions"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = entry.path();
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let manifest = std::fs::read(path.join("manifest.json"))
-                .ok()
-                .and_then(|bytes| crate::strict_json::from_slice::<Value>(&bytes).ok())
-                .unwrap_or(Value::Null);
-            let configured = ["enabled", "disabled"].iter().any(|key| {
-                settings["extensions"][key]
-                    .as_array()
-                    .is_some_and(|values| !values.is_empty())
-            }) || settings["extensions"].as_object().is_some_and(|fields| {
-                fields.keys().any(|key| {
-                    !(matches!(key.as_str(), "enabled" | "disabled")
-                        || key == "policy"
-                            && fields[key]["mode"] == "off"
-                            && fields[key]["trust_mode"] == "off")
-                })
-            });
-            let rich = manifest.as_object().is_some_and(|fields| {
-                fields.keys().any(|key| {
-                    !matches!(
-                        key.as_str(),
-                        "name"
-                            | "version"
-                            | "entry"
-                            | "description"
-                            | "author"
-                            | "priority"
-                            | "pm_min_version"
-                            | "capabilities"
-                    )
-                })
-            });
-            let version_boundary = manifest
-                .get("pm_min_version")
-                .filter(|value| !value.is_null())
-                .is_some_and(|version| !compatible_minimum(version));
-            if configured || rich || version_boundary {
-                return Err(crate::collections::refusal(
-                    "Native context cannot certify configured extension policy or nonminimal manifests; use --no-extension-health or the published pm CLI.",
-                    2,
-                    json!({"code":"unsupported_native_context"}),
-                ));
-            }
-            let valid = static_manifest_valid(&manifest);
-            let name = if valid {
-                text(&manifest, "name").trim().to_owned()
-            } else {
-                entry.file_name().to_string_lossy().into_owned()
-            };
-            let ready = valid
-                && std::fs::canonicalize(path.join(text(&manifest, "entry").trim()))
-                    .ok()
-                    .zip(std::fs::canonicalize(&path).ok())
-                    .is_some_and(|(entry, root)| entry.starts_with(root));
-            packages.push(json!({"name":name,"status":if ready{"ok"}else{"degraded"}}));
-        }
-    }
-    packages.sort_by(|a, b| crate::collation::compare(text(a, "name"), text(b, "name")));
-    if packages.is_empty() {
-        return Ok(None);
-    }
-    let degraded = packages
-        .iter()
-        .filter(|package| package["status"] == "degraded")
-        .count();
-    let mut result = json!({"total":packages.len(),"ok":packages.len()-degraded,"degraded":degraded,"packages":packages.iter().take(20).collect::<Vec<_>>()});
-    if packages.len() > 20 {
-        result["truncated"] = json!(true);
-    }
-    Ok(Some(result))
-}
 /// Removes or folds identical tags across every emitted focus collection.
 fn project_tags(result: &mut Value, omit: bool) {
     const GROUPS: [&str; 5] = [
@@ -1148,14 +1024,13 @@ fn context_history<'a>(
     use crate::mutation::claim_activity;
     let threshold = claim_activity::context_threshold(settings);
     let now = claim_activity::epoch_millis(now);
-    let progress = lifecycle.activity_progress_status();
     let mut recent = Vec::new();
     let mut unowned = 0;
     let mut idle = 0;
     for item in items {
         let id = text(item, "id");
         let status = text(item, "status");
-        let advisory = lifecycle.canonical(status) == progress;
+        let advisory = lifecycle.context_progress(status);
         let history = if lifecycle.terminal(status) {
             if !advisory {
                 continue;
@@ -1651,16 +1526,15 @@ impl Workspace {
             .iter()
             .chain(&low)
             .chain(&fallback)
-            .filter(|item| lifecycle.matches(text(item, "status"), "in_progress"))
+            .filter(|item| lifecycle.context_progress(text(item, "status")))
             .count();
-        let all_active = items
+        let all_active = corpus
             .iter()
             .filter(|item| lifecycle.role(text(item, "status"), "active"))
             .count();
-        let all_progress = items
+        let all_progress = corpus
             .iter()
-            .filter(|item| lifecycle.role(text(item, "status"), "active"))
-            .filter(|item| lifecycle.matches(text(item, "status"), "in_progress"))
+            .filter(|item| lifecycle.context_progress(text(item, "status")))
             .count();
         let mut summary: serde_json::Map<String, Value> = [
             ("returned_focus", json!({"active_items":high.len()+low.len()+fallback.len(),"in_progress":in_progress,"open":high.len()+low.len()+fallback.len()-in_progress,"blocked":high.iter().chain(&low).chain(&fallback).filter(|row|row["blocked"]==true).count()})),
@@ -1670,7 +1544,7 @@ impl Workspace {
             ("agenda_events", json!(events.len())),
             ("scope", json!("matching_items")),
             ("active_items", json!(all_active)),
-            ("open", json!(all_active - all_progress)),
+            ("open", json!(corpus.iter().filter(|item| lifecycle.role(text(item, "status"), "active") && !lifecycle.context_progress(text(item, "status"))).count())),
             ("in_progress", json!(all_progress)),
         ].into_iter().map(|(key, value)| (key.to_owned(), value)).collect();
         for (field, count) in [
@@ -1714,7 +1588,7 @@ impl Workspace {
                 .into_iter()
                 .flatten()
                 .map(|row| {
-                    let progress = lifecycle.matches(text(row, "status"), "in_progress");
+                    let progress = lifecycle.context_progress(text(row, "status"));
                     needs_states |= progress != (row["status"] == "in_progress");
                     match (progress, row["blocked"] == true) {
                         (true, true) => 'I',

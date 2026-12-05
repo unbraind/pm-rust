@@ -6,9 +6,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { exactState } from './crash-oracle.mts';
-import { CrashRefusal, replayCrashFailure, runCrashCorpus } from './crash-harness.mts';
+import { CRASH_ORACLE_VERSION, CrashRefusal, replayCrashFailure, runCrashCorpus } from './crash-harness.mts';
 import { boundaryCount, execute, killedAtBoundary } from './crash-process.mts';
 import { fingerprint, materialize, preservesHistory, sameBytes, snapshot } from './crash-storage.mts';
+
+/** Installation advice must name the exact oracle under test. */
+const expectedOracleRemedy = `Run just oracle-install to install the locked pm-cli ${CRASH_ORACLE_VERSION} oracle.`;
 
 /** Own and clean a real plain-directory tracker fixture. */
 function temporary(callback: (root: string) => void): void {
@@ -115,7 +118,7 @@ test('oracle metadata failures retain the typed SDK refusal and remedy', { skip:
     const artifacts = join(root, 'evidence');
     assert.throws(() => runCrashCorpus({ native: 'unused', source, artifacts, oracle }),
       (error: unknown) => error instanceof CrashRefusal && error.code === 'oracle_version' &&
-        error.remedy === 'Run just oracle-install to install the locked pm-cli 2026.11.18 oracle.', entry.name);
+        error.remedy === expectedOracleRemedy, entry.name);
     assert.equal(existsSync(artifacts), false);
     assert.deepEqual(readdirSync(source), ['sentinel']);
     assert.equal(readFileSync(join(source, 'sentinel'), 'utf8'), 'unchanged');
@@ -136,8 +139,8 @@ test('oracle metadata CLI refusals expose the remedy without leaking inputs', { 
       assert.equal(result.stderr, '');
       assert.doesNotMatch(result.stdout, /sensitive-sentinel|private-sentinel|io_error/);
       if (json) assert.deepEqual(JSON.parse(result.stdout), { ok: false, code: 'oracle_version',
-        remedy: 'Run just oracle-install to install the locked pm-cli 2026.11.18 oracle.' });
-      else assert.equal(result.stdout, 'ok: false\ncode: "oracle_version"\nremedy: "Run just oracle-install to install the locked pm-cli 2026.11.18 oracle."\n');
+        remedy: expectedOracleRemedy });
+      else assert.equal(result.stdout, `ok: false\ncode: "oracle_version"\nremedy: "${expectedOracleRemedy}"\n`);
     }
   }
   assert.equal(existsSync(join(root, 'evidence')), false);

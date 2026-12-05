@@ -113,13 +113,13 @@ pub(crate) fn collection_bytes(bytes: &[u8]) -> String {
 /// Validates an output continuation against the complete requested row collection.
 #[cfg(test)]
 pub(crate) fn output(raw: &str, rows: &Value, snapshot: &str) -> Result<Value, PmRustError> {
-    output_command(raw, rows, snapshot, "list")
+    output_command(raw, rows.as_array().map_or(0, Vec::len), snapshot, "list")
 }
 
 /// Validates a snapshot continuation for its owning read command.
 pub(crate) fn output_command(
     raw: &str,
-    rows: &Value,
+    length: usize,
     snapshot: &str,
     command: &str,
 ) -> Result<Value, PmRustError> {
@@ -176,7 +176,6 @@ pub(crate) fn output_command(
             ),
         ));
     }
-    let length = rows.as_array().map_or(0, Vec::len);
     if cursor["p"] != "items"
         || cursor["n"] != length
         || cursor["o"].as_u64().unwrap_or_default() > length as u64

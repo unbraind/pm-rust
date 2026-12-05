@@ -530,12 +530,16 @@ fn round12_alias_progress_buckets_match_published() -> Result<(), Box<dyn std::e
                 .arg(&driver)
                 .args(&args)
                 .current_dir(directory.path())
+                .env("HOME", directory.path().join("home"))
+                .env("USERPROFILE", directory.path().join("home"))
                 .env_remove("PM_PATH")
                 .output()?;
             let actual = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                 .args(&args)
                 .args(["--timestamp", CLOCK])
                 .current_dir(directory.path())
+                .env("HOME", directory.path().join("home"))
+                .env("USERPROFILE", directory.path().join("home"))
                 .env_remove("PM_PATH")
                 .output()?;
             assert_eq!(
@@ -555,7 +559,7 @@ fn round12_alias_progress_buckets_match_published() -> Result<(), Box<dyn std::e
             if args[0] == "context" {
                 assert_eq!(
                     value["summary"]["in_progress"],
-                    usize::from(progress == "in_progress")
+                    usize::from(progress != "removed")
                 );
             }
         }

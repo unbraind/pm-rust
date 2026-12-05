@@ -281,7 +281,7 @@ fn context_non_active_progress_matches_oracle() -> TestResult {
             if args.contains(&"--json") && !args.contains(&"--token-budget") {
                 let result: Value = serde_json::from_slice(&expected.stdout)?;
                 assert_eq!(result["summary"]["open"], active_count);
-                assert_eq!(result["summary"]["in_progress"], 0);
+                assert_eq!(result["summary"]["in_progress"], 2);
                 assert_eq!(result["summary"]["in_progress_unowned"], 2);
             }
             compare(&expected, &native(root.path(), &args)?, &args);
@@ -1067,6 +1067,34 @@ fn context_static_extension_contract() -> TestResult {
         &oracle(&driver, root.path(), &args)?,
         &native(root.path(), &args)?,
         &args,
+    );
+    // A project copy shadows global; a matching offline observation applies
+    // only to its own installed revision and never triggers a network check.
+    let project = root.path().join(".agents/pm");
+    let global = root.path().join("synthetic-home/.pm-cli/extensions/copy");
+    fs::create_dir_all(&global)?;
+    fs::write(global.join("entry.mjs"), "export function register() {}")?;
+    fs::write(global.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
+    fs::create_dir_all(project.join("runtime"))?;
+    let state = json!({"version":1,"entries":[{"directory":"fixture-extension","name":"fixture-extension","scope":"project",
+        "manifest_version":"1.0.0","manifest_entry":"entry.mjs","capabilities":[],"installed_at":CLOCK,"updated_at":CLOCK,
+        "source":{"kind":"npm","input":"npm:fixture-extension","location":"fixture-extension","package":"fixture-extension","version":"1.0.0"}}]});
+    fs::write(
+        project.join("extensions/.managed-extensions.json"),
+        state.to_string(),
+    )?;
+    let observation = json!({"version":1,"observations":[{"name":"fixture-extension","installed_version":"1.0.0","installed_updated_at":CLOCK,"remote_version":"1.1.0","update_available":true,"checked_at":CLOCK}]});
+    fs::write(
+        project.join("runtime/extension-update-observations.json"),
+        observation.to_string(),
+    )?;
+    let expected = oracle(&driver, root.path(), &args)?;
+    compare(&expected, &native(root.path(), &args)?, &args);
+    let response: Value = serde_json::from_slice(&expected.stdout)?;
+    assert_eq!(response["extension_health"]["updates_available"], 1);
+    assert_eq!(
+        response["extension_health"]["packages"][0]["shadowed_by"],
+        "project"
     );
     manifest["contributions"] = json!({});
     fs::write(path.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
@@ -1995,7 +2023,7 @@ fn assert_record_hash_refusal(output: &Output, entry: usize) -> TestResult {
     Ok(())
 }
 
-/// Legacy native digests survive a new edit, and new digests match published 2026.11.18.
+/// Legacy native digests survive a new edit, and new digests match the pinned published contract.
 #[test]
 fn history_verifies_legacy_native_integers_and_appends_oracle_hashes() -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("history integer epochs") else {

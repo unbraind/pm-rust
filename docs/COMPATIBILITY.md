@@ -1,7 +1,7 @@
 # Compatibility contract
 
 The current `pm-rust` slice is a native read-and-mutate compatibility
-implementation for the published `pm` 2026.10.9 workspace format. Read flag boundaries and remaining
+implementation for the published `pm` 2026.12.5 workspace format. Read flag boundaries and remaining
 command gaps are enumerated in [the parity matrix](CLI_PARITY_2026_10_2.md).
 
 ## Supported
@@ -76,7 +76,15 @@ TOON v4.1 distinguishes the encoder's numeric-like grammar from numeric decoding
 `05` remains a quoted string even though the decoder also accepts it unquoted
 as a string; `0.` is unquoted and stays a string. The previous decoder probe
 depended on 0.5's lenient number parsing and is unsuitable for 0.6.1. Strict
-document decoding remains enforced. The live 2026.10.9 oracle compares complete
+document decoding remains enforced. The live 2026.12.5 oracle compares complete
 item and history bytes for scalar fields, tag arrays and tabular comment cells;
 the original golden list envelopes and mutation fixtures remain unchanged.
 See [the upgrade and candidate assessment](TOON_UPGRADE_2026_10_9.md).
+
+## Published CLI oracle
+
+The differential, benchmark, and crash harnesses use the exact published
+`@unbrained/pm-cli@2026.12.5` package. The bounded Linux comparison covers
+claim evidence and release after close, scoped refusal guidance, workflow
+progress and static extension health, and list continuation replay. The
+historical matrix and platform reports above retain their original dates.

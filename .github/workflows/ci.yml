@@ -3,6 +3,7 @@ name: CI
   pull_request: null
   workflow_dispatch: null
 env:
+  PM_TELEMETRY_DISABLED: '1'
   PM_SENTRY_DISABLED: '1'
   PM_TELEMETRY_SOURCE_CONTEXT: test
   CARGO_BUILD_JOBS: '2'

@@ -460,6 +460,42 @@ fn workspace_restored(history_path: &Path, claimed_at: i64) -> bool {
     })
 }
 
+/// A later release is scoped to the caller's ended claim only with complete replay evidence.
+pub(super) fn ended_by_close(path: &Path, caller: &str) -> bool {
+    let Some(entries) = read_history(path, |entry| record_fields(entry).is_some()) else {
+        return false;
+    };
+    let mut document = json!({"metadata": {}, "body": ""});
+    let mut held = false;
+    let mut ended = false;
+    for entry in entries {
+        if entry["patch"]
+            .as_array()
+            .is_none_or(|rows| rows.iter().any(|row| !row["op"].is_string()))
+            || crate::orientation::apply_patch(&mut document, &entry["patch"]).is_none()
+        {
+            return false;
+        }
+        let metadata = &document["metadata"];
+        let assignee =
+            crate::history::trim_evidence_line(metadata["assignee"].as_str().unwrap_or_default());
+        let principal = crate::history::trim_evidence_line(
+            metadata["claim_principal"].as_str().unwrap_or_default(),
+        );
+        let now_held = !assignee.is_empty()
+            && (if principal.is_empty() {
+                assignee
+            } else {
+                principal
+            }) == caller;
+        if held != now_held {
+            ended = held && entry["op"] == "close";
+            held = now_held;
+        }
+    }
+    ended
+}
+
 /// Builds claim provenance and activity without writing to the item or history.
 pub(super) fn evidence(
     history_path: &Path,
@@ -509,12 +545,20 @@ pub(super) fn evidence(
     if let Some(reason) = reason {
         activity["unproven_activity"] = json!(reason);
     }
+    let stale = judgeable && idle.is_some_and(|hours| hours >= threshold);
+    activity["state"] = json!(if !judgeable {
+        "unknown"
+    } else if stale {
+        "stale"
+    } else {
+        "active"
+    });
     activity["claim_age_hours"] = json!(claimed.map(elapsed));
     activity["idle_hours"] = json!(idle);
     activity["stale_policy"] = json!({
         "setting":"mutation_guard.stale_in_progress_hours",
         "threshold_hours":threshold,
-        "stale":judgeable && idle.is_some_and(|hours| hours >= threshold),
+        "stale":stale,
         "eligible_at":eligible
     });
     json!({"claimed_by":assignee,"claimed_at":since,"claim_source":source,"claim_activity":activity})

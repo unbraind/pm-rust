@@ -4718,15 +4718,12 @@ fn closure_completion_and_quote_boundaries() -> Result<(), Box<dyn std::error::E
         "$value",
         "`value`",
     ] {
-        let rendered = quote_command_arg(value);
-        if matches!(value, "plain" | "_./:@=-") || (cfg!(windows) && value == "slash\\") {
-            assert_eq!(rendered, value);
-        } else {
-            assert!(rendered.starts_with('"') && rendered.ends_with('"'));
-        }
+        let rendered = crate::quote_command_arg(value);
+        let args = crate::parse_command_args(&rendered).ok_or("quoted token")?;
+        assert_eq!(args, [value]);
     }
     #[cfg(not(windows))]
-    assert_eq!(quote_command_arg("$`\\\""), "\"\\$\\`\\\\\\\"\"");
+    assert_eq!(crate::quote_command_arg("$`\\\""), "\"\\$\\`\\\\\\\"\"");
     Ok(())
 }
 
@@ -5648,7 +5645,7 @@ fn closure_sdk_fields_and_evidence_modes() -> Result<(), Box<dyn std::error::Err
                     "missing": ["--resolution", "--expected-result", "--actual-result"],
                     "suggested_command": format!(
                         "pm --pm-path {} update sample-unit --resolution \"<value>\" --expected-result \"<value>\" --actual-result \"<value>\"",
-                        quote_command_arg(&pm_root.to_string_lossy())
+                        crate::quote_command_arg(&pm_root.to_string_lossy())
                     ),
                     "suggested_command_args": [
                         "--pm-path", pm_root.to_string_lossy().as_ref(),

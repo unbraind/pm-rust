@@ -1242,3 +1242,38 @@ fn claim_activity_matches_the_millisecond_threshold() -> TestResult {
         &[evidence],
     )
 }
+
+/// Only a complete, replayable stream proves that close ended this principal's latest claim.
+#[test]
+fn close_scoped_release_requires_positive_replay_evidence() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("item.jsonl");
+    let row = |op, patch| json!({"op":op,"ts":CLAIMED,"patch":patch}).to_string();
+    let claim = row(
+        "claim",
+        json!([{"op":"add","path":"/metadata/assignee","value":"alpha"},{"op":"add","path":"/metadata/claim_principal","value":"session-a"}]),
+    );
+    let close = row(
+        "close",
+        json!([{"op":"remove","path":"/metadata/assignee"},{"op":"remove","path":"/metadata/claim_principal"}]),
+    );
+    let other = row(
+        "claim",
+        json!([{"op":"add","path":"/metadata/assignee","value":"beta"}]),
+    );
+    let prefix = format!("{claim}\n{close}\n{other}\n");
+    fs::write(&path, &prefix)?;
+    assert!(super::ended_by_close(&path, "session-a"));
+    assert!(!super::ended_by_close(&path, "alpha"));
+    for suffix in [
+        claim,
+        row("update", json!([{"op":"remove","path":"/absent"}])),
+        row("update", json!([{"path":"/metadata/assignee"}])),
+        "null".to_owned(),
+        "{".to_owned(),
+    ] {
+        fs::write(&path, format!("{prefix}{suffix}\n"))?;
+        assert!(!super::ended_by_close(&path, "session-a"));
+    }
+    Ok(())
+}

@@ -222,6 +222,57 @@ fn native_command(root: &Path, args: &[&str]) -> Command {
     command
 }
 
+/// A release from a claim ended by close cannot clear or pause its replacement.
+#[test]
+fn release_after_close_preserves_replacement_holder() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(fixture) = Fixture::new("strict")? else {
+        return Ok(());
+    };
+    for args in [
+        vec!["claim", "sample-own", "--author", "alpha", "--json"],
+        vec![
+            "close",
+            "sample-own",
+            "Done",
+            "--validate-close",
+            "warn",
+            "--author",
+            "alpha",
+            "--json",
+        ],
+        vec![
+            "claim",
+            "sample-own",
+            "--force",
+            "--author",
+            "beta",
+            "--json",
+        ],
+    ] {
+        assert_eq!(fixture.step_with_exit(&args)?, Some(0));
+    }
+    let durable = || -> Result<_, Box<dyn std::error::Error>> {
+        let mut snapshots = fixture.snapshots()?;
+        for snapshot in &mut snapshots {
+            snapshot.remove(Path::new("runtime/session.json"));
+        }
+        Ok(snapshots)
+    };
+    let before = durable()?;
+    for (flags, code) in [
+        (vec![], 0),
+        (vec!["--force"], 0),
+        (vec!["--pause", "--force"], 4),
+    ] {
+        let mut args = vec!["release", "sample-own"];
+        args.extend(flags);
+        args.extend(["--author", "alpha", "--json"]);
+        assert_eq!(fixture.step_with_exit(&args)?, Some(code));
+        assert_eq!(durable()?, before);
+    }
+    Ok(())
+}
+
 #[test]
 fn claim_release_sequences_match_published_bytes_and_envelopes()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2902,7 +2953,10 @@ fn credential_author_sources_refuse_without_writes() -> Result<(), Box<dyn std::
         }
         if args.contains(&"--json") {
             let refusal: serde_json::Value = serde_json::from_slice(&actual.stderr)?;
+            let published: serde_json::Value = serde_json::from_slice(&expected.stderr)?;
             assert_eq!(refusal["code"], "invalid_argument_value");
+            assert_eq!(refusal["required"], published["required"]);
+            assert_eq!(refusal["next_steps"], published["next_steps"]);
         }
         assert_eq!(fixture.snapshots()?, before);
         fixture.compare_bytes()?;
@@ -2916,7 +2970,13 @@ fn credential_author_sources_refuse_without_writes() -> Result<(), Box<dyn std::
     let stderr = String::from_utf8(actual.stderr)?;
     assert!(!stderr.contains("synthetic-secret"));
     let refusal: serde_json::Value = serde_json::from_str(&stderr)?;
+    let published = published_command(&fixture.driver, fixture.node.path(), &args)
+        .env("PM_AUTHOR", credential)
+        .output()?;
+    let published: serde_json::Value = serde_json::from_slice(&published.stderr)?;
     assert_eq!(refusal["refusal"]["surface"], "claim");
+    assert_eq!(refusal["required"], published["required"]);
+    assert_eq!(refusal["next_steps"], published["next_steps"]);
     assert_eq!(fixture.snapshots()?, before);
     fixture.compare_bytes()
 }

@@ -12,6 +12,14 @@ fn round15_command_argument_round_trip() {
             .chain(args)
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        let expected = if cfg!(windows) {
+            expected
+                .into_iter()
+                .map(|token| token.replace('\n', " "))
+                .collect()
+        } else {
+            expected
+        };
         assert_eq!(parse_command_args(&command), Some(expected));
     }
     assert_eq!(
@@ -111,5 +119,39 @@ fn windows_recovery_rejects_unquoted_command_operators() {
             parse_recovery_command(&quoted),
             Some(["pm", "get", operator].map(str::to_owned).to_vec())
         );
+    }
+}
+
+/// All selectable dialects preserve literal token boundaries; cmd folds line breaks.
+#[test]
+fn shell_dialect_literal_arguments() {
+    for shell in [Dialect::Cmd, Dialect::PowerShell, Dialect::Posix] {
+        for value in [
+            "ordinary",
+            "@scope/package",
+            "--",
+            "=left",
+            "line\r\nbreak",
+            "tail\\",
+            "two words",
+            "a%b",
+            "a%&b",
+            "x\"y",
+            "We’re here!",
+            "tick's",
+            "",
+        ] {
+            let rendered = shell.quote(value);
+            let expected = if shell == Dialect::Cmd {
+                value.replace("\r\n", " ")
+            } else {
+                value.to_owned()
+            };
+            assert_eq!(
+                parse_for_shell(&rendered, true, shell),
+                Some(vec![expected]),
+                "{rendered}"
+            );
+        }
     }
 }

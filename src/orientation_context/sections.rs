@@ -258,8 +258,7 @@ fn hierarchy(
             .iter()
             .filter(|item| {
                 !lifecycle.matches(text(item, "status"), "closed")
-                    && (blocked.is_some()
-                        || !lifecycle.matches(text(item, "status"), "in_progress"))
+                    && (blocked.is_some() || !lifecycle.context_progress(text(item, "status")))
                     && is_blocked(item)
             })
             .count();
@@ -267,7 +266,7 @@ fn hierarchy(
             .iter()
             .filter(|item| {
                 (blocked.is_none() || !is_blocked(item))
-                    && lifecycle.matches(text(item, "status"), "in_progress")
+                    && lifecycle.context_progress(text(item, "status"))
             })
             .count();
         let open = descendants
@@ -275,7 +274,7 @@ fn hierarchy(
             .filter(|item| {
                 !is_blocked(item)
                     && lifecycle.role(text(item, "status"), "active")
-                    && !lifecycle.matches(text(item, "status"), "in_progress")
+                    && !lifecycle.context_progress(text(item, "status"))
             })
             .count();
         if blocked.is_some() {
@@ -365,7 +364,7 @@ pub(super) fn build(
                     for key in keys {
                         let index = groups.iter().position(|(existing,_,_)| *existing == key).unwrap_or_else(|| { groups.push((key,BTreeSet::new(),0)); groups.len()-1 });
                         groups[index].1.insert(text(item,"id").to_owned());
-                        groups[index].2 += usize::from(lifecycle.matches(text(item,"status"),"in_progress"));
+                        groups[index].2 += usize::from(lifecycle.context_progress(text(item,"status")));
                     }
                 }
                 groups.sort_by(|a,b|b.1.len().cmp(&a.1.len()));
