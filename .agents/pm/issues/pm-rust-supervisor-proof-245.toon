@@ -6,12 +6,14 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-rust#245"
 created_at: "2026-12-05T05:28:07.625Z"
-updated_at: "2026-12-05T05:31:53.144Z"
+updated_at: "2026-12-05T05:37:45.518Z"
 author: codex-sol
-comments[3]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2026-12-05T05:28:11.492Z",codex-sol,"Scope: test precision only. Prove each updated assertion rejects its own local regression before restoring the fixture and running the focused harness gates."
   "2026-12-05T05:31:49.840Z",codex-sol,"Revert proof 1: a marker-only predicate reproduced the timeout bug. The filtered a late close record test exited 1 on timed-out plus marker 1 (true instead of false). Revert proof 2: making caller loss an immediate hard stop in watchdog grace made the filtered accepted completion keeps test exit 1. Its socket observer recorded close at fake tick 10, before the grace boundary at tick 30. Both mutations were removed."
   "2026-12-05T05:31:50.867Z",codex-sol,"Restored linked gates passed: 31 tests, zero skipped or failed, harness tsc and scripts ESLint. No production source changed. npm reported advisories during installation of the unchanged development dependencies; Node harness dependency review is tracked in pm-rust-node-tooling-audit."
+  "2026-12-05T05:35:14.604Z",codex-sol,"Review follow-up on the first pushed head: require a descendant liveness round trip at the pre-grace tick and confirm the supervisor is stopped before forwarding completion. Keep the independent close timestamp and both revert proofs."
+  "2026-12-05T05:37:43.785Z",codex-sol,"Review follow-up proofs: a witness-only exit before the last pre-grace liveness probe failed that probe even though the watchdog acknowledged its own tick. Forwarding finish without holding it failed the fixture order assertion. The original timed-out marker-only and early group kill mutations still failed their intended assertions. After restoration all 31 tests, harness tsc and scripts ESLint passed."
 files[1]{path,scope}:
   scripts/native-adapter-proof-process.test.mts,project
 tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

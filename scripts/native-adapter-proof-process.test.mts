@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { ChildProcess, spawn } from 'node:child_process';
+import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { collectProof, monitorProofWatchdog, signalProof, spawnProof, watchProof } from './native-adapter-proof-process.mts';
 
@@ -614,29 +615,29 @@ test('hard stop cleans the proof tree with the caller stalled at deadline', {
   }
 });
 
-/** Run the fixture's stop before forwarding the watchdog's completion request. */
-function beforeFinish(commands: NodeJS.WritableStream, stop: () => void): void {
+/** Hold the automatic completion request until the fixture explicitly forwards it. */
+function holdFinish(commands: NodeJS.WritableStream): () => void {
   const write = commands.write;
-  commands.write = (...args: unknown[]) => {
-    if (args[0] === '"finish"\n') stop();
-    return Reflect.apply(write, commands, args);
-  };
+  commands.write = (...args: unknown[]) => args[0] === '"finish"\n' || Reflect.apply(write, commands, args);
+  return () => { Reflect.apply(write, commands, ['"finish"\n']); };
 }
 
-test('the grace fixture stops the supervisor before forwarding finish', () => {
+test('the grace fixture holds finish until explicitly forwarded', () => {
   const commands = new PassThrough();
   const events: string[] = [];
   commands.on('data', chunk => events.push(String(chunk).trim()));
-  beforeFinish(commands, () => events.push('stop'));
+  const forwardFinish = holdFinish(commands);
   commands.write('"SIGINT"\n');
   commands.write('"finish"\n');
-  assert.deepEqual(events, ['"SIGINT"', 'stop', '"finish"']);
+  assert.deepEqual(events, ['"SIGINT"']);
+  forwardFinish();
+  assert.deepEqual(events, ['"SIGINT"', '"finish"']);
 });
 
-/** Poll for the descendant's TERM receipt until a single bounded deadline. */
-async function waitForTerm(observed: () => string, timeoutMs: number): Promise<boolean> {
+/** Poll for a fixture receipt until a single bounded deadline. */
+async function waitForReceipt(observed: () => boolean | Promise<boolean>, timeoutMs: number): Promise<boolean> {
   const deadline = performance.now() + timeoutMs;
-  while (!observed().includes('term')) {
+  while (!await observed()) {
     if (performance.now() >= deadline) return false;
     await delay(20);
   }
@@ -647,7 +648,7 @@ test('the grace fixture stops polling when the TERM receipt is missing', async (
   let samples = 0;
   let released = false;
   try {
-    assert.equal(await waitForTerm(() => { samples++; return released ? 'term' : ''; }, 25), false);
+    assert.equal(await waitForReceipt(() => { samples++; return released; }, 25), false);
     const atTimeout = samples;
     await delay(40);
     assert.equal(samples, atTimeout, 'TERM polling must stop at its timeout');
@@ -709,7 +710,10 @@ test('accepted completion keeps the grace SIGKILL after the supervisor dies', {
     const clockConnected = new Promise<Socket>(resolve => clockServer.once('connection', resolve));
     const witness = `const socket = require('node:net').connect(${JSON.stringify(socketPath)});
       process.on('SIGTERM', () => socket.write('term'));
-      socket.on('data', () => process.exit(0));
+      socket.on('data', chunk => {
+        if (String(chunk) === '?') socket.write('+');
+        else process.exit(0);
+      });
       setTimeout(() => socket.end('expired'), 8000);`;
     // Exit only when released, after the caller can stop the supervisor between
     // completion acceptance and the supervisor's own exit.
@@ -751,20 +755,27 @@ test('accepted completion keeps the grace SIGKILL after the supervisor dies', {
     witnessSocket.setEncoding('utf8').on('data', (chunk: string) => { observed += chunk; });
     // Measure the socket close on its own event, independently of supervisor exit.
     const descendantClosed = new Promise<number>(resolve => witnessConnection.once('close', () => resolve(now)));
-    const stopped = new Promise<boolean>(resolve => {
-      beforeFinish(commands, () => resolve(proof.kill('SIGSTOP')));
-      proof.once('close', () => resolve(false));
-    });
+    const forwardFinish = holdFinish(commands);
+    const finished = once(proof, 'message', { signal: AbortSignal.timeout(4000) });
     const timeoutMs = 10;
     const graceMs = 20;
     const earliestClose = timeoutMs + graceMs;
     commands.write(JSON.stringify({ timeoutMs, graceMs }) + '\n');
     writeFileSync(join(root, 'release'), '');
-    assert.equal(await stopped, true, 'supervisor must still be alive when completion is accepted');
+    assert.equal((await finished)[0], 'finished');
+    assert.ok(proof.pid);
+    assert.ok(proof.kill('SIGSTOP'));
+    const inspect = promisify(execFile);
+    const stopped = await waitForReceipt(async () => {
+      const { stdout } = await inspect('ps', ['-o', 'stat=', '-p', String(proof.pid)], { timeout: 1000 });
+      return stdout.trimStart().startsWith('T');
+    }, 2500);
+    assert.ok(stopped, 'supervisor must be stopped before forwarding completion');
+    forwardFinish();
     assert.equal(await nextReceipt(), 'finish');
     advance(timeoutMs);
     assert.equal(await nextReceipt(), 'tick');
-    const termed = await waitForTerm(() => observed, 2500);
+    const termed = await waitForReceipt(() => observed === 'term', 2500);
     assert.equal(termed, true, 'deadline must SIGTERM the descendant while the supervisor is stopped');
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);
@@ -776,13 +787,21 @@ test('accepted completion keeps the grace SIGKILL after the supervisor dies', {
     // acknowledge it. Leave the clock there so a queued close stays early.
     if (await nextReceipt() === 'disconnect') {
       advance(earliestClose - 1);
-      if (await nextReceipt() === 'tick') advance(earliestClose);
+      if (await nextReceipt() === 'tick') {
+        // A live response, not a snapshot of socket.destroyed, keeps a queued
+        // close from being mistaken for a close that happened at the boundary.
+        const reply = once(witnessConnection, 'data').then(([chunk]) => chunk === '+');
+        witnessConnection.write('?', () => {});
+        const alive = await Promise.race([reply, descendantClosed.then(() => false), delay(2200).then(() => false)]);
+        assert.ok(alive, 'descendant must answer a liveness probe before grace ends');
+        advance(earliestClose);
+      }
     }
     const closedAt = await Promise.race([descendantClosed, delay(2200).then(() => undefined)]);
     assert.ok(closedAt !== undefined, 'the grace SIGKILL must still reap a TERM-resistant descendant');
     assert.ok(closedAt >= earliestClose,
       `descendant closed at ${closedAt}, before grace ended at ${earliestClose}`);
-    assert.equal(observed, 'term');
+    assert.equal(observed, 'term+');
   } finally {
     witnessSocket?.end('stop');
     stopWatchdog?.();
