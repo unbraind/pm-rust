@@ -188,7 +188,7 @@ test('a signalled command cannot report success even when the runtime ignores it
 
 type WatchdogStep = {
   at: number;
-  event?: 'disconnect' | 'break notice';
+  event?: 'disconnect' | 'disconnect before guard IPC' | 'caller-disconnected' | 'break notice';
   expected: string[] | { exit: number };
 };
 
@@ -212,14 +212,28 @@ if (process.argv[2] === 'supervise') {
   childProcess.spawn = (...args) => {
     const child = spawn(...args);
     if (args[1]?.[1] === 'watchdog') {
+      const emit = child.emit;
+      if (process.env.PROOF_HOLD_GUARD_READY) {
+        child.emit = (event, ...values) =>
+          (event === 'message' && values[0] === 'ready') || emit.call(child, event, ...values);
+      }
       child.on('message', message => {
         if (message === 'armed') process.send(message);
         if (Array.isArray(message)) process.send([...signals.splice(0), ...message]);
       });
       process.on('message', ({ at, event }) => {
         if (event === 'disconnect') process.emit('disconnect');
+        if (event === 'disconnect before guard IPC') {
+          const connected = child.connected;
+          child.connected = false;
+          process.emit('disconnect');
+          child.connected = connected;
+          emit.call(child, 'message', 'ready');
+        }
         child.send({ at });
       });
+    } else if (process.env.PROOF_HOLD_GUARD_READY) {
+      signals.push('work launched');
     }
     return child;
   };
@@ -255,7 +269,11 @@ if (process.argv[2] === 'supervise') {
     : ['--import', pathToFileURL(clock).href, entry, mode];
   const child = spawn(process.execPath, args, {
     detached: true,
-    env: supervised ? { NODE_OPTIONS: `--import=${pathToFileURL(clock).href}`, PROOF_SUPERVISOR_CLOCK: '1' } : {},
+    env: supervised ? {
+      NODE_OPTIONS: `--import=${pathToFileURL(clock).href}`,
+      PROOF_SUPERVISOR_CLOCK: '1',
+      ...(steps.some(({ event }) => event === 'disconnect before guard IPC') ? { PROOF_HOLD_GUARD_READY: '1' } : {}),
+    } : {},
     stdio: supervised ? ['ignore', 'ignore', 'inherit', 'ipc', 'pipe', 'pipe'] : ['pipe', 'pipe', 'inherit', 'ipc'],
   });
   const closed = new Promise<{ exit: number | null }>(resolve => child.once('close', exit => resolve({ exit })));
@@ -289,6 +307,7 @@ if (process.argv[2] === 'supervise') {
         await closedNotice;
       }
       const observed = next();
+      if (event === 'caller-disconnected') child.send(event);
       child.send({ at, event });
       assert.deepEqual(await observed, expected);
     }
@@ -331,6 +350,21 @@ test('caller IPC disconnect keeps watchdog grace after TERM', { skip: process.pl
 
 test('caller IPC disconnect before watchdog expiry kills immediately', { skip: process.platform === 'win32' }, async () => {
   await checkWatchdog([{ at: 9, event: 'disconnect', expected: ['SIGKILL'] }], 'supervise');
+});
+
+test('caller disconnect before guard IPC readiness is forwarded without starting work', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([{ at: 9, event: 'disconnect before guard IPC', expected: ['SIGKILL'] }], 'supervise');
+});
+
+test('caller IPC loss before expiry kills even after accepted completion', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([
+    { at: 9, expected: [] },
+    { at: 9, event: 'caller-disconnected', expected: ['SIGKILL'] },
+  ]);
 });
 
 test('accepted completion disconnects quietly before the watchdog deadline', {

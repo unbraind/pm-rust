@@ -181,11 +181,15 @@ function supervise(command: string, args: string[]): void {
   process.on('SIGTERM', keepAlive);
   const abandon = (): void => { process.kill(0, 'SIGKILL'); };
   const guard = spawn(process.execPath, [supervisor, 'watchdog'], { stdio: [4, 5, 'inherit', 'ipc'] });
-  process.once('disconnect', () => {
-    // The guard owns the deadline and any grace already in progress. If it
-    // cannot start, the supervisor still owns the immediate group cleanup.
+  let callerDisconnected = false;
+  const forwardCallerDisconnect = (): void => {
     if (guard.connected) guard.send('caller-disconnected', () => {});
-    else if (guard.pid === undefined) abandon();
+  };
+  process.once('disconnect', () => {
+    callerDisconnected = true;
+    // Once started, the guard owns the deadline and any grace already in progress.
+    if (guard.pid === undefined) abandon();
+    else forwardCallerDisconnect();
   });
   closeSync(4);
   closeSync(5);
@@ -193,6 +197,11 @@ function supervise(command: string, args: string[]): void {
   let outcome: { status: number | null; signal: NodeJS.Signals | null } | undefined;
   guard.on('message', message => {
     if (message === 'ready') {
+      if (callerDisconnected) {
+        // A disconnect can arrive while the guard IPC channel is starting.
+        forwardCallerDisconnect();
+        return;
+      }
       const work = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
       work.stdout.pipe(process.stdout);
       work.stderr.pipe(process.stderr);
@@ -251,15 +260,15 @@ function watchdog(): void {
   };
   // Disconnect or EOF can arrive before an overdue timer callback. Once the
   // deadline passes, keep the watchdog alive for the full TERM-to-KILL grace.
-  const onCallerGone = (): void => {
+  const onCallerGone = (callerDisconnected = false): void => {
     if (performance.now() >= deadline) expire();
     if (timedOut) return;
-    if (finished) process.exit(0);
+    if (finished && !callerDisconnected) process.exit(0);
     hardStop();
   };
   process.once('disconnect', onCallerGone);
   process.on('message', message => {
-    if (message === 'caller-disconnected') onCallerGone();
+    if (message === 'caller-disconnected') onCallerGone(true);
   });
   const requests = createInterface({ input: process.stdin });
   requests.once('close', onCallerGone);
