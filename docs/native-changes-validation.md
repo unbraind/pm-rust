@@ -72,16 +72,20 @@ It receives termination requests on a private channel and signals its own group.
 It also runs the timeout independently of the caller and supervisor. On a normal
 timeout it sends `SIGTERM` when it observes the deadline, then waits five seconds
 from that signal before sending `SIGKILL`. A failed timeout notice write
-triggers immediate `SIGKILL` before any `SIGTERM`. If the supervisor exits during
-the grace period after completion was accepted, the watchdog stays up until the
-scheduled `SIGKILL`. When the supervisor exits before the deadline after accepted
-completion, the watchdog exits without signals. The supervisor reports
-command status after both diagnostic pipes close. A descendant that keeps a
-pipe open can exhaust the deadline after the command exits successfully.
-The watchdog stays armed until the caller
-accepts completion within the deadline and the supervisor exits. This covers
-descendants that closed both diagnostic pipes and avoids signalling a reused
-group ID. Windows signals the spawned command through its child handle.
+triggers immediate `SIGKILL` before any `SIGTERM`. The watchdog stays up through
+grace even if the caller or supervisor dies. If the watchdog exits unexpectedly
+during grace, the supervisor waits a full grace interval from that exit before
+sending `SIGKILL`.
+
+For a normal close, the caller accepts command completion, waits for the
+supervisor to drain diagnostics, and sends an explicit release on the command
+pipe. The watchdog exits quietly when it accepts that release before the deadline.
+The supervisor then reports the command status. Command-pipe EOF or IPC disconnect
+before release signals caller loss and triggers group cleanup. If the deadline
+has elapsed, cleanup follows the timeout grace. This covers descendants that
+closed both diagnostic pipes and avoids signalling a reused group ID. A descendant
+that keeps a diagnostic pipe open can exhaust the deadline after the command
+exits successfully. Windows signals the spawned command through its child handle.
 
 ```sh
 cargo +1.90.0 test --locked --lib changes::tests -- --test-threads=2
