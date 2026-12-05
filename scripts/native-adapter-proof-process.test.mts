@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { collectProof, signalProof, spawnProof } from './native-adapter-proof-process.mts';
+import { collectProof, monitorProofWatchdog, signalProof, spawnProof, watchProof } from './native-adapter-proof-process.mts';
 
 const proofSignals = {
   SIGINT: true, SIGTERM: true, SIGKILL: true,
@@ -188,7 +188,7 @@ test('a signalled command cannot report success even when the runtime ignores it
 
 type WatchdogStep = {
   at: number;
-  event?: 'disconnect' | 'disconnect before guard IPC' | 'caller-disconnected' | 'break notice';
+  event?: 'disconnect' | 'disconnect before guard IPC' | 'caller-disconnected' | 'break notice' | 'EOF' | 'release';
   expected: string[] | { exit: number };
 };
 
@@ -258,6 +258,7 @@ if (process.argv[2] === 'supervise') {
     const { at, event } = message;
     now = at;
     if (event === 'disconnect') process.emit('disconnect');
+    if (event === 'EOF') process.stdin.emit('end');
     while (timers.length && timers[0].at <= now) timers.shift().run();
     process.send(signals.splice(0));
   });
@@ -278,7 +279,11 @@ if (process.argv[2] === 'supervise') {
   });
   const closed = new Promise<{ exit: number | null }>(resolve => child.once('close', exit => resolve({ exit })));
   const messages = new EventEmitter();
-  child.on('message', message => { if (!supervised || message !== 'finished') messages.emit('reply', message); });
+  child.on('message', message => {
+    if (Array.isArray(message) || message === 'ready' || message === 'finish' || message === 'armed') {
+      messages.emit('reply', message);
+    }
+  });
   /** Exit is itself an observation when completion precedes the deadline. */
   const next = () => Promise.race([closed, once(messages, 'reply', { signal: AbortSignal.timeout(6000) })
     .then(([message]) => message)]);
@@ -307,8 +312,12 @@ if (process.argv[2] === 'supervise') {
         await closedNotice;
       }
       const observed = next();
-      if (event === 'caller-disconnected') child.send(event);
-      child.send({ at, event });
+      if (event === 'release') {
+        commands.write('"release"\n');
+      } else {
+        if (event === 'caller-disconnected') child.send(event);
+        child.send({ at, event });
+      }
       assert.deepEqual(await observed, expected);
     }
   } finally {
@@ -367,10 +376,94 @@ test('caller IPC loss before expiry kills even after accepted completion', {
   ]);
 });
 
-test('accepted completion disconnects quietly before the watchdog deadline', {
+test('release after accepted completion exits quietly before the watchdog deadline', {
   skip: process.platform === 'win32',
 }, async () => {
-  await checkWatchdog([{ at: 9, event: 'disconnect', expected: { exit: 0 } }]);
+  await checkWatchdog([{ at: 9, event: 'release', expected: { exit: 0 } }]);
+});
+
+test('accepted completion still kills on command EOF before the forwarded caller disconnect', {
+  skip: process.platform === 'win32',
+}, async () => {
+  await checkWatchdog([
+    { at: 9, event: 'EOF', expected: ['SIGKILL'] },
+    { at: 9, event: 'caller-disconnected', expected: [] },
+  ]);
+});
+
+function arrivalOrders<T>(events: readonly T[]): T[][] {
+  if (events.length === 0) return [[]];
+  return events.flatMap((first, index) =>
+    arrivalOrders(events.filter((_, position) => position !== index)).map(rest => [first, ...rest]));
+}
+
+test('watchdog cleanup and release hold across every shutdown event order', ({ mock }) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const lossEvents = ['EOF', 'IPC disconnect', 'guard exit', 'deadline'] as const;
+  for (const events of [...arrivalOrders(lossEvents), ...arrivalOrders([...lossEvents, 'release'] as const)]) {
+    const trace = events.join(' → ');
+    let now = 0;
+    let guardAlive = true;
+    let commandOpen = true;
+    let released = false;
+    let descendantAlive = true;
+    let completions = 0;
+    const signals: string[] = [];
+    const signalGroup = (signal: string) => {
+      signals.push(`${signal} at ${now}`);
+      if (signal === 'SIGKILL') descendantAlive = false;
+    };
+    const guard = new ChildProcess();
+    const commands = new PassThrough();
+    const messages: unknown[] = [];
+    guard.on('message', message => messages.push(message));
+    monitorProofWatchdog(guard, () => { completions++; }, () => signalGroup('SIGKILL'));
+    const disconnect = watchProof(commands, {
+      now: () => now,
+      schedule: (callback, ms) => setTimeout(() => { if (guardAlive) callback(); }, ms),
+      signalGroup,
+      notify: () => true,
+      send: message => { guard.emit('message', message); },
+      release: () => { released = true; },
+    });
+    commands.write('{"timeoutMs":10,"graceMs":20}\n"finish"\n');
+    assert.deepEqual(messages, ['ready', 'finish'], trace);
+    // The test drives readable EOF and guard exit independently of IPC delivery.
+    for (const event of events) {
+      switch (event) {
+        case 'EOF':
+          commandOpen = false;
+          if (guardAlive) commands.emit('end');
+          break;
+        case 'IPC disconnect':
+          if (guardAlive) disconnect();
+          break;
+        case 'guard exit':
+          guardAlive = false;
+          // A group SIGKILL also killed the supervisor, so it cannot observe close.
+          if (descendantAlive) guard.emit('close', released ? 0 : 1, null);
+          break;
+        case 'release':
+          if (guardAlive && commandOpen) commands.write('"release"\n');
+          break;
+        case 'deadline':
+          now = 10;
+          mock.timers.tick(10);
+          break;
+      }
+    }
+    const normal = events[0] === 'release';
+    const timedOut = events[0] === 'deadline';
+    now = 29;
+    mock.timers.tick(19);
+    if (timedOut) assert.equal(descendantAlive, true, trace);
+    now = 30;
+    mock.timers.tick(1);
+    assert.deepEqual(signals, normal ? [] : timedOut ? ['SIGTERM at 10', 'SIGKILL at 30'] : ['SIGKILL at 0'], trace);
+    assert.equal(descendantAlive, normal, trace);
+    assert.equal(completions, Number(normal), trace);
+    commands.destroy();
+  }
 });
 
 test('a failed watchdog timeout notice triggers immediate KILL without TERM', {
@@ -549,7 +642,7 @@ test('the grace fixture stops polling when the TERM receipt is missing', async (
   }
 });
 
-test('accepted completion keeps the grace SIGKILL after the supervisor exits', {
+test('accepted completion keeps the grace SIGKILL after the supervisor dies', {
   skip: process.platform === 'win32', timeout: 20000,
 }, async () => {
   const root = mkdtempSync(join(tmpdir(), 'proof-grace-exit-'));
@@ -600,14 +693,9 @@ test('accepted completion keeps the grace SIGKILL after the supervisor exits', {
     assert.equal(termed, true, 'deadline must SIGTERM the descendant while the supervisor is stopped');
     assert.equal(child.exitCode, null);
     assert.equal(child.signalCode, null);
-    assert.equal(child.kill('SIGCONT'), true);
-    const supervisorExit = await Promise.race([
-      once(child, 'exit').then(([code, signal]) => ({ code, signal })),
-      delay(1000).then(() => undefined),
-    ]);
-    assert.deepEqual(supervisorExit, { code: 0, signal: null },
-      'the supervisor must exit during grace after completion was accepted');
-    await delay(400);
+    const supervisorExit = once(child, 'exit', { signal: AbortSignal.timeout(1000) });
+    assert.equal(child.kill('SIGKILL'), true);
+    assert.deepEqual(await supervisorExit, [null, 'SIGKILL']);
     assert.equal(witnessSocket.destroyed, false, 'SIGKILL must wait out the grace period after the supervisor exits');
     assert.equal(observed, 'term');
     const died = await Promise.race([descendantClosed.then(() => true), delay(2200).then(() => false)]);

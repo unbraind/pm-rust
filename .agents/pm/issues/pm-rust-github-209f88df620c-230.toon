@@ -7,13 +7,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#230","github_author:unbraind"
 created_at: "2026-12-03T08:52:52Z"
-updated_at: "2026-12-05T00:45:09.179Z"
+updated_at: "2026-12-05T02:24:27.582Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #230. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #230. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #230. Required fields can be filled after triage.
-comments[8]{created_at,author,text}:
+comments[11]{created_at,author,text}:
   "2026-12-05T00:30:02.517Z",codex-sol,"Reusing the imported issue. I will inject a spawn failure, drive watchdog escalation with a fake clock, and use an independent socket observer to verify cleanup before caller resumption. Each regression will be checked against its reverted behavior."
   "2026-12-05T00:38:04.306Z",codex-sol,"Revert proof 1 (missing pipes): the focused \"launch failure without stdio\" test passed with the fix. Restoring early stdio indexing and removing the early error listener exited 1 with a TypeError at stdio[4] and an uncaught queued EMFILE. Restoring the collector diagnostic-pipe throw independently exited 1 with \"Proof diagnostics require piped stdout and stderr\". The fixed regression injects both EMFILE and ENFILE and requires the original Error and close status."
   "2026-12-05T00:38:05.515Z",codex-sol,"Revert proof 2 (watchdog grace): restoring immediate abandon on caller IPC disconnect exited 1 in \"caller IPC disconnect keeps watchdog grace after TERM\". At fake time 11 the reverted code recorded SIGKILL where the test expected no signal. The restored code records SIGTERM at 10 and SIGKILL at 30. The pre-expiry disconnect still kills immediately."
@@ -22,6 +22,9 @@ comments[8]{created_at,author,text}:
   "2026-12-05T00:43:02.220Z",codex-sol,Sourcery review of the initial pushed head identified a disconnect that could be dropped while the guard IPC channel is unavailable. I will retain that state through watchdog readiness and prove that the queued disconnect is delivered before starting work.
   "2026-12-05T00:44:31.858Z",codex-sol,"Addressed both exact-head review findings. Caller loss is retained through guard readiness and prevents launching work after the caller disconnects. Explicit caller IPC loss before expiry kills the group even after accepted completion, while normal supervisor completion stays quiet. Both added regressions fail on revert. The startup revert launched work without recording SIGKILL. The accepted-completion revert exited quietly instead of recording SIGKILL. The original fake-clock grace revert still sends a premature SIGKILL."
   "2026-12-05T00:45:06.213Z",codex-sol,"Review follow-up passed pm test --run --progress with 28 of 28 proof process tests, the repository TypeScript check, and script ESLint. The item is ready for exact-head CI and remains open for owner verification."
+  "2026-12-05T02:18:57.251Z",codex-sol,"CodeRabbit PRRT_kwDOTwgMRs6__hS8: accepting completion does not release the group. The supervisor will report that diagnostics have drained, and the caller will explicitly release the watchdog on the command pipe. EOF or IPC disconnect before release requires cleanup. Timeout owns the TERM-to-KILL grace once begun. A successful guard exit acknowledges release; an unexpected guard exit falls back to supervisor cleanup."
+  "2026-12-05T02:22:42.597Z",codex-sol,"Revert proof for PRRT_kwDOTwgMRs6__hS8: restored the legacy quiet exit on command EOF after accepted completion while leaving the forwarded IPC disconnect logic intact. The focused run exited 1 with two assertion failures. The subprocess witness got exit 0 instead of a group SIGKILL. The first generated death order, EOF then IPC disconnect then guard exit then deadline, recorded no group signal instead of one SIGKILL. Restoring the source byte for byte passed both tests. The generated fake-clock test covers 24 orders without release and 120 with release in every position, including timely release, late release, guard failure, and timeout grace."
+  "2026-12-05T02:24:24.510Z",codex-sol,"The three linked gates passed via pm test --run --progress: 30 proof-process tests with zero skips, harness TypeScript, and script ESLint. The supervisor now stays available through ordinary timeout grace so it can take over if the guard exits unexpectedly. The independent socket fixture explicitly kills the supervisor during grace and checks that the watchdog still reaps the descendant. Reusing the existing files, docs, and test links. Exact-head CI follows the push to PR #244."
 files[2]{path,scope}:
   scripts/native-adapter-proof-process.mts,project
   scripts/native-adapter-proof-process.test.mts,project

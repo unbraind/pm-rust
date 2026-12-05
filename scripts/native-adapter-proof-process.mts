@@ -15,7 +15,7 @@ interface ProofOutput extends SignalHandle, Pick<ChildProcess, 'stdout' | 'stder
   once(event: 'close', callback: (status: number | null) => void): unknown;
 }
 type Deadline = { timeoutMs: number; graceMs: number };
-type GuardRequest = ProofSignal | 'finish' | Deadline;
+type GuardRequest = ProofSignal | 'finish' | 'release' | Deadline;
 interface ProofControl {
   ready: boolean;
   timedOut: boolean;
@@ -65,19 +65,23 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
     send(request) { commands.write(JSON.stringify(request) + '\n', () => {}); },
   };
   launch.control = control;
+  let releaseAccepted = false;
   commands.on('error', () => {});
   createInterface({ input: notices }).on('line', notice => {
     if (notice === 'ready') control.ready = true;
     if (notice === 'timeout') control.timedOut = true;
+    if (notice === 'released') releaseAccepted = true;
   });
   // Bun reports a deliberately destroyed pipe as ended as well as closed.
   notices.once('close', () => {
-    control.noticeLost = !notices.readableEnded || (child.exitCode === null && child.signalCode === null);
+    control.noticeLost = !releaseAccepted &&
+      (!notices.readableEnded || (child.exitCode === null && child.signalCode === null));
   });
   child.on('message', message => {
     if (message === 'finished' && (control.deadline === undefined || performance.now() < control.deadline)) {
       control.send('finish');
     }
+    if (message === 'drained') control.send('release');
     if (typeof message === 'object' && message && 'spawnError' in message && typeof message.spawnError === 'string') {
       child.emit('error', new Error(message.spawnError));
     }
@@ -174,6 +178,23 @@ export function collectProof(child: ProofOutput,
   });
 }
 
+/** An unexpected watchdog exit transfers cleanup back to the supervisor. */
+export function monitorProofWatchdog(guard: Pick<ChildProcess, 'on' | 'once'>,
+  complete: () => void, abandon: () => void): void {
+  let graceMs: number | undefined;
+  guard.on('message', message => {
+    if (typeof message === 'object' && message && 'graceMs' in message && typeof message.graceMs === 'number') {
+      graceMs = message.graceMs;
+    }
+  });
+  // Close follows IPC delivery, so an unexpected exit cannot overtake the grace notice.
+  guard.once('close', code => {
+    if (code === 0) complete();
+    else if (graceMs === undefined) abandon();
+    else setTimeout(abandon, graceMs);
+  });
+}
+
 /** Launch the command only after a separate watchdog has joined the same group. */
 function supervise(command: string, args: string[]): void {
   const keepAlive = (): void => {};
@@ -193,8 +214,17 @@ function supervise(command: string, args: string[]): void {
   });
   closeSync(4);
   closeSync(5);
-  let released = false;
   let outcome: { status: number | null; signal: NodeJS.Signals | null } | undefined;
+  monitorProofWatchdog(guard, () => {
+    if (!outcome) return abandon();
+    const { status, signal } = outcome;
+    process.exitCode = status === null || status < 0 ? 1 : status;
+    if (signal !== null) {
+      process.off(signal, keepAlive);
+      process.kill(process.pid, signal);
+    }
+    process.exit();
+  }, abandon);
   guard.on('message', message => {
     if (message === 'ready') {
       if (callerDisconnected) {
@@ -211,25 +241,77 @@ function supervise(command: string, args: string[]): void {
         process.send?.('finished', () => {});
       });
     } else if (message === 'finish' && outcome) {
-      const { status, signal } = outcome;
-      released = true;
-      // Flush the forwarded diagnostics before exiting. Keep the watchdog
-      // connected until then, including when a diagnostic pipe is backlogged.
+      // Only a live caller can release the watchdog after diagnostics drain.
       void Promise.all([process.stdout, process.stderr].map(stream =>
         new Promise<void>(done => stream.write('', () => done())))).then(() => {
-        process.exitCode = status === null || status < 0 ? 1 : status;
-        if (signal !== null) {
-          process.off(signal, keepAlive);
-          process.kill(process.pid, signal);
-        }
-        process.exit();
+        process.send?.('drained', () => {});
       });
     }
   });
   guard.once('error', error => {
     process.send?.({ spawnError: error.message }, () => process.exit(1));
   });
-  guard.once('exit', () => { if (!released) abandon(); });
+}
+
+interface WatchdogIO {
+  now(): number;
+  schedule(callback: () => void, delay: number): void;
+  signalGroup(signal: ProofSignal): void;
+  notify(notice: string): boolean;
+  send(message: string | { graceMs: number }): void;
+  release(): void;
+}
+
+/** EOF and both IPC disconnects are caller loss until the caller explicitly releases. */
+export function watchProof(commands: Readable, io: WatchdogIO): () => void {
+  let phase: 'running' | 'grace' | 'settled' = 'running';
+  let completed = false;
+  let deadline = Infinity;
+  let graceMs = 0;
+  const hardStop = (): void => {
+    phase = 'settled';
+    io.signalGroup('SIGKILL');
+  };
+  const decide = (event: ProofSignal | 'deadline' | 'caller-gone' | 'finish' | 'release'): void => {
+    if (phase === 'settled') return;
+    if (event === 'SIGKILL') return hardStop();
+    if (event === 'SIGINT' || event === 'SIGTERM') return io.signalGroup(event);
+    // EOF or IPC disconnect can be delivered before an overdue deadline callback.
+    if (phase === 'running' && (event === 'deadline' || io.now() >= deadline)) {
+      if (!io.notify('timeout')) return hardStop();
+      phase = 'grace';
+      io.send({ graceMs });
+      io.signalGroup('SIGTERM');
+      io.schedule(() => decide('SIGKILL'), graceMs);
+    }
+    if (phase === 'grace') return;
+    if (event === 'caller-gone') hardStop();
+    if (event === 'finish' && !completed) {
+      completed = true;
+      io.send('finish');
+    }
+    if (event === 'release' && completed) {
+      phase = 'settled';
+      io.notify('released');
+      io.release();
+    }
+  };
+  const onCallerGone = () => decide('caller-gone');
+  const requests = createInterface({ input: commands });
+  requests.once('close', onCallerGone);
+  requests.on('line', line => {
+    const request = JSON.parse(line) as GuardRequest;
+    if (typeof request === 'object') {
+      deadline = io.now() + request.timeoutMs;
+      graceMs = request.graceMs;
+      io.schedule(() => decide('deadline'), request.timeoutMs);
+    } else {
+      decide(request);
+    }
+  });
+  if (io.notify('ready')) io.send('ready');
+  else hardStop();
+  return onCallerGone;
 }
 
 /** Issue signals from inside the group without depending on the supervisor's event loop. */
@@ -237,58 +319,23 @@ function watchdog(): void {
   const keepAlive = (): void => {};
   process.on('SIGINT', keepAlive);
   process.on('SIGTERM', keepAlive);
-  const hardStop = (): void => { process.kill(0, 'SIGKILL'); };
-  /** Losing the caller's notice pipe must never prevent group cleanup. */
-  const notify = (notice: string): boolean => {
-    try { writeSync(1, notice + '\n'); }
-    catch {
-      hardStop();
-      return false;
-    }
-    return true;
-  };
-  let finished = false;
-  let timedOut = false;
-  let deadline = Infinity;
-  let graceMs = 0;
-  const expire = (): void => {
-    if (timedOut) return;
-    timedOut = true;
-    if (!notify('timeout')) return;
-    process.kill(0, 'SIGTERM');
-    setTimeout(hardStop, graceMs);
-  };
-  // Disconnect or EOF can arrive before an overdue timer callback. Once the
-  // deadline passes, keep the watchdog alive for the full TERM-to-KILL grace.
-  const onCallerGone = (callerDisconnected = false): void => {
-    if (performance.now() >= deadline) expire();
-    if (timedOut) return;
-    if (finished && !callerDisconnected) process.exit(0);
-    hardStop();
-  };
+  process.exitCode = 1;
+  const onCallerGone = watchProof(process.stdin, {
+    now: () => performance.now(),
+    schedule: setTimeout,
+    signalGroup: signal => { process.kill(0, signal); },
+    notify: notice => {
+      try { writeSync(1, notice + '\n'); }
+      catch { return false; }
+      return true;
+    },
+    send: message => { process.send?.(message, () => {}); },
+    release: () => process.exit(0),
+  });
   process.once('disconnect', onCallerGone);
   process.on('message', message => {
-    if (message === 'caller-disconnected') onCallerGone(true);
+    if (message === 'caller-disconnected') onCallerGone();
   });
-  const requests = createInterface({ input: process.stdin });
-  requests.once('close', onCallerGone);
-  requests.on('line', line => {
-    const request = JSON.parse(line) as GuardRequest;
-    if (typeof request === 'object') {
-      deadline = performance.now() + request.timeoutMs;
-      graceMs = request.graceMs;
-      setTimeout(expire, request.timeoutMs);
-    } else if (request === 'finish') {
-      if (performance.now() >= deadline) expire();
-      if (!timedOut) {
-        finished = true;
-        process.send?.('finish', () => {});
-      }
-    } else if (request === 'SIGINT' || request === 'SIGTERM' || request === 'SIGKILL') {
-      process.kill(0, request);
-    }
-  });
-  if (notify('ready')) process.send?.('ready', () => {});
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === supervisor) {
