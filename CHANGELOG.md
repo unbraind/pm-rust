@@ -32,10 +32,13 @@
 
 ### Bug Fixes
 
+- Daily gated issue sync is failing ([pm-rust-github-209f88df620c-247](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-247.toon)) _type:Issue; status:closed; P2_
 - Finish native context intent and proof review follow-ups ([pm-rust-context-review-239](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-review-239.toon)) _type:Issue; status:closed; P2_
 - Align exit status for an effective context intent omission ([pm-rust-context-omission-exit](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-omission-exit.toon)) _type:Issue; status:closed; P3_
 - Tighten two supervisor proof tests: timed-out close record and early descendant kill ([pm-rust-supervisor-proof-245](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-supervisor-proof-245.toon)) _type:Issue; status:closed; P2_
 - Match published exit status for native context intent receipts ([pm-rust-context-intent-exit-241](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-intent-exit-241.toon)) _type:Issue; status:closed; P2_
+- Harden the native-adapter proof supervisor: missing pipes, watchdog grace on disconnect, cleanup-order assertion ([pm-rust-github-209f88df620c-230](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-230.toon)) _type:Issue; status:closed; P2_
+- Redaction over-masks a public URL with a query colon before an adjacent custom-scheme URL ([pm-rust-github-209f88df620c-229](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-229.toon)) _type:Issue; status:closed; P2_
 - Guard native-adapter and performance proof cleanup after the process-group leader exits ([pm-rust-github-209f88df620c-209](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-209.toon)) _type:Issue; status:closed; P2_
 - Follow-up to \#165: keep URL redaction within one URL, and guard a permission test for root ([pm-rust-github-209f88df620c-167](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-167.toon)) _type:Issue; status:closed; P2_
 - Support explicit unset scope in published admission oracle comparisons ([pm-rust-oracle-unset](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-oracle-unset.toon)) _type:Issue; status:closed; P1_

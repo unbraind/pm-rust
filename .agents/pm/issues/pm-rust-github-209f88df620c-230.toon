@@ -1,13 +1,15 @@
 id: pm-rust-github-209f88df620c-230
 title: "Harden the native-adapter proof supervisor: missing pipes, watchdog grace on disconnect, cleanup-order assertion"
-description: "GH issue #230: https://github.com/unbraind/pm-rust/issues/230 · author @unbraind · created 2026-12-03T08:52:52Z · updated 2026-12-03T08:52:52Z"
+description: "GH issue #230: https://github.com/unbraind/pm-rust/issues/230 · author @unbraind · state reason completed · created 2026-12-03T08:52:52Z · updated 2026-12-05T03:24:36Z"
 type: Issue
 pm_format_version: 4
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#230","github_author:unbraind"
 created_at: "2026-12-03T08:52:52Z"
-updated_at: "2026-12-05T02:24:27.582Z"
+updated_at: "2026-12-05T11:38:11.114Z"
+closed_at: "2026-12-05T03:24:36Z"
+completed_at: "2026-12-05T03:24:36Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #230. Required fields can be filled after triage.
@@ -34,14 +36,15 @@ tests[3]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-real*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts,project,codex-sol,"2026-12-05T00:36:09.961Z",local_mutation,fix/native-adapter-proof-supervisor-230
 docs[1]{path,scope}:
   docs/native-changes-validation.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-05T03:24:36Z; closing PR https://github.com/unbraind/pm-rust/pull/244 (\"Harden native adapter proof supervision\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T03:24:36Z; closing PR https://github.com/unbraind/pm-rust/pull/244 (\"Harden native adapter proof supervision\")"
+github_closed_at: "2026-12-05T03:24:36Z"
 github_created_at: "2026-12-03T08:52:52Z"
 github_link_only: false
 github_number: 230
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-03T08:52:52Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T03:24:36Z"
 github_url: "https://github.com/unbraind/pm-rust/issues/230"
 body: "Three remaining hardening items for the native-adapter proof process supervisor (`scripts/native-adapter-proof-process.mts` and its test), from CodeRabbit's review of the cleanup-guard change. None of them lets a failure pass silently in normal runs. They harden edge cases.\n\n1. **Missing supervisor pipes after EMFILE or ENFILE** (CodeRabbit thread PRRT_kwDOTwgMRs6_DSYk, `native-adapter-proof-process.mts:41`): on Node 24.22.1, `spawn()` can return with an `error` queued and `stdio` unset. Indexing `stdio` throws before the caller attaches its `error` listener, so the queued launch error goes unhandled. Handle missing pipes without dropping the child, and let collection observe `error` and `close` before it requires the diagnostic streams.\n2. **Watchdog grace on caller IPC disconnect** (CodeRabbit thread PRRT_kwDOTwgMRs6_DSYr, `:166`): when the watchdog has already sent `SIGTERM` and the caller IPC disconnects during the grace period, `abandon()` sends `SIGKILL` immediately. Once the watchdog owns cleanup, route an implicit disconnect through it so the grace period is kept. Keep the pre-watchdog fallback and the explicit `SIGKILL` path.\n3. **Cleanup ordering assertion** (CodeRabbit thread PRRT_kwDOTwgMRs6_DSYy, `native-adapter-proof-process.test.mts:324`): the caller-stall case observes only after the caller resumes, so an overdue timer that sends `SIGTERM` on resumption would still pass. Have an independent observer record the descendant connection closing BEFORE the caller resumes, and assert that record.\n\nEach fix needs a regression that fails on revert."
