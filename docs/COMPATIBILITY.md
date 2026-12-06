@@ -96,10 +96,11 @@ flag. That variadic spelling remains outside the native command slice.
 Native context keeps these bounded exceptions for extension diagnostics and
 identity refusals:
 
-- A missing manifest produces a degraded copy. Native context refuses an
-  unreadable, invalid, or oversized manifest because it cannot rule out a
-  ranking override, even with `--no-extension-health`. An incomplete extension
-  inventory produces a degraded row for the affected scope.
+- With extension health enabled, a missing manifest or a schema-invalid
+  manifest such as `{}` produces a degraded copy. Native context refuses
+  invalid JSON and unreadable or oversized manifests because it cannot rule
+  out a ranking override, even with `--no-extension-health`. An incomplete
+  extension inventory produces a degraded row for the affected scope.
 - Offline update evidence needs the discovered directory, normalized name and
   manifest version to match its managed record. There is no maximum age.
   The five-minute tolerance only rejects `checked_at` timestamps more than

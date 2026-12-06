@@ -1703,9 +1703,30 @@ fn search_recovery_replacement_replays_on_published_cli() -> TestResult {
     settings["item_types"] =
         json!({"definitions":[{"name":""},{"name":"a,b"},{"name":"B custom type"}]});
     fs::write(settings_path, settings.to_string())?;
-    for invocation in [
-        &["search", "sample", "--type", "bad", "--json"][..],
-        &["search", "--type=bad", "--json", "--", "--%", "two words"][..],
+    for (invocation, retry) in [
+        (
+            &["search", "sample", "--type", "bad", "--json"][..],
+            &[
+                "pm",
+                "search",
+                "sample",
+                "--type",
+                "B custom type",
+                "--json",
+            ][..],
+        ),
+        (
+            &["search", "--type=bad", "--json", "--", "--%", "two words"][..],
+            &[
+                "pm",
+                "search",
+                "--type=B custom type",
+                "--json",
+                "--",
+                "--%",
+                "two words",
+            ][..],
+        ),
     ] {
         let expected = oracle(&driver, tracker.path(), invocation)?;
         let rejected = native(tracker.path(), invocation, false)?;
@@ -1718,6 +1739,10 @@ fn search_recovery_replacement_replays_on_published_cli() -> TestResult {
         // Compare the actual refusal code and replay, not that display list.
         let example = rejected["examples"][0].as_str().ok_or("retry example")?;
         let argv = pm_rust::parse_recovery_command(example).ok_or("retry argv")?;
+        assert_eq!(
+            argv, retry,
+            "retry must replace only the rejected type: {example}"
+        );
         let replay: Vec<_> = argv[1..].iter().map(String::as_str).collect();
         let expected = oracle(&driver, tracker.path(), &replay)?;
         assert!(
