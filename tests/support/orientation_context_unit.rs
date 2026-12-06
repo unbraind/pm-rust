@@ -1064,12 +1064,12 @@ fn context_disabled_extension_policy() -> Result<(), Box<dyn std::error::Error>>
     ] {
         let settings = json!({"extensions":{"policy":{"mode":mode,"trust_mode":trust}}});
         assert_eq!(
-            extension_health(&workspace, &settings, None).is_ok(),
+            fixture_extension_health(&workspace, &settings, None).is_ok(),
             accepted
         );
     }
     assert!(
-        extension_health(
+        fixture_extension_health(
             &workspace,
             &json!({"extensions":{"unknown_control":true}}),
             None
@@ -1092,7 +1092,7 @@ fn context_disabled_extension_policy() -> Result<(), Box<dyn std::error::Error>>
             json!({"name":"fixture","version":"1.0.0","entry":"entry.js","pm_min_version":minimum});
         fs::write(path.join("manifest.json"), manifest.to_string())?;
         assert_eq!(
-            extension_health(&workspace, &json!({}), None).is_ok(),
+            fixture_extension_health(&workspace, &json!({}), None).is_ok(),
             accepted
         );
     }
@@ -1107,7 +1107,7 @@ fn context_disabled_extension_policy() -> Result<(), Box<dyn std::error::Error>>
         let mut manifest = json!({"name":"fixture","version":"1.0.0","entry":"entry.js"});
         manifest[key] = value;
         fs::write(path.join("manifest.json"), manifest.to_string())?;
-        let health = extension_health(&workspace, &json!({}), None)?.ok_or("health")?;
+        let health = fixture_extension_health(&workspace, &json!({}), None)?.ok_or("health")?;
         assert_eq!(
             health["packages"][0]["status"],
             if ready { "ok" } else { "degraded" }
@@ -1197,10 +1197,10 @@ fn context_cache_and_extension_boundaries() -> Result<(), Box<dyn std::error::Er
         r#"{"name":"fixture-extension","version":"1.0.0","entry":"entry.js"}"#,
     )?;
     fs::write(extensions.join("good/entry.js"), "export {};")?;
-    assert!(extension_health(&workspace, &json!({}), None)?.is_some());
+    assert!(fixture_extension_health(&workspace, &json!({}), None)?.is_some());
     fs::create_dir(extensions.join("bad"))?;
     fs::write(extensions.join("file"), "not a directory")?;
-    assert!(extension_health(&workspace, &json!({}), None)?.is_some());
+    assert!(fixture_extension_health(&workspace, &json!({}), None)?.is_some());
     #[cfg(unix)]
     {
         let outside = workspace.pm_root().join("ignored-extension");
@@ -1580,7 +1580,7 @@ fn invalid_release_and_empty_activity() -> Result<(), Box<dyn std::error::Error>
 #[test]
 fn configured_roles_and_extension_cap() -> Result<(), Box<dyn std::error::Error>> {
     let (_root, workspace, _) = workspace()?;
-    assert!(extension_health(&workspace, &json!({}), None)?.is_none());
+    assert!(fixture_extension_health(&workspace, &json!({}), None)?.is_none());
     fs::write(
         workspace.pm_root().join("settings.json"),
         r#"{"schema":{"statuses":[{"id":"waiting","roles":["blocked"]}],"workflow":{"in_progress_status":"in_progress"}}}"#,
@@ -1603,7 +1603,7 @@ fn configured_roles_and_extension_cap() -> Result<(), Box<dyn std::error::Error>
             )?;
         }
     }
-    let health = extension_health(&workspace, &json!({}), None)?.ok_or("extensions")?;
+    let health = fixture_extension_health(&workspace, &json!({}), None)?.ok_or("extensions")?;
     assert_eq!(health["truncated"], true);
     assert_eq!(health["packages"].as_array().map(Vec::len), Some(20));
     assert!(
@@ -1814,6 +1814,21 @@ fn defensive_calendar_and_required_parent() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+/// Runs static health at the fixed context fixture clock.
+fn fixture_extension_health(
+    workspace: &Workspace,
+    settings: &Value,
+    global: Option<std::path::PathBuf>,
+) -> Result<Option<Value>, PmRustError> {
+    extension_health(
+        workspace,
+        settings,
+        global,
+        time::OffsetDateTime::parse(NOW, &time::format_description::well_known::Rfc3339)
+            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH),
+    )
+}
+
 /// Rich extension metadata and configured policy require the explicit omission flag.
 #[test]
 fn extension_health_refusal_boundary() -> Result<(), Box<dyn std::error::Error>> {
@@ -1825,7 +1840,7 @@ fn extension_health_refusal_boundary() -> Result<(), Box<dyn std::error::Error>>
     fs::write(path.join("manifest.json"), serde_json::to_vec(&basic)?)?;
     let empty = json!({"extensions":{"enabled":[],"disabled":[]}});
     assert_eq!(
-        extension_health(&workspace, &empty, None)?.ok_or("health")?["packages"][0]["name"],
+        fixture_extension_health(&workspace, &empty, None)?.ok_or("health")?["packages"][0]["name"],
         "fixture"
     );
     for extensions in [
@@ -1833,17 +1848,19 @@ fn extension_health_refusal_boundary() -> Result<(), Box<dyn std::error::Error>>
         json!({"disabled":["fixture"]}),
         json!({"policy":{}}),
     ] {
-        assert!(extension_health(&workspace, &json!({"extensions":extensions}), None).is_err());
+        assert!(
+            fixture_extension_health(&workspace, &json!({"extensions":extensions}), None).is_err()
+        );
     }
     let mut rich = basic.clone();
     rich["contributions"] = json!({});
     fs::write(path.join("manifest.json"), serde_json::to_vec(&rich)?)?;
-    assert!(extension_health(&workspace, &empty, None).is_err());
+    assert!(fixture_extension_health(&workspace, &empty, None).is_err());
     let mut invalid = basic;
     invalid["name"] = json!(" ");
     fs::write(path.join("manifest.json"), serde_json::to_vec(&invalid)?)?;
     assert_eq!(
-        extension_health(&workspace, &empty, None)?.ok_or("health")?["packages"][0]["status"],
+        fixture_extension_health(&workspace, &empty, None)?.ok_or("health")?["packages"][0]["status"],
         "degraded"
     );
     fs::write(

@@ -2,7 +2,7 @@
 
 /// Shell selected for recovery commands and their corresponding nonexecuting parser.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Dialect {
+pub(crate) enum Dialect {
     /// Bourne-family command syntax.
     Posix,
     /// Interactive Windows command processor.
@@ -13,7 +13,7 @@ enum Dialect {
 
 impl Dialect {
     /// Resolves an explicitly declared supported shell, then the platform default.
-    fn current() -> Self {
+    pub(crate) fn current() -> Self {
         match std::env::var("PM_COMMAND_SHELL")
             .unwrap_or_default()
             .trim()

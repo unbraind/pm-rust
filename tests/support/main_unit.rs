@@ -158,7 +158,7 @@ fn orientation_error_recovery_contract() {
         dangling.extend(strings(&suffix));
         let mut recovery = super::orientation_error_json(
             "Context --section must be one of hierarchy",
-            &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+            &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
             &dangling,
             2,
         );
@@ -177,11 +177,11 @@ fn orientation_error_recovery_contract() {
     }
     let absent_value = super::orientation_error_json(
         "Context --section must be one of hierarchy",
-        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+        &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
         &strings(&["context", "--section", "--no-tags", "--section=bad"]),
         2,
     );
-    assert_eq!(absent_value["refusal"]["rejected_value"], "bad");
+    assert_eq!(absent_value["refusal"]["rejected_value"], "--no-tags");
     let why = "Conflict markers break JSONL parsing.";
     let conflict = serde_json::json!({"code":"history_merge_conflict_markers_detected","why":why});
     for encoding in [&[][..], &["--json"]] {
@@ -197,7 +197,7 @@ fn orientation_error_recovery_contract() {
     }
     let mut retry = super::orientation_error_json(
         "Context --section must be one of hierarchy",
-        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+        &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
         &strings(&["context", "--section", "bad"]),
         2,
     );

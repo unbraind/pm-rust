@@ -88,3 +88,22 @@ The differential, benchmark, and crash harnesses use the exact published
 claim evidence and release after close, scoped refusal guidance, workflow
 progress and static extension health, and list continuation replay. The
 historical matrix and platform reports above retain their original dates.
+
+Native context accepts multiple section choices as repeated `--section` flags.
+The published CLI also accepts several space-separated choices under a single
+flag. That variadic spelling remains outside the native command slice.
+
+Native context keeps these bounded exceptions for extension diagnostics and
+identity refusals:
+
+- An unavailable or oversized manifest produces a degraded copy. An incomplete
+  extension inventory produces a degraded row for the affected scope. This
+  keeps context responsive and makes inspection failures visible.
+- Offline update evidence needs the discovered directory, normalized name and
+  manifest version to match its managed record. The freshness cutoff uses the
+  context request's clock and its five-minute tolerance. The identity mismatch
+  is tracked in [pm-cli#1824](https://github.com/unbraind/pm-cli/issues/1824).
+- When rejecting an identity redacts a separate argument, native recovery
+  tells the caller to check those arguments before replay. The evidence and
+  regression controls are recorded in the
+  [oracle refresh task](../.agents/pm/tasks/pm-rust-oracle-1205.toon).

@@ -3682,9 +3682,9 @@ fn orientation_executable_preserves_scope_and_history_diagnostics()
     Ok(())
 }
 
-/// Inline section refusals keep the rejected value and use command-level recovery examples.
+/// A unique inline section gets the published correction and keeps its workspace.
 #[test]
-fn context_inline_invalid_section_reports_generic_recovery()
+fn context_inline_invalid_section_preserves_the_scoped_retry()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = workspace()?;
     let rejected = pm_rust(&directory, &["context", "--section=invalid", "--json"])?;
@@ -3696,9 +3696,22 @@ fn context_inline_invalid_section_reports_generic_recovery()
     assert_eq!(
         receipt["examples"],
         serde_json::json!([
-            "pm context --help",
-            "pm contracts --command <command> --flags-only --json"
+            "pm --pm-path . context --section=hierarchy --json",
+            "pm context --help"
         ])
+    );
+    let example = receipt["examples"][0].as_str().ok_or("retry")?;
+    let args = pm_rust::parse_command_args(example).ok_or("retry argv")?;
+    let retry = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(directory.path())
+        .env("PM_GLOBAL_PATH", directory.path().join("synthetic-global"))
+        .args(&args[1..])
+        .output()?;
+    assert!(retry.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&retry.stdout)?;
+    assert_eq!(
+        result["sections_included"],
+        serde_json::json!(["hierarchy"])
     );
     Ok(())
 }
@@ -3757,43 +3770,116 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// Recovery replaces the rejected repeatable section and can be executed directly.
+/// Repeated sections withhold an ambiguous rewrite and address context help.
 #[test]
-fn repeated_section_recovery_is_executable() -> Result<(), Box<dyn std::error::Error>> {
+fn repeated_section_recovery_is_addressed_help() -> Result<(), Box<dyn std::error::Error>> {
     let directory = workspace()?;
-    for (sections, expected) in [
-        (["activity", "invalid"], ["activity", "hierarchy"]),
-        (["invalid", "activity"], ["hierarchy", "activity"]),
+    for (sections, first) in [
+        (
+            &["--section", "activity", "--section", "invalid"][..],
+            "activity",
+        ),
+        (
+            &["--section", "invalid", "--section", "activity"][..],
+            "invalid",
+        ),
+        (&["--section=invalid", "--section=activity"][..], "invalid"),
     ] {
-        let failure = pm_rust(
-            &directory,
-            &[
-                "context",
-                "--section",
-                sections[0],
-                "--section",
-                sections[1],
-                "--json",
-            ],
-        )?;
+        let args = ["context"]
+            .into_iter()
+            .chain(sections.iter().copied())
+            .chain(["--json"])
+            .collect::<Vec<_>>();
+        let failure = pm_rust(&directory, &args)?;
         assert_eq!(failure.status.code(), Some(2));
         let receipt: serde_json::Value = serde_json::from_slice(&failure.stderr)?;
-        let example = receipt["examples"][0].as_str().ok_or("recovery example")?;
-        let args = pm_rust::parse_command_args(example).ok_or("recovery argv")?;
-        let retry = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
-            .current_dir(directory.path())
-            .env("PM_GLOBAL_PATH", directory.path().join("synthetic-global"))
-            .args(&args[1..])
-            .output()?;
-        // proof-behavior
-        assert!(
-            retry.status.success(),
-            "{example}: {}",
-            String::from_utf8_lossy(&retry.stderr)
+        assert_eq!(receipt["refusal"]["rejected_value"], first);
+        assert_eq!(
+            receipt["examples"],
+            serde_json::json!([
+                "pm context --help",
+                "pm contracts --command context --flags-only --json"
+            ])
         );
-        assert_eq!(receipt["refusal"]["rejected_value"], "invalid");
-        let result: serde_json::Value = serde_json::from_slice(&retry.stdout)?;
-        assert_eq!(result["sections_included"], serde_json::json!(expected));
+    }
+    Ok(())
+}
+
+/// Context treats a non-regular manifest as degraded without waiting for a writer.
+#[cfg(unix)]
+#[test]
+fn extension_health_fifo_manifest_completes() -> Result<(), Box<dyn std::error::Error>> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let workspace = workspace()?;
+    let package = workspace.path().join(".agents/pm/extensions/fixture");
+    fs::create_dir_all(&package)?;
+    assert!(
+        Command::new("mkfifo")
+            .arg(package.join("manifest.json"))
+            .status()?
+            .success()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(workspace.path())
+        .env("PM_GLOBAL_PATH", workspace.path().join("synthetic-global"))
+        .args(["context", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Err("context waited for a non-regular manifest".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output()?;
+    assert!(output.status.success());
+    let context: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        context["extension_health"]["packages"][0]["name"],
+        "fixture"
+    );
+    assert_eq!(
+        context["extension_health"]["packages"][0]["status"],
+        "degraded"
+    );
+    Ok(())
+}
+
+/// Redacting an enrolled credential copied into argv keeps the warning specific to the replay.
+#[test]
+fn identity_refusal_warns_about_redacted_other_arguments() -> Result<(), Box<dyn std::error::Error>>
+{
+    let workspace = workspace()?;
+    let author = "https://fixture:synthetic-secret@example.invalid";
+    for (message, warns) in [("synthetic-secret", true), ("ordinary", false)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(workspace.path())
+            .env("PM_AUTHOR", author)
+            .args(["claim", "sample-cli", "--message", message, "--json"])
+            .output()?;
+        assert_eq!(output.status.code(), Some(2));
+        let diagnostic = String::from_utf8(output.stderr)?;
+        assert!(!diagnostic.contains("synthetic-secret"));
+        let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
+        assert_eq!(
+            receipt["next_steps"][0].as_str().is_some_and(|step| {
+                step.contains("check the other arguments") && step.contains("PM_AUTHOR")
+            }),
+            warns
+        );
+        assert!(
+            receipt["recovery"]["normalized_args"]
+                .as_array()
+                .is_some_and(|args| args
+                    .iter()
+                    .any(|arg| arg == if warns { "[redacted]" } else { message }))
+        );
     }
     Ok(())
 }

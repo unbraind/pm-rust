@@ -4722,8 +4722,9 @@ fn closure_completion_and_quote_boundaries() -> Result<(), Box<dyn std::error::E
         let args = crate::parse_command_args(&rendered).ok_or("quoted token")?;
         assert_eq!(args, [value]);
     }
-    #[cfg(not(windows))]
-    assert_eq!(crate::quote_command_arg("$`\\\""), "\"\\$\\`\\\\\\\"\"");
+    if crate::command_line::Dialect::current() == crate::command_line::Dialect::Posix {
+        assert_eq!(crate::quote_command_arg("$`\\\""), "\"\\$\\`\\\\\\\"\"");
+    }
     Ok(())
 }
 

@@ -900,10 +900,7 @@ fn context_state_boundary(
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
-            let manifest = std::fs::read(entry.path().join("manifest.json"))
-                .ok()
-                .and_then(|bytes| crate::strict_json::from_slice::<Value>(&bytes).ok())
-                .unwrap_or(Value::Null);
+            let manifest = extension_health::read_manifest(&entry.path()).unwrap_or(Value::Null);
             if manifest["contributions"]["service_overrides"]
                 .as_array()
                 .is_some_and(|services| {
@@ -1223,14 +1220,14 @@ impl Workspace {
         let mut names = sections::selected(&depth, &settings);
         if !options.sections.is_empty() {
             names.clear();
-            for (section_index, requested) in options.sections.iter().enumerate() {
+            for requested in &options.sections {
                 let normalized = trim_control(requested).to_lowercase();
                 let Some(name) = sections::NAMES.iter().find(|name| **name == normalized) else {
                     let domain = sections::selected("full", &settings);
                     return Err(crate::collections::refusal(
                         format!("Context --section must be one of {}", domain.join("|")),
                         2,
-                        json!({"code":"invalid_argument_value","section_index":section_index,"next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
+                        json!({"code":"invalid_argument_value","next_steps":[format!("Allowed values: {}",domain.join("|")),"Run \"pm context --help\" to confirm command-specific constraints."],"examples":["pm context --section hierarchy","pm context --help"],"recovery":{"allowed_values":domain}}),
                     ));
                 };
                 if !names.contains(name) {
@@ -1616,7 +1613,7 @@ impl Workspace {
             }
         }
         if !options.no_extension_health
-            && let Some(health) = extension_health(self, &settings, global)?
+            && let Some(health) = extension_health(self, &settings, global, now_instant)?
         {
             result["extension_health"] = health;
         }

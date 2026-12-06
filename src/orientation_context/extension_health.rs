@@ -2,7 +2,7 @@
 use super::{PmRustError, Workspace, text};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 /// Certifies canonical calendar-version triples up to the locked oracle contract.
@@ -54,6 +54,7 @@ pub(super) fn extension_health(
     workspace: &Workspace,
     settings: &Value,
     global: Option<std::path::PathBuf>,
+    now: time::OffsetDateTime,
 ) -> Result<Option<Value>, PmRustError> {
     let roots = global
         .into_iter()
@@ -62,19 +63,13 @@ pub(super) fn extension_health(
     let mut copies = Vec::new();
     for (scope, root) in roots {
         let observations = std::cell::OnceCell::new();
-        for entry in std::fs::read_dir(root.join("extensions"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+        let (directories, incomplete) = extension_directories(&root.join("extensions"));
+        if incomplete {
+            copies.push(CopyDiagnostic::unavailable("extensions", scope));
+        }
+        for entry in directories {
             let path = entry.path();
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let manifest = std::fs::read(path.join("manifest.json"))
-                .ok()
-                .and_then(|bytes| crate::strict_json::from_slice::<Value>(&bytes).ok())
-                .unwrap_or(Value::Null);
+            let manifest = read_manifest(&path).unwrap_or(Value::Null);
             let configured = ["enabled", "disabled"].iter().any(|key| {
                 settings["extensions"][key]
                     .as_array()
@@ -125,15 +120,39 @@ pub(super) fn extension_health(
                     .zip(std::fs::canonicalize(&path).ok())
                     .is_some_and(|(entry, root)| entry.starts_with(root));
             let directory = entry.file_name().to_string_lossy().into_owned();
-            let priority = manifest["priority"].as_i64().unwrap_or(100);
+            let priority = manifest["priority"].as_f64().unwrap_or(100.0);
             let version = valid.then(|| text(&manifest, "version").trim());
             let update = observations
                 .get_or_init(|| Observations::read(&root))
-                .update(&directory, &name, version);
+                .update(&directory, &name, version, now);
             copies.push(CopyDiagnostic { directory, priority, named: valid, row: json!({"name":name,"scope":scope,"version":version,"status":if ready{"ok"}else{"degraded"},"update":update,"shadowed_by":null}) });
         }
     }
-    Ok(summarize_copies(copies, workspace.pm_root()))
+    Ok(summarize_copies(copies, workspace.query_pm_root()))
+}
+
+/// Enumerates regular extension directories and retains an incomplete-inventory signal.
+fn extension_directories(path: &Path) -> (Vec<std::fs::DirEntry>, bool) {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) => return (Vec::new(), error.kind() != ErrorKind::NotFound),
+    };
+    let mut directories = Vec::new();
+    let mut incomplete = false;
+    for entry in entries {
+        match entry.and_then(|entry| entry.file_type().map(|kind| (entry, kind))) {
+            Ok((entry, kind)) if kind.is_dir() => directories.push(entry),
+            Ok(_) => {}
+            Err(_) => incomplete = true,
+        }
+    }
+    (directories, incomplete)
+}
+
+/// Reads a manifest from one bounded regular handle for both native context consumers.
+pub(super) fn read_manifest(directory: &Path) -> Option<Value> {
+    let bytes = bounded_bytes(&directory.join("manifest.json"), 1 << 20, true)?;
+    crate::strict_json::from_slice(&bytes).ok()
 }
 
 /// Discovered copy identity, loader precedence, and the fields exposed to context.
@@ -141,11 +160,23 @@ struct CopyDiagnostic {
     /// Directory that breaks ties between names with the same priority.
     directory: String,
     /// Manifest priority within one scope.
-    priority: i64,
+    priority: f64,
     /// Whether discovery could read the manifest name.
     named: bool,
     /// The published diagnostic row.
     row: Value,
+}
+
+impl CopyDiagnostic {
+    /// Discloses a scope whose installed copies could not all be inspected.
+    fn unavailable(directory: &str, scope: &str) -> Self {
+        Self {
+            directory: directory.to_owned(),
+            priority: 100.0,
+            named: false,
+            row: json!({"name":directory,"scope":scope,"version":null,"status":"degraded","update":null,"shadowed_by":null}),
+        }
+    }
 }
 
 /// Projects scope precedence, update counts, hints, and the twenty-row disclosure.
@@ -155,7 +186,11 @@ fn summarize_copies(mut copies: Vec<CopyDiagnostic>, root: &Path) -> Option<Valu
     copies.sort_by(|a, b| {
         text(&a.row, "scope")
             .cmp(text(&b.row, "scope"))
-            .then(a.priority.cmp(&b.priority))
+            .then_with(|| {
+                a.priority
+                    .partial_cmp(&b.priority)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| crate::collation::compare(&a.directory, &b.directory))
     });
     let winners: BTreeMap<_, _> = copies
@@ -240,7 +275,7 @@ struct Observations {
 }
 
 /// Reads the same bounded regular file handle that supplied the type check.
-fn bounded_json(path: &Path, limit: u64, links: bool) -> Option<Value> {
+fn bounded_bytes(path: &Path, limit: u64, links: bool) -> Option<Vec<u8>> {
     if !links && !std::fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
@@ -254,7 +289,12 @@ fn bounded_json(path: &Path, limit: u64, links: bool) -> Option<Value> {
     if bytes.len() as u64 > limit {
         return None;
     }
-    serde_json::from_slice(&bytes).ok()
+    Some(bytes)
+}
+
+/// Parses one bounded local JSON snapshot.
+fn bounded_json(path: &Path, limit: u64, links: bool) -> Option<Value> {
+    serde_json::from_slice(&bounded_bytes(path, limit, links)?).ok()
 }
 
 /// Applies the managed-install record's required identity and source fields.
@@ -412,6 +452,11 @@ fn consistent(source: &Value, remote: &str, available: bool) -> bool {
     }
 }
 
+/// Normalizes manifest and managed names for offline identity matching.
+fn normalized_name(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
 impl Observations {
     /// A malformed or unavailable cache is an absence of update evidence.
     fn read(root: &Path) -> Self {
@@ -448,14 +493,21 @@ impl Observations {
     }
 
     /// The newest consistent observation for this exact installed version and revision.
-    fn update(&self, directory: &str, name: &str, version: Option<&str>) -> Option<&str> {
+    fn update(
+        &self,
+        directory: &str,
+        name: &str,
+        version: Option<&str>,
+        now: time::OffsetDateTime,
+    ) -> Option<&str> {
         let version = version?;
-        let install = self
-            .installs
-            .iter()
-            .find(|row| text(row, "directory").trim() == directory)?;
-        let now = crate::mutation::claim_activity::epoch_millis(time::OffsetDateTime::now_utc())
-            + 300_000;
+        let name = normalized_name(name);
+        let install = self.installs.iter().find(|row| {
+            text(row, "directory").trim() == directory
+                && normalized_name(text(row, "name")) == name
+                && text(row, "manifest_version").trim() == version
+        })?;
+        let cutoff = crate::mutation::claim_activity::epoch_millis(now) + 300_000;
         self.checks
             .iter()
             .filter_map(|row| {
@@ -472,8 +524,8 @@ impl Observations {
                 let checked =
                     crate::mutation::claim_activity::parse_stored_timestamp(field("checked_at")?)?;
                 let available = row["update_available"].as_bool()?;
-                (checked <= now
-                    && field("name")?.trim().to_lowercase() == name.trim().to_lowercase()
+                (checked <= cutoff
+                    && normalized_name(field("name")?) == name
                     && field("installed_version")? == version
                     && field("installed_updated_at")? == text(install, "updated_at")
                     && consistent(&install["source"], remote.unwrap_or_default(), available))
@@ -523,18 +575,137 @@ mod tests {
         let install = json!({"name":"demo","directory":"pkg","scope":"project","source":{"kind":"github","input":"fixture","location":"fixture","commit":"abcdef01234567"},
             "manifest_version":"1","manifest_entry":"index.js","capabilities":[],"updated_at":current,"installed_at":earlier});
         assert!(valid_install(&install));
+        let now =
+            time::OffsetDateTime::parse(current, &time::format_description::well_known::Rfc3339)
+                .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
         let check = |time, remote, available| json!({"name":" Demo ","installed_version":"1","installed_updated_at":current,"checked_at":time,"remote_version":remote,"update_available":available});
         let mut observations = Observations {
             installs: vec![install],
             checks: vec![check(earlier, "0123456", true)],
         };
         assert_eq!(
-            observations.update("pkg", "demo", Some("1")),
+            observations.update("pkg", "demo", Some("1"), now),
             Some("0123456")
         );
-        assert_eq!(observations.update("pkg", "demo", Some("2")), None);
+        assert_eq!(observations.update("pkg", "demo", Some("2"), now), None);
         observations.checks.push(check(current, "abcdef0", false));
-        assert_eq!(observations.update("pkg", "demo", Some("1")), None);
+        assert_eq!(observations.update("pkg", "demo", Some("1"), now), None);
+    }
+
+    /// Writes a ready minimal manifest with a deliberately selected discovery priority.
+    fn ready_copy(root: &Path, directory: &str, priority: &str) -> std::io::Result<()> {
+        let path = root.join("extensions").join(directory);
+        std::fs::create_dir_all(&path)?;
+        std::fs::write(path.join("index.js"), "export {};")?;
+        std::fs::write(
+            path.join("manifest.json"),
+            format!(r#"{{"name":"demo","version":"1","entry":"index.js","priority":{priority}}}"#),
+        )
+    }
+
+    /// Integer-valued decimal priorities sort exactly like integer spellings.
+    #[test]
+    fn decimal_priorities_still_select_the_same_copy() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join(".agents/pm");
+        ready_copy(&root, "a", "2.0")?;
+        ready_copy(&root, "b", "50")?;
+        std::fs::write(root.join("settings.json"), "{}")?;
+        let workspace = Workspace::discover(dir.path())?;
+        let now = time::OffsetDateTime::UNIX_EPOCH;
+        let health = extension_health(&workspace, &json!({}), None, now)?.ok_or("health")?;
+        assert_eq!(health["packages"][0]["shadowed_by"], "project");
+        assert_eq!(health["packages"][1]["shadowed_by"], Value::Null);
+        Ok(())
+    }
+
+    /// An existing but unreadable inventory is disclosed beside a healthy scope.
+    #[test]
+    fn incomplete_inventory_degrades_only_its_scope() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join(".agents/pm");
+        ready_copy(&root, "demo", "2")?;
+        std::fs::write(root.join("settings.json"), "{}")?;
+        let global = dir.path().join("global");
+        std::fs::create_dir_all(&global)?;
+        let workspace = Workspace::discover(dir.path())?;
+        let now = time::OffsetDateTime::UNIX_EPOCH;
+        let health = || extension_health(&workspace, &json!({}), Some(global.clone()), now);
+        let empty = health()?.ok_or("healthy project")?;
+        assert_eq!(empty["total"], 1);
+        assert_eq!(empty["degraded"], 0);
+        std::fs::write(global.join("extensions"), "not a directory")?;
+        let incomplete = health()?.ok_or("incomplete inventory")?;
+        assert_eq!(incomplete["total"], 2);
+        assert_eq!(incomplete["degraded"], 1);
+        assert_eq!(incomplete["packages"][1]["scope"], "global");
+        assert_eq!(incomplete["packages"][1]["status"], "degraded");
+        Ok(())
+    }
+
+    /// The manifest reader refuses a regular file above its byte limit before parsing.
+    #[test]
+    fn oversized_manifest_degrades() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        ready_copy(dir.path(), "demo", "2")?;
+        let package = dir.path().join("extensions/demo");
+        assert!(read_manifest(&package).is_some());
+        let path = package.join("manifest.json");
+        let mut bytes = std::fs::read(&path)?;
+        bytes.resize((1 << 20) + 1, b' ');
+        std::fs::write(path, bytes)?;
+        assert!(read_manifest(&package).is_none());
+        Ok(())
+    }
+
+    /// A reused directory cannot borrow a different installation's source or revision.
+    #[test]
+    fn observation_requires_the_manifest_identity() {
+        let clock = "1970-01-01T00:00:00Z";
+        let matching = json!({"directory":"demo","name":" Demo ","manifest_version":"1",
+            "source":{"kind":"github","commit":"abcdef01234567"},"updated_at":clock});
+        let mut evidence = Observations {
+            installs: vec![matching.clone()],
+            checks: vec![
+                json!({"name":"DEMO","installed_version":"1","installed_updated_at":clock,
+                "remote_version":"123456789abc","update_available":true,"checked_at":clock}),
+            ],
+        };
+        let update = |evidence: &Observations| {
+            evidence
+                .update("demo", "demo", Some("1"), time::OffsetDateTime::UNIX_EPOCH)
+                .is_some()
+        };
+        assert!(update(&evidence));
+        for (field, wrong) in [("name", "former-package"), ("manifest_version", "0")] {
+            evidence.installs[0] = matching.clone();
+            evidence.installs[0][field] = json!(wrong);
+            assert!(!update(&evidence), "{field}");
+        }
+    }
+
+    /// The request clock defines the inclusive five-minute observation bound.
+    #[test]
+    fn observation_cutoff_uses_the_request_clock() {
+        let clock = "1970-01-01T00:00:00Z";
+        let mut evidence = Observations {
+            installs: vec![
+                json!({"directory":"demo","name":"demo","manifest_version":"1",
+                "source":{"kind":"github","commit":"abcdef01234567"},"updated_at":clock}),
+            ],
+            checks: vec![
+                json!({"name":"demo","installed_version":"1","installed_updated_at":clock,
+                "remote_version":"123456789abc","update_available":true,"checked_at":"1970-01-01T00:05:01Z"}),
+            ],
+        };
+        let update = |evidence: &Observations| {
+            evidence
+                .update("demo", "demo", Some("1"), time::OffsetDateTime::UNIX_EPOCH)
+                .is_some()
+        };
+        assert!(!update(&evidence));
+        evidence.checks[0]["checked_at"] = json!("1970-01-01T00:05:00Z");
+        assert!(update(&evidence));
     }
 
     /// The complete managed state is ignored if any declared contribution has the wrong type.

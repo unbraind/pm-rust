@@ -1724,11 +1724,17 @@ fn write_identity_refusal(
     };
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":2});
     let raw = raw_invocation();
+    let mut scoped = payload.clone();
+    preserve_refusal_scope(&mut scoped, &raw);
     let mut payload = complete_refusal(&payload, &raw);
+    let other_arguments_redacted =
+        payload["recovery"]["normalized_args"] != scoped["recovery"]["normalized_args"];
     if let Some(steps) = payload["next_steps"].as_array_mut() {
         steps.retain(|step| step != refusal::RESTORE);
         if refusal::invocation_carries_credentials(&raw) {
             steps.insert(0, serde_json::json!(format!("URL credentials in this invocation were replaced with [redacted]. Those in {setting} caused this refusal, so do not restore them: give {setting} a value without URL credentials, and restore any other redacted credentials before replaying.")));
+        } else if other_arguments_redacted {
+            steps.insert(0, serde_json::json!(format!("Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted].")));
         }
     }
     if json_requested(args) {
@@ -1949,17 +1955,17 @@ fn orientation_error_json(
     }
     if let Some(domain) = context["recovery"].get("allowed_values") {
         result["recovery"]["allowed_values"] = domain.clone();
-        let rejected = context["section_index"]
-            .as_u64()
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| {
-                Invocation::parse(&args)
-                    .options
-                    .into_iter()
-                    .filter(|option| option.name == "section" && option.value.is_some())
-                    .nth(index)
+        // Published section diagnostics identify the first supplied operand,
+        // even when a later occurrence produced the invalid section.
+        let value = Invocation::parse(&args)
+            .options
+            .into_iter()
+            .find(|option| option.name == "section")
+            .and_then(|option| {
+                option
+                    .value
+                    .or_else(|| args.get(option.start + 1).map(String::as_str))
             });
-        let value = rejected.as_ref().and_then(|option| option.value);
         result["refusal"] = serde_json::json!({"surface":"--section","rejected_value":value,"legal_domain":domain,"exit_code":exit_code});
     }
     if let Some(flag) = context.get("flag") {
