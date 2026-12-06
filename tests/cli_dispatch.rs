@@ -3888,3 +3888,223 @@ fn identity_refusal_warns_about_redacted_other_arguments() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+/// Human search recovery delimits each configured option value for the caller.
+#[test]
+fn human_recovery_quotes_empty_and_spaced_type_names() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    let settings = workspace.path().join(".agents/pm/settings.json");
+    for name in ["", "A custom type"] {
+        fs::write(
+            &settings,
+            serde_json::json!({"item_types":{"definitions":[{"name":name}]}}).to_string(),
+        )?;
+        let output = pm_rust(
+            &workspace,
+            &["search", "Dispatch", "--type", "missing-type"],
+        )?;
+        assert_eq!(output.status.code(), Some(2));
+        let diagnostic = String::from_utf8(output.stderr)?;
+        let rendered = serde_json::json!(name).to_string();
+        assert!(
+            diagnostic
+                .lines()
+                .find(|line| line.trim_start().starts_with("allowed_values: "))
+                .is_some_and(|line| line.contains(&rendered)),
+            "{diagnostic}"
+        );
+    }
+    Ok(())
+}
+
+/// Human claim conflicts distinguish unreadable history from an absent activity time.
+#[test]
+fn human_claim_activity_distinguishes_unavailable_evidence()
+-> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    expect_ok(&workspace, &["claim", "sample-cli", "--author", "alpha"])?;
+    let root = workspace.path().join(".agents/pm");
+    let history = root.join("history/sample-cli.jsonl");
+    let conflict = || -> Result<String, Box<dyn std::error::Error>> {
+        let output = pm_rust(&workspace, &["claim", "sample-cli", "--author", "beta"])?;
+        assert_eq!(output.status.code(), Some(4));
+        Ok(String::from_utf8(output.stderr)?)
+    };
+    fs::write(&history, "{malformed}\n")?;
+    let unreadable = conflict()?;
+    assert!(unreadable.contains("activity unknown"));
+    assert!(unreadable.contains("(history unreadable"), "{unreadable}");
+
+    let item = root.join("tasks/sample-cli.toon");
+    let document = fs::read_to_string(&item)?;
+    let old = document
+        .lines()
+        .find(|line| line.starts_with("updated_at:"))
+        .ok_or("item clock")?;
+    fs::write(
+        &item,
+        document.replacen(old, "updated_at: unknown-clock", 1),
+    )?;
+    fs::write(
+        history,
+        serde_json::json!({"op":"claim","ts":"2026-01-02T00:00:00Z",
+            "event_class":"maintenance","patch":[{"op":"add","path":"/metadata/assignee","value":"alpha"}]}).to_string(),
+    )?;
+    let no_clock = conflict()?;
+    assert!(no_clock.contains("activity unknown"));
+    assert!(no_clock.contains("(no valid activity time)"), "{no_clock}");
+    Ok(())
+}
+
+/// Close-ended pause guidance preserves the actor and withholds unsafe scope replay.
+#[test]
+fn close_ended_pause_guidance_preserves_actor_and_scope() -> Result<(), Box<dyn std::error::Error>>
+{
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    let prior = "-alpha";
+    for args in [
+        vec!["claim", "sample-cli", "--author=-alpha", "--json"],
+        vec![
+            "close",
+            "sample-cli",
+            "Done",
+            "--validate-close",
+            "warn",
+            "--author=-alpha",
+            "--json",
+        ],
+        vec![
+            "claim",
+            "sample-cli",
+            "--force",
+            "--author",
+            "beta",
+            "--json",
+        ],
+    ] {
+        expect_ok(&workspace, &args)?;
+    }
+    let item = workspace.path().join(".agents/pm/tasks/sample-cli.toon");
+    let before = fs::read(&item)?;
+    let check = |scope: &str, author: Option<&str>| -> Result<String, Box<dyn std::error::Error>> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+        command
+            .current_dir(workspace.path())
+            .env("PM_AUTHOR", prior);
+        command.args([
+            "--pm-path",
+            scope,
+            "release",
+            "sample-cli",
+            "--pause",
+            "--force",
+            "--json",
+        ]);
+        command.args(author);
+        let output = command.output()?;
+        assert_eq!(
+            output.status.code(),
+            Some(4),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(receipt["code"], "release_claim_ended_by_close");
+        assert_eq!(fs::read(&item)?, before);
+        Ok(receipt["next_steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .find(|step| step.contains("coordinated"))
+            .ok_or("takeover guidance")?
+            .to_owned())
+    };
+    let asserted = check(".", Some("--author=-alpha"))?;
+    assert!(
+        asserted.contains("pm --pm-path . claim sample-cli --force --author=-alpha"),
+        "{asserted}"
+    );
+    let detected = check(".", None)?;
+    assert!(
+        detected.contains("pm --pm-path . claim sample-cli --force only"),
+        "{detected}"
+    );
+    #[cfg(unix)]
+    {
+        fs::create_dir(workspace.path().join("https:"))?;
+        std::os::unix::fs::symlink(
+            workspace.path(),
+            workspace
+                .path()
+                .join("https:/fixture:synthetic-secret@example.invalid"),
+        )?;
+        let guarded = check("https://fixture:synthetic-secret@example.invalid", None)?;
+        assert!(!guarded.contains("synthetic-secret"));
+        assert!(
+            guarded.contains("pm claim --force as the same author"),
+            "{guarded}"
+        );
+    }
+    Ok(())
+}
+
+#[path = "support/list_budget_fixture.rs"]
+mod list_budget_fixture;
+
+/// CLI delivery keeps the same producer prefix when recharge drops an admitted replay row.
+#[test]
+fn list_shared_budget_preserves_the_cli_replay_prefix() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = list_budget_fixture::tracker()?;
+    let read = |budget: &str, replay: Option<&str>| -> Result<_, Box<dyn std::error::Error>> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+        command.current_dir(workspace.path()).args([
+            "list",
+            "--for",
+            "triage",
+            "--full",
+            "--limit",
+            "2",
+            "--output-limit",
+            "100",
+            "--json",
+            "--timestamp",
+            list_budget_fixture::CLOCK,
+            "--output-budget",
+            budget,
+        ]);
+        if let Some(cursor) = replay {
+            command.args(["--output-cursor", cursor]);
+        }
+        let output = command.output()?;
+        assert!(
+            output.status.success() || output.status.code() == Some(2),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice::<serde_json::Value>(&output.stdout)?)
+    };
+    let original = read("unbounded", None)?;
+    let cursor = list_budget_fixture::replay(&original)?;
+    for (budget, replay, expected) in list_budget_fixture::CASES {
+        let page = read(&budget.to_string(), replay.then_some(cursor.as_str()))?;
+        if let Some(id) = expected {
+            assert_eq!(page["items"][0]["id"], id, "{budget} tokens");
+            assert!(
+                page["read_output"]["estimated_tokens"]
+                    .as_u64()
+                    .is_some_and(|n| n <= budget as u64)
+            );
+        } else {
+            assert_eq!(
+                page["output_budget_exceeded"]["reason"], "requested_budget_infeasible",
+                "{budget} tokens"
+            );
+            assert!(page.get("items").is_none());
+        }
+    }
+    Ok(())
+}

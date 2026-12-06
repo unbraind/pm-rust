@@ -140,11 +140,14 @@ fn extension_directories(path: &Path) -> (Vec<std::fs::DirEntry>, bool) {
     let mut directories = Vec::new();
     let mut incomplete = false;
     for entry in entries {
-        match entry.and_then(|entry| entry.file_type().map(|kind| (entry, kind))) {
-            Ok((entry, kind)) if kind.is_dir() => directories.push(entry),
-            Ok(_) => {}
-            Err(_) => incomplete = true,
-        }
+        let inspected = entry.and_then(|entry| entry.file_type().map(|kind| (entry, kind)));
+        incomplete |= inspected.is_err();
+        directories.extend(
+            inspected
+                .ok()
+                .filter(|(_, kind)| kind.is_dir())
+                .map(|(entry, _)| entry),
+        );
     }
     (directories, incomplete)
 }
@@ -280,10 +283,11 @@ fn bounded_bytes(path: &Path, limit: u64, links: bool) -> Option<Vec<u8>> {
         return None;
     }
     let file = crate::changes::open_history_stream(path, links).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > limit {
+    if !file.metadata().ok()?.is_file() {
         return None;
     }
+    // Count bytes from the bounded handle itself: a size sampled at open
+    // can differ from what a growing or shrinking file actually supplies.
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > limit {
@@ -815,6 +819,62 @@ mod tests {
         let path = dir.path().join("observations.json");
         std::fs::create_dir(&path)?;
         assert!(bounded_json(&path, 1024, false).is_none());
+        Ok(())
+    }
+
+    /// Context trusts an npm alias only when both the installed name and its registry target are valid.
+    #[test]
+    fn context_offline_update_checks_the_whole_alias() -> Result<(), Box<dyn std::error::Error>> {
+        let project = tempfile::tempdir()?;
+        let root = project.path().join(".agents/pm");
+        let clock = "2026-01-02T00:00:00Z";
+        ready_copy(&root, "demo", "2.0")?;
+        std::fs::write(root.join("settings.json"), "{}")?;
+        std::fs::create_dir(root.join("runtime"))?;
+        let install = root.join("extensions/.managed-extensions.json");
+        let observations = root.join("runtime/extension-update-observations.json");
+        std::fs::write(
+            &observations,
+            json!({"version":1,"observations":[{"name":"demo","installed_version":"1",
+                "installed_updated_at":clock,"remote_version":"2.0.0","update_available":true,
+                "checked_at":clock}]})
+            .to_string(),
+        )?;
+        let workspace = Workspace::discover(project.path())?;
+        let options = crate::ContextOptions::default();
+        for (input, advertised) in [
+            ("@scope/demo@npm:original@^1.0", true),
+            ("@scope/", false),
+            ("@scope/@npm:original", false),
+            ("@scope/demo@npm:./original", false),
+        ] {
+            std::fs::write(
+                &install,
+                json!({"version":1,"entries":[{"directory":"demo","name":"demo","scope":"project",
+                    "manifest_version":"1","manifest_entry":"index.js","capabilities":[],
+                    "installed_at":clock,"updated_at":clock,"source":{"kind":"npm",
+                    "input":input,"location":"demo","version":"1.0.0"}}]})
+                .to_string(),
+            )?;
+            let context = workspace.context_with_global(&options, clock, None)?;
+            let health = &context["extension_health"];
+            assert_eq!(health["updates_available"], u8::from(advertised), "{input}");
+            assert_eq!(
+                health["packages"][0]["update"],
+                if advertised {
+                    json!("2.0.0")
+                } else {
+                    Value::Null
+                },
+                "{input}"
+            );
+        }
+        // Keep the installed extension visible while a non-regular cache is ignored.
+        std::fs::remove_file(&observations)?;
+        std::fs::create_dir(&observations)?;
+        let context = workspace.context_with_global(&options, clock, None)?;
+        assert_eq!(context["extension_health"]["packages"][0]["status"], "ok");
+        assert_eq!(context["extension_health"]["updates_available"], 0);
         Ok(())
     }
 

@@ -225,7 +225,9 @@ fn parse_for_shell(text: &str, single_command: bool, shell: Dialect) -> Option<V
         {
             return None;
         }
-        if shell == Dialect::Cmd && !started && ch == '^' && chars.peek() == Some(&'"') {
+        if shell == Dialect::Cmd && !started && ch == '^' {
+            // A cmd caret escape in generated advice opens a quoted token.
+            // Treat a bare caret escape as outside the renderer's grammar.
             arg = decode_caret_argument(&mut chars)?;
             started = true;
             continue;
@@ -293,7 +295,9 @@ fn parse_for_shell(text: &str, single_command: bool, shell: Dialect) -> Option<V
 
 /// Decodes a canonical caret-quoted argv word, rejecting a spliced command or malformed escape.
 fn decode_caret_argument(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
-    chars.next()?;
+    if chars.next()? != '"' {
+        return None;
+    }
     let mut encoded = String::from("^\"");
     let mut decoded = String::from("\"");
     let mut slashes = 0;
@@ -321,11 +325,10 @@ fn decode_caret_argument(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -
             if !chars.peek().is_none_or(|next| next.is_whitespace()) {
                 return None;
             }
-            let args = parse_for_shell(&decoded, false, Dialect::Cmd)?;
-            let [value] = args.as_slice() else {
-                return None;
-            };
-            return (quote_cmd(value) == encoded).then(|| value.clone());
+            // The collected text starts with a quote and ends at the first
+            // quote after an even backslash run, so it contains one argv word.
+            let value = parse_for_shell(&decoded, false, Dialect::Cmd)?.pop()?;
+            return (quote_cmd(&value) == encoded).then_some(value);
         }
         slashes = if literal == '\\' { slashes + 1 } else { 0 };
     }

@@ -365,6 +365,31 @@ fn settled(
         .then(|| (receipt.clone(), estimated))
 }
 
+/// Classifies a finalized response against its shared and intent budgets.
+enum FinalizedBudget {
+    /// The shared ceiling omitted the page.
+    SharedOmission,
+    /// The finalized envelope needs additional intent budget.
+    IntentOverrun(usize),
+    /// The finalized response fits, including an intentional terminal outcome.
+    Fits,
+}
+
+/// Uses the same budget judgment for the first page and a recharged page.
+fn finalized_budget(
+    page: &ListOutput,
+    receipt: &Value,
+    requested: &ListOptions,
+) -> FinalizedBudget {
+    if page.get("output_budget_exceeded").is_some() {
+        FinalizedBudget::SharedOmission
+    } else {
+        settled(page, receipt, requested).map_or(FinalizedBudget::Fits, |(_, cost)| {
+            FinalizedBudget::IntentOverrun(cost)
+        })
+    }
+}
+
 /// Recharges intent projection for finalized envelope overhead, then verifies its delivered fit.
 pub(crate) fn deliver(
     source: ListOutput,
@@ -383,20 +408,15 @@ pub(crate) fn deliver(
         .map(|rows| (rows.len(), source.prefix_fingerprint(rows.len())));
     let binding = binding.as_ref();
     let first = finalize(projected.clone(), requested, continuation, binding)?;
-    let settled_cost = settled(&first, &receipt, requested);
-    let omitted_page =
-        first.get("output_budget_exceeded").is_some() && receipt["result_omitted"] == false;
-    let estimated = if let Some((_, cost)) = &settled_cost {
-        *cost
-    } else if omitted_page {
-        let mut unbounded = requested.clone();
-        unbounded.output_budget = Some("unbounded".to_owned());
-        read_output::measure(
-            &finalize(projected, &unbounded, continuation, binding)?,
-            requested.toon,
-        )
-    } else {
-        return Ok(first);
+    let (estimated, shared_omission) = match finalized_budget(&first, &receipt, requested) {
+        FinalizedBudget::IntentOverrun(cost) => (cost, false),
+        FinalizedBudget::SharedOmission if receipt["result_omitted"] == false => {
+            let mut unbounded = requested.clone();
+            unbounded.output_budget = Some("unbounded".to_owned());
+            let preview = finalize(projected, &unbounded, continuation, binding)?;
+            (read_output::measure(&preview, requested.toon), true)
+        }
+        FinalizedBudget::SharedOmission | FinalizedBudget::Fits => return Ok(first),
     };
     let charged = attach_with_overhead(source, options, budget, overshoot(&receipt, estimated));
     let offset = requested
@@ -409,39 +429,32 @@ pub(crate) fn deliver(
         })
         .and_then(|cursor| cursor["o"].as_u64())
         .and_then(|offset| usize::try_from(offset).ok());
-    if charged["context_intent"]["result_omitted"] == true
-        || offset.is_some_and(|offset| {
-            charged["items"]
-                .as_array()
-                .is_some_and(|rows| rows.len() <= offset)
-        })
-    {
-        if omitted_page {
-            return Ok(first);
-        }
-        return verify_projection(first, &receipt, options, requested, budget, continuation);
+    let lost_replay = offset.is_some_and(|offset| {
+        charged["items"]
+            .as_array()
+            .is_some_and(|rows| rows.len() <= offset)
+    });
+    let candidate = if charged["context_intent"]["result_omitted"] == true || lost_replay {
+        None
+    } else {
+        let charged_receipt = charged["context_intent"].clone();
+        let page = finalize(charged, requested, continuation, binding)?;
+        Some((page, charged_receipt))
+    };
+    if shared_omission {
+        // Only substitute a recharged page when it fits both ceilings. The
+        // original refusal carries the recovery advice for all other cases.
+        return Ok(candidate
+            .filter(|(page, receipt)| {
+                matches!(
+                    finalized_budget(page, receipt, requested),
+                    FinalizedBudget::Fits
+                )
+            })
+            .map_or(first, |(page, _)| page));
     }
-    let charged_receipt = charged["context_intent"].clone();
-    let page = finalize(charged, requested, continuation, binding)?;
-    if omitted_page {
-        return Ok(
-            if page.get("output_budget_exceeded").is_some()
-                || settled(&page, &charged_receipt, requested).is_some()
-            {
-                first
-            } else {
-                page
-            },
-        );
-    }
-    verify_projection(
-        page,
-        &charged_receipt,
-        options,
-        requested,
-        budget,
-        continuation,
-    )
+    let (page, receipt) = candidate.unwrap_or((first, receipt));
+    verify_projection(page, &receipt, options, requested, budget, continuation)
 }
 
 /// Returns the verified page or a recovery receipt if finalized overhead still exceeds the budget.

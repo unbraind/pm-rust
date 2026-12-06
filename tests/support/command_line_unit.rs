@@ -179,6 +179,7 @@ fn shell_dialect_rejects_malformed_literal_tokens() {
         r#"pm ^"a&b^""#,
         r#"pm ^"a%^"b"#,
         r#"pm ^"a% x^""#,
+        "pm ^x",
     ] {
         assert!(
             parse_for_shell(input, true, Dialect::Cmd).is_none(),

@@ -498,3 +498,42 @@ fn oversized_final_projection_returns_a_recovery_receipt() -> Result<(), Box<dyn
 
 #[path = "list_intent_delivery_differential.rs"]
 mod delivery_differential;
+
+#[path = "list_budget_fixture.rs"]
+mod list_budget_fixture;
+
+/// The public list API can recover a fitting page without moving an admitted replay.
+#[test]
+fn shared_list_budget_recharges_receipts_and_preserves_replay()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = list_budget_fixture::tracker()?;
+    let clock = list_budget_fixture::CLOCK;
+    let tracker = crate::Workspace::discover(dir.path())?;
+    let filter = crate::ItemFilter::default();
+    let mut options = ListOptions {
+        intent: Some("triage".into()),
+        full: true,
+        limit: Some("2".into()),
+        output_limit: Some("100".into()),
+        output_budget: Some("unbounded".into()),
+        ..ListOptions::default()
+    };
+    let original = tracker.list_page(&filter, &options, clock)?;
+    let cursor = list_budget_fixture::replay(&original.value)?;
+    for (budget, replay, expected) in list_budget_fixture::CASES {
+        options.output_budget = Some(budget.to_string());
+        options.output_cursor = replay.then(|| cursor.clone());
+        let page = tracker.list_page(&filter, &options, clock)?;
+        if let Some(id) = expected {
+            assert_eq!(page["items"][0]["id"], id, "{budget} tokens");
+            assert!(crate::read_output::measure(&page, false) <= budget);
+        } else {
+            assert_eq!(
+                page["output_budget_exceeded"]["reason"], "requested_budget_infeasible",
+                "{budget} tokens"
+            );
+            assert!(page.get("items").is_none());
+        }
+    }
+    Ok(())
+}

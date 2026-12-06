@@ -1570,40 +1570,38 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
         .map(str::to_owned)
         .collect();
     let invocation = Invocation::parse(&args);
-    let Some(index) = invocation.command else {
-        return;
-    };
-    let root = &args[index];
+    // Invalid-value payloads come from recognized command dispatch or its
+    // parser. Bootstrap options may precede the command in normalized_args.
+    let index = invocation.command.unwrap_or_default();
+    let root = args.get(index).map_or("", String::as_str);
     let path = if root == "item" {
         args.get(index + 1)
-            .map_or_else(|| root.clone(), |leaf| format!("item {leaf}"))
+            .map_or_else(|| root.to_owned(), |leaf| format!("item {leaf}"))
     } else {
-        root.clone()
+        root.to_owned()
     };
     let contracts =
         pm_rust::render_pm_command(["contracts", "--command", &path, "--flags-only", "--json"]);
-    if let Some(examples) = payload["examples"].as_array_mut() {
-        for example in examples {
-            if example == "pm contracts --command <command> --flags-only --json" {
-                *example = serde_json::json!(contracts);
-            }
+    for example in payload["examples"].as_array_mut().into_iter().flatten() {
+        if example == "pm contracts --command <command> --flags-only --json" {
+            *example = serde_json::json!(contracts);
         }
     }
     let Some(domain) = payload["recovery"]["allowed_values"].as_array() else {
         return;
     };
-    let Some(flag) = payload["refusal"]["surface"]
+    // The enum producers supply an allowed domain only for --type or
+    // --section. Each consumes one value per occurrence.
+    let flag = payload["refusal"]["surface"]
         .as_str()
         .and_then(|surface| surface.strip_prefix("--"))
-    else {
-        return;
-    };
+        .unwrap_or_default();
     let mut matching = invocation.options.iter().filter(|opt| opt.name == flag);
     let retry = matching.next().and_then(|opt| {
         let value = opt.value?;
         let attached = args[opt.start].contains('=');
         if matching.next().is_some()
-            || (!attached && (opt.end != opt.start + 2 || value.starts_with('-')))
+            || (!attached && value.starts_with('-'))
             || value.contains(['=', ',', ':', '\n'])
             || domain.iter().any(|allowed| allowed == value)
         {
@@ -1624,7 +1622,7 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
         }
         Some(render_recovery(&retry))
     });
-    let help = pm_rust::render_pm_command([root.as_str(), "--help"]);
+    let help = pm_rust::render_pm_command([root, "--help"]);
     payload["examples"] = retry.map_or_else(
         || serde_json::json!([help, contracts]),
         |retry| serde_json::json!([retry, help]),
@@ -1636,9 +1634,10 @@ fn complete_refusal(payload: &serde_json::Value, raw: &[String]) -> serde_json::
     let mut payload = payload.clone();
     preserve_refusal_scope(&mut payload, raw);
     bind_recovery_examples(&mut payload);
-    if payload["code"] == "release_claim_ended_by_close"
-        && let Some(id) = payload["item_id"].as_str()
-    {
+    if payload["code"] == "release_claim_ended_by_close" {
+        // The pause ownership refusal supplies its storage ID together with
+        // the holder and takeover guidance.
+        let id = payload["item_id"].as_str().unwrap_or_default();
         let mut args = invocation_scope(raw);
         args.extend(["claim".to_owned(), id.to_owned(), "--force".to_owned()]);
         if let Some(author) = Invocation::parse(raw)
@@ -1729,14 +1728,16 @@ fn write_identity_refusal(
     let mut payload = complete_refusal(&payload, &raw);
     let other_arguments_redacted =
         payload["recovery"]["normalized_args"] != scoped["recovery"]["normalized_args"];
-    if let Some(steps) = payload["next_steps"].as_array_mut() {
-        steps.retain(|step| step != refusal::RESTORE);
-        if refusal::invocation_carries_credentials(&raw) {
-            steps.insert(0, serde_json::json!(format!("URL credentials in this invocation were replaced with [redacted]. Those in {setting} caused this refusal, so do not restore them: give {setting} a value without URL credentials, and restore any other redacted credentials before replaying.")));
-        } else if other_arguments_redacted {
-            steps.insert(0, serde_json::json!(format!("Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted].")));
-        }
+    let mut steps = payload["next_steps"]
+        .as_array_mut()
+        .map_or_else(Vec::new, std::mem::take);
+    steps.retain(|step| step != refusal::RESTORE);
+    if refusal::invocation_carries_credentials(&raw) {
+        steps.insert(0, serde_json::json!(format!("URL credentials in this invocation were replaced with [redacted]. Those in {setting} caused this refusal, so do not restore them: give {setting} a value without URL credentials, and restore any other redacted credentials before replaying.")));
+    } else if other_arguments_redacted {
+        steps.insert(0, serde_json::json!(format!("Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted].")));
     }
+    payload["next_steps"] = serde_json::Value::Array(steps);
     if json_requested(args) {
         write_json_to(writer, &payload)
     } else {

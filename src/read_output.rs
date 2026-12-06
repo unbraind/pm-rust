@@ -530,9 +530,10 @@ pub(crate) fn apply_bound(
         let offset =
             usize::try_from(cursor["o"].as_u64().unwrap_or_default()).unwrap_or(usize::MAX);
         result.skip_rows(offset);
-        if let Some(rows) = result.value["items"].as_array_mut() {
-            rows.drain(..offset.min(rows.len()));
-        }
+        // An admitted cursor has a producer row array. Reuse the captured
+        // array here so the metadata and retained rows use the same offset.
+        let rows = original_rows.as_array().into_iter().flatten();
+        result.value["items"] = Value::Array(rows.skip(offset).cloned().collect());
     }
     let mut state = capture(&result, options, cursor.as_ref());
     state.command = command;
@@ -623,16 +624,19 @@ fn refresh_list_budget(result: &mut ListOutput, toon: bool, intent_feasible: Opt
     if let Some(feasible) = intent_feasible {
         result.value["context_intent"]["declaration_feasible"] = json!(feasible);
     }
-    if result["context_intent"].is_object() && result["context_intent"]["result_omitted"] != true {
+    // Terminal omissions have already returned through terminal_receipt.
+    if result["context_intent"].is_object() {
         for _ in 0..8 {
-            let measured = measure(result, toon);
-            if result["read_output"]["estimated_tokens"] == measured
-                && result["context_intent"]["estimated_tokens"] == measured
-            {
+            let estimate = json!(measure(result, toon));
+            let estimates = [
+                &result["read_output"]["estimated_tokens"],
+                &result["context_intent"]["estimated_tokens"],
+            ];
+            if estimates == [&estimate; 2] {
                 break;
             }
-            result.value["read_output"]["estimated_tokens"] = json!(measured);
-            result.value["context_intent"]["estimated_tokens"] = json!(measured);
+            result.value["read_output"]["estimated_tokens"] = estimate.clone();
+            result.value["context_intent"]["estimated_tokens"] = estimate;
         }
     } else {
         update_output(result, toon);

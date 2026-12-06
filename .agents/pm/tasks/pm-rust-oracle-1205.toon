@@ -6,14 +6,14 @@ status: open
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-05T19:57:19.377Z"
-updated_at: "2026-12-06T04:56:32.245Z"
+updated_at: "2026-12-06T05:53:55.489Z"
 deadline: "2026-12-06T00:00:00.000Z"
 author: codex-sol
 estimated_minutes: 150
 acceptance_criteria: "Run both Quick Rust shards against the installed package and the crash harness, document each divergence, verify both tar dependency trees and audit results, and publish exact-head CI evidence."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rust-github-209f88df620c-200,related,"2026-12-05T19:57:19.377Z",codex-sol,"cli:create:dep",detected
-comments[16]{created_at,author,text}:
+comments[19]{created_at,author,text}:
   "2026-12-05T19:57:22.183Z",codex-sol,"Read #200, #219 and failed Quick Rust logs on #227 and #238. Baseline both shards with failure continuation before changes. Main pins the differential and crash oracles to 2026.11.18 and the benchmark oracle to 2026.10.21."
   "2026-12-05T19:58:20.281Z",codex-sol,"Installed both lockfiles. In tests/oracle and tests/bench-oracle, npm ls tar --all shows a single @unbrained/pm-cli@2026.12.5 -> tar@8.0.4. npm audit in each directory reports zero vulnerabilities."
   "2026-12-05T20:01:13.271Z",codex-sol,"Issue #219 stays open independently. In the 2026.12.5 published SDK, the linked-test force timer still delegates to killProcessTree with the saved process id, and the POSIX group signal precedes its child liveness check. The pin and the clean npm audits do not certify timeout ownership."
@@ -30,7 +30,10 @@ comments[16]{created_at,author,text}:
   "2026-12-06T04:45:33.249Z",codex-sol,"Exact head c645360 passed both Linux shards, both macOS shards, Windows shard 2, both coverage shards, release quality, tracker and documentation, crash, CodeQL, and Greptile (5/5). Windows shard 1 exposed an older test that checked only POSIX formatting in native cmd output. The scoped control now requests both dialects locally and preserves JSON byte assertions, with the old cmd assertion reproduced as a negative control. The exact coverage union reported 99.7048% lines, 99.6873% functions, 99.5690% regions and 98.7531% branches. Investigating the CI profile gaps without changing thresholds."
   "2026-12-06T04:55:13.243Z",codex-sol,"Verified the c645360 profile artifacts and inspected their source locations. The exact CI union missed 72 lines, eight functions, 173 regions and 71 branch outcomes. Focused checks now exercise additional offline record and registry boundaries, shell literal rejection, whitespace on an upgrade hint, and the enum retry guard. The original totals and unchanged thresholds remain the certification evidence until the exact-head CI union reports again."
   "2026-12-06T04:56:29.074Z",codex-sol,"Additional local coverage controls passed: 20 extension-health and command-line unit tests, one enum recovery unit, formatting, and all-target Clippy. Production code and the previously recorded review controls are unchanged by this test-only supplement."
-files[40]{path,scope}:
+  "2026-12-06T05:28:48.433Z",codex-sol,"Coverage continuation begins from 5d69b66. Both instrumented shards passed. The exact union measured 5657/5694 branch outcomes, 24428/24481 lines, 2557/2564 functions, and 40171/40316 regions. Will validate the source-level gaps and add behavioral controls or remove unreachable paths without changing coverage thresholds."
+  "2026-12-06T05:47:35.663Z",codex-sol,"Verified both exact-head profile artifacts against the CI merge tree. Direct cargo llvm-cov report exposed incompatible function hashes across checkout paths. The source-level diagnostic matched every CI counter by symbol and counter count and reproduced all 37 missed branch outcomes: command-line decoding 2, list intent 9, CLI recovery 15, SDK ownership 2, static extension health 6 and shared read output 3. Official exact-head CI remains the gate."
+  "2026-12-06T05:53:53.612Z",codex-sol,"Continuation 2 coverage repair: the pinned nightly and workflow report inputs located 37 baseline misses, grouped as command-line 2, list intent 9, dispatcher 15, SDK mutation 2, extension health 6, and read output 3. Added public CLI and SDK checks for shell encoding, credential and recovery text, installed manifest/registry observations, list receipt charging and replay, and close-ended ownership. Removed impossible or duplicate states with reasons in the commit. The targeted instrumented run passed 66 library, 3 binary and 8 CLI tests, then emitted the local changed-module coverage report. Six independent negative controls failed as intended: bare caret, invalid alias parent, attached actor flag, shared receipt recharge, wrong replay prefix, and close-ended release. The exact branch union is left to cross-platform CI. Full clippy and formatting passed. The tracker runner selected and passed the shared-list SDK behavior test."
+files[41]{path,scope}:
   .github/workflows/ci.yml,project
   Cargo.lock,project
   Cargo.toml,project
@@ -66,12 +69,13 @@ files[40]{path,scope}:
   tests/pagination_differential.rs,project
   tests/support/claim_activity_differential.rs,project
   tests/support/command_line_unit.rs,project
+  tests/support/list_budget_fixture.rs,project
   tests/support/list_intent_delivery_differential.rs,project
   tests/support/list_intent_unit.rs,project
   tests/support/main_unit.rs,project
   tests/support/mutation_unit.rs,project
   tests/support/orientation_context_unit.rs,project
-tests[10]:
+tests[11]:
   - command: node --test scripts/crash-oracle-pin.test.mts
     scope: project
     provenance:
@@ -148,6 +152,14 @@ tests[10]:
     provenance:
       author: codex-sol
       created_at: "2026-12-06T04:56:28.116Z"
+      source_kind: local_mutation
+      source_ref: cert/oracle-2026-12-05
+  - command: cargo test --locked --all-features --lib shared_list_budget_recharges_receipts_and_preserves_replay
+    scope: project
+    timeout_seconds: 1800
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-06T05:49:10.619Z"
       source_kind: local_mutation
       source_ref: cert/oracle-2026-12-05
 docs[3]{path,scope}:

@@ -7657,3 +7657,57 @@ fn sdk_holder_registration_ends_with_the_cli_invocation() {
         "synthetic-token"
     );
 }
+
+/// SDK release and pause preserve a replacement holder when the caller's claim ended at close.
+#[test]
+fn sdk_close_ended_owner_cannot_release_or_pause_replacement()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let workspace = crate::Workspace::discover(&pm_root)?;
+    workspace.create(request())?;
+    let closing = closure_request();
+    let owner = OwnershipItem {
+        id: closing.id.clone(),
+        author: closing.author.clone(),
+        timestamp: Some(TS.to_owned()),
+        message: None,
+        force: false,
+        if_available: false,
+        provenance_role: None,
+    };
+    workspace.claim(&owner)?;
+    workspace.close(closing)?;
+    let replacement = OwnershipItem {
+        author: "replacement".to_owned(),
+        force: true,
+        ..owner.clone()
+    };
+    workspace.claim(&replacement)?;
+    let before = workspace.get(&owner.id)?;
+    let item = pm_root.join("tasks/sample-unit.toon");
+    let history = pm_root.join("history/sample-unit.jsonl");
+    let snapshot = || -> std::io::Result<_> { Ok((fs::read(&item)?, fs::read(&history)?)) };
+    let bytes = snapshot()?;
+    let forced = OwnershipItem {
+        force: true,
+        ..owner
+    };
+    let released = workspace.release(&forced)?;
+    assert_eq!(released.changed_field_count, 0);
+    assert_eq!(released.previous_assignee, None);
+    assert_eq!(released.item.metadata.extra["assignee"], "replacement");
+    assert_eq!(snapshot()?, bytes);
+    let options = crate::OwnershipOptions::default();
+    let Err(PmRustError::OwnershipRefusal { context, .. }) =
+        workspace.pause_task(&forced, &options)
+    else {
+        return Err("expected close-ended ownership refusal".into());
+    };
+    assert_eq!(context["code"], "release_claim_ended_by_close");
+    assert_eq!(
+        workspace.get(&forced.id)?.metadata.status,
+        before.metadata.status
+    );
+    assert_eq!(snapshot()?, bytes);
+    Ok(())
+}
