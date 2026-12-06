@@ -283,17 +283,17 @@ fn bounded_bytes(path: &Path, limit: u64, links: bool) -> Option<Vec<u8>> {
         return None;
     }
     let file = crate::changes::open_history_stream(path, links).ok()?;
-    if !file.metadata().ok()?.is_file() {
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return None;
     }
     // Count bytes from the bounded handle itself: a size sampled at open
     // can differ from what a growing or shrinking file actually supplies.
     let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > limit {
-        return None;
-    }
-    Some(bytes)
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .ok()
+        .filter(|&read| read as u64 <= limit)
+        .map(|_| bytes)
 }
 
 /// Parses one bounded local JSON snapshot.
@@ -541,6 +541,10 @@ impl Observations {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "temporary fixture setup must fail the test immediately"
+)]
 mod tests {
     use super::*;
 
@@ -597,69 +601,108 @@ mod tests {
     }
 
     /// Writes a ready minimal manifest with a deliberately selected discovery priority.
-    fn ready_copy(root: &Path, directory: &str, priority: &str) -> std::io::Result<()> {
+    fn ready_copy(root: &Path, directory: &str, priority: &str) {
         let path = root.join("extensions").join(directory);
-        std::fs::create_dir_all(&path)?;
-        std::fs::write(path.join("index.js"), "export {};")?;
+        std::fs::create_dir_all(&path).expect("create extension directory");
+        std::fs::write(path.join("index.js"), "export {};").expect("write fixture entry");
         std::fs::write(
             path.join("manifest.json"),
             format!(r#"{{"name":"demo","version":"1","entry":"index.js","priority":{priority}}}"#),
         )
+        .expect("write fixture manifest");
     }
 
     /// Integer-valued decimal priorities sort exactly like integer spellings.
     #[test]
-    fn decimal_priorities_still_select_the_same_copy() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
+    fn decimal_priorities_still_select_the_same_copy() {
+        let dir = tempfile::tempdir().expect("create project");
         let root = dir.path().join(".agents/pm");
-        ready_copy(&root, "a", "2.0")?;
-        ready_copy(&root, "b", "50")?;
-        std::fs::write(root.join("settings.json"), "{}")?;
-        let workspace = Workspace::discover(dir.path())?;
+        ready_copy(&root, "a", "2.0");
+        ready_copy(&root, "b", "50");
+        std::fs::write(root.join("settings.json"), "{}").expect("write project settings");
+        let workspace = Workspace::discover(dir.path()).expect("discover fixture project");
         let now = time::OffsetDateTime::UNIX_EPOCH;
-        let health = extension_health(&workspace, &json!({}), None, now)?.ok_or("health")?;
+        let health = extension_health(&workspace, &json!({}), None, now)
+            .expect("inspect extensions")
+            .expect("extension health row");
         assert_eq!(health["packages"][0]["shadowed_by"], "project");
         assert_eq!(health["packages"][1]["shadowed_by"], Value::Null);
-        Ok(())
     }
 
     /// An existing but unreadable inventory is disclosed beside a healthy scope.
     #[test]
-    fn incomplete_inventory_degrades_only_its_scope() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
+    fn incomplete_inventory_degrades_only_its_scope() {
+        let dir = tempfile::tempdir().expect("create project");
         let root = dir.path().join(".agents/pm");
-        ready_copy(&root, "demo", "2")?;
-        std::fs::write(root.join("settings.json"), "{}")?;
+        ready_copy(&root, "demo", "2");
+        std::fs::write(root.join("settings.json"), "{}").expect("write project settings");
         let global = dir.path().join("global");
-        std::fs::create_dir_all(&global)?;
-        let workspace = Workspace::discover(dir.path())?;
+        std::fs::create_dir_all(&global).expect("create global scope");
+        let workspace = Workspace::discover(dir.path()).expect("discover fixture project");
         let now = time::OffsetDateTime::UNIX_EPOCH;
-        let health = || extension_health(&workspace, &json!({}), Some(global.clone()), now);
-        let empty = health()?.ok_or("healthy project")?;
+        let health = || {
+            extension_health(&workspace, &json!({}), Some(global.clone()), now)
+                .expect("inspect extensions")
+                .expect("extension health row")
+        };
+        let empty = health();
         assert_eq!(empty["total"], 1);
         assert_eq!(empty["degraded"], 0);
-        std::fs::write(global.join("extensions"), "not a directory")?;
-        let incomplete = health()?.ok_or("incomplete inventory")?;
+        std::fs::write(global.join("extensions"), "not a directory")
+            .expect("replace global inventory with a file");
+        let incomplete = health();
         assert_eq!(incomplete["total"], 2);
         assert_eq!(incomplete["degraded"], 1);
         assert_eq!(incomplete["packages"][1]["scope"], "global");
         assert_eq!(incomplete["packages"][1]["status"], "degraded");
-        Ok(())
     }
 
     /// The manifest reader refuses a regular file above its byte limit before parsing.
     #[test]
-    fn oversized_manifest_degrades() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        ready_copy(dir.path(), "demo", "2")?;
+    fn oversized_manifest_degrades() {
+        let dir = tempfile::tempdir().expect("create project");
+        ready_copy(dir.path(), "demo", "2");
         let package = dir.path().join("extensions/demo");
         assert!(read_manifest(&package).is_some());
         let path = package.join("manifest.json");
-        let mut bytes = std::fs::read(&path)?;
+        let mut bytes = std::fs::read(&path).expect("read the fixture manifest");
         bytes.resize((1 << 20) + 1, b' ');
-        std::fs::write(path, bytes)?;
+        std::fs::write(path, bytes).expect("write the oversized manifest");
         assert!(read_manifest(&package).is_none());
-        Ok(())
+    }
+
+    /// The SDK context rejects a FIFO on its opened handle with no writer.
+    #[cfg(unix)]
+    #[test]
+    fn context_degrades_a_fifo_manifest_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().expect("create project");
+        let root = dir.path().join(".agents/pm");
+        ready_copy(&root, "demo", "2");
+        std::fs::write(root.join("settings.json"), "{}").expect("write project settings");
+        let manifest = root.join("extensions/demo/manifest.json");
+        std::fs::remove_file(&manifest).expect("remove the regular manifest");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &manifest, rustix::fs::Mode::RUSR)
+            .expect("create FIFO manifest");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let context = Workspace::discover(dir.path()).and_then(|workspace| {
+                workspace.context_with_global(
+                    &crate::ContextOptions::default(),
+                    "2026-01-02T00:00:00Z",
+                    None,
+                )
+            });
+            sender.send(context).expect("send context result");
+        });
+        let context = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("context must not wait for a manifest writer")
+            .expect("render context");
+        worker.join().expect("complete context request");
+        assert_eq!(
+            context["extension_health"]["packages"][0]["status"],
+            "degraded"
+        );
     }
 
     /// A reused directory cannot borrow a different installation's source or revision.
@@ -798,66 +841,82 @@ mod tests {
 
     /// A tracker spelling ending in whitespace survives the CLI's argument trim.
     #[test]
-    fn upgrade_hint_preserves_a_trailing_space_in_the_tracker()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn upgrade_hint_preserves_a_trailing_space_in_the_tracker() {
         let root = Path::new("tracker ");
         let mut copy = CopyDiagnostic::unavailable("demo", "project");
         copy.named = true;
         copy.row["status"] = json!("ok");
         copy.row["update"] = json!("2.0.0");
-        let health = summarize_copies(vec![copy], root).ok_or("health")?;
-        let command = health["next"][0].as_str().ok_or("hint")?;
-        let args = crate::parse_command_args(command).ok_or("hint argv")?;
+        let health = summarize_copies(vec![copy], root).expect("extension health");
+        let command = health["next"][0].as_str().expect("upgrade hint");
+        let args = crate::parse_command_args(command).expect("executable hint");
         assert_eq!(args[2], format!("tracker {}.", std::path::MAIN_SEPARATOR));
-        Ok(())
     }
 
     /// A directory at the observation path is unavailable evidence.
     #[test]
-    fn optional_cache_must_be_a_regular_file() -> std::io::Result<()> {
-        let dir = tempfile::tempdir()?;
+    fn optional_cache_must_be_a_regular_file() {
+        let dir = tempfile::tempdir().expect("create project");
         let path = dir.path().join("observations.json");
-        std::fs::create_dir(&path)?;
+        std::fs::create_dir(&path).expect("create non-regular cache");
         assert!(bounded_json(&path, 1024, false).is_none());
-        Ok(())
     }
 
     /// Context trusts an npm alias only when both the installed name and its registry target are valid.
     #[test]
-    fn context_offline_update_checks_the_whole_alias() -> Result<(), Box<dyn std::error::Error>> {
-        let project = tempfile::tempdir()?;
+    fn context_offline_update_checks_the_whole_alias() {
+        let project = tempfile::tempdir().expect("create project");
         let root = project.path().join(".agents/pm");
         let clock = "2026-01-02T00:00:00Z";
-        ready_copy(&root, "demo", "2.0")?;
-        std::fs::write(root.join("settings.json"), "{}")?;
-        std::fs::create_dir(root.join("runtime"))?;
+        ready_copy(&root, "demo", "2.0");
+        std::fs::write(root.join("settings.json"), "{}").expect("write project settings");
+        std::fs::create_dir(root.join("runtime")).expect("create observation directory");
         let install = root.join("extensions/.managed-extensions.json");
         let observations = root.join("runtime/extension-update-observations.json");
-        std::fs::write(
-            &observations,
-            json!({"version":1,"observations":[{"name":"demo","installed_version":"1",
-                "installed_updated_at":clock,"remote_version":"2.0.0","update_available":true,
-                "checked_at":clock}]})
-            .to_string(),
-        )?;
-        let workspace = Workspace::discover(project.path())?;
+        let observed = json!({"name":"demo","installed_version":"1",
+            "installed_updated_at":clock,"remote_version":"2.0.0","update_available":true,
+            "checked_at":clock});
+        let write_observations = |row: &Value| {
+            std::fs::write(
+                &observations,
+                json!({"version":1,"observations":[row]}).to_string(),
+            )
+            .expect("write observation cache");
+        };
+        write_observations(&observed);
+        let workspace = Workspace::discover(project.path()).expect("discover fixture project");
         let options = crate::ContextOptions::default();
+        let context = || {
+            workspace
+                .context_with_global(&options, clock, None)
+                .expect("render context")
+        };
+        let managed = |input: &str| {
+            let npm = json!({"directory":"demo","name":"demo","scope":"project",
+                "manifest_version":"1","manifest_entry":"index.js","capabilities":[],
+                "installed_at":clock,"updated_at":clock,"source":{"kind":"npm",
+                "input":input,"location":"demo","version":"1.0.0"}});
+            let mut builtin = npm.clone();
+            builtin["directory"] = json!("bundled");
+            builtin["name"] = json!("bundled");
+            builtin["scope"] = json!("global");
+            builtin["source"]["kind"] = json!("builtin");
+            std::fs::write(
+                &install,
+                json!({"version":1,"entries":[npm,builtin]}).to_string(),
+            )
+            .expect("write managed alias and bundled installation");
+        };
+        let approved = "@scope/demo@npm:original@^1.0";
         for (input, advertised) in [
-            ("@scope/demo@npm:original@^1.0", true),
+            (approved, true),
             ("@scope/", false),
             ("@scope/@npm:original", false),
             ("@scope/demo@npm:./original", false),
         ] {
-            std::fs::write(
-                &install,
-                json!({"version":1,"entries":[{"directory":"demo","name":"demo","scope":"project",
-                    "manifest_version":"1","manifest_entry":"index.js","capabilities":[],
-                    "installed_at":clock,"updated_at":clock,"source":{"kind":"npm",
-                    "input":input,"location":"demo","version":"1.0.0"}}]})
-                .to_string(),
-            )?;
-            let context = workspace.context_with_global(&options, clock, None)?;
-            let health = &context["extension_health"];
+            managed(input);
+            let result = context();
+            let health = &result["extension_health"];
             assert_eq!(health["updates_available"], u8::from(advertised), "{input}");
             assert_eq!(
                 health["packages"][0]["update"],
@@ -869,13 +928,32 @@ mod tests {
                 "{input}"
             );
         }
+        managed(approved);
+        assert_eq!(context()["extension_health"]["updates_available"], 1);
+        for (field, invalid) in [
+            ("checked_at", json!(false)),
+            ("checked_at", json!("not a clock")),
+            ("update_available", json!("yes")),
+            ("installed_version", Value::Null),
+            ("installed_updated_at", Value::Null),
+        ] {
+            let mut bad = observed.clone();
+            bad[field] = invalid;
+            write_observations(&bad);
+            assert_eq!(
+                context()["extension_health"]["updates_available"],
+                0,
+                "{field}"
+            );
+        }
         // Keep the installed extension visible while a non-regular cache is ignored.
-        std::fs::remove_file(&observations)?;
-        std::fs::create_dir(&observations)?;
-        let context = workspace.context_with_global(&options, clock, None)?;
+        std::fs::remove_file(&observations).expect("remove regular observation cache");
+        std::fs::create_dir(&observations).expect("replace cache with a directory");
+        let context = workspace
+            .context_with_global(&options, clock, None)
+            .expect("render context");
         assert_eq!(context["extension_health"]["packages"][0]["status"], "ok");
         assert_eq!(context["extension_health"]["updates_available"], 0);
-        Ok(())
     }
 
     /// The complete managed state is ignored if any declared contribution has the wrong type.

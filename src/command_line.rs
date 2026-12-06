@@ -14,17 +14,20 @@ pub(crate) enum Dialect {
 impl Dialect {
     /// Resolves an explicitly declared supported shell, then the platform default.
     pub(crate) fn current() -> Self {
-        match std::env::var("PM_COMMAND_SHELL")
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
+        Self::from_name(&std::env::var("PM_COMMAND_SHELL").unwrap_or_default())
+    }
+
+    /// Interprets an explicit shell name or uses the compile-time platform default.
+    fn from_name(name: &str) -> Self {
+        #[cfg(windows)]
+        const DEFAULT: Dialect = Dialect::Cmd;
+        #[cfg(not(windows))]
+        const DEFAULT: Dialect = Dialect::Posix;
+        match name.trim().to_ascii_lowercase().as_str() {
             "posix" | "sh" | "bash" | "zsh" => Self::Posix,
             "cmd" | "cmd.exe" => Self::Cmd,
             "powershell" | "pwsh" => Self::PowerShell,
-            _ if cfg!(windows) => Self::Cmd,
-            _ => Self::Posix,
+            _ => DEFAULT,
         }
     }
 
@@ -327,8 +330,9 @@ fn decode_caret_argument(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -
             }
             // The collected text starts with a quote and ends at the first
             // quote after an even backslash run, so it contains one argv word.
-            let value = parse_for_shell(&decoded, false, Dialect::Cmd)?.pop()?;
-            return (quote_cmd(&value) == encoded).then_some(value);
+            return parse_for_shell(&decoded, false, Dialect::Cmd)
+                .and_then(|mut args| args.pop())
+                .filter(|value| quote_cmd(value) == encoded);
         }
         slashes = if literal == '\\' { slashes + 1 } else { 0 };
     }

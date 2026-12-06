@@ -170,6 +170,30 @@ fn shell_dialect_literal_arguments() {
     }
 }
 
+/// Explicit shell aliases select a parser independently of the platform default.
+#[test]
+fn explicit_shell_aliases_parse_their_own_literal_arguments() {
+    for (name, literal) in [
+        (" Bash ", "'two words'"),
+        (" CMD.EXE ", "\"two words\""),
+        (" PwSh ", "'two words'"),
+        (" PowerShell ", "'tick''s'"),
+    ] {
+        let shell = Dialect::from_name(name);
+        let value = if name.trim() == "PowerShell" {
+            "tick's"
+        } else {
+            "two words"
+        };
+        assert_eq!(
+            parse_for_shell(literal, true, shell),
+            Some(vec![value.to_owned()]),
+            "{name}"
+        );
+    }
+    assert!(matches!(Dialect::from_name("unknown"), Dialect::Cmd) == cfg!(windows));
+}
+
 /// Truncated or spliced dialect-specific argument encodings have no executable argv.
 #[test]
 fn shell_dialect_rejects_malformed_literal_tokens() {
@@ -180,6 +204,8 @@ fn shell_dialect_rejects_malformed_literal_tokens() {
         r#"pm ^"a%^"b"#,
         r#"pm ^"a% x^""#,
         "pm ^x",
+        "pm ^",
+        r#"pm ^"unfinished^"#,
     ] {
         assert!(
             parse_for_shell(input, true, Dialect::Cmd).is_none(),

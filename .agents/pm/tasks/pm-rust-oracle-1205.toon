@@ -6,14 +6,14 @@ status: open
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-05T19:57:19.377Z"
-updated_at: "2026-12-06T05:53:55.489Z"
+updated_at: "2026-12-06T06:20:16.664Z"
 deadline: "2026-12-06T00:00:00.000Z"
 author: codex-sol
 estimated_minutes: 150
 acceptance_criteria: "Run both Quick Rust shards against the installed package and the crash harness, document each divergence, verify both tar dependency trees and audit results, and publish exact-head CI evidence."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rust-github-209f88df620c-200,related,"2026-12-05T19:57:19.377Z",codex-sol,"cli:create:dep",detected
-comments[19]{created_at,author,text}:
+comments[21]{created_at,author,text}:
   "2026-12-05T19:57:22.183Z",codex-sol,"Read #200, #219 and failed Quick Rust logs on #227 and #238. Baseline both shards with failure continuation before changes. Main pins the differential and crash oracles to 2026.11.18 and the benchmark oracle to 2026.10.21."
   "2026-12-05T19:58:20.281Z",codex-sol,"Installed both lockfiles. In tests/oracle and tests/bench-oracle, npm ls tar --all shows a single @unbrained/pm-cli@2026.12.5 -> tar@8.0.4. npm audit in each directory reports zero vulnerabilities."
   "2026-12-05T20:01:13.271Z",codex-sol,"Issue #219 stays open independently. In the 2026.12.5 published SDK, the linked-test force timer still delegates to killProcessTree with the saved process id, and the POSIX group signal precedes its child liveness check. The pin and the clean npm audits do not certify timeout ownership."
@@ -33,6 +33,8 @@ comments[19]{created_at,author,text}:
   "2026-12-06T05:28:48.433Z",codex-sol,"Coverage continuation begins from 5d69b66. Both instrumented shards passed. The exact union measured 5657/5694 branch outcomes, 24428/24481 lines, 2557/2564 functions, and 40171/40316 regions. Will validate the source-level gaps and add behavioral controls or remove unreachable paths without changing coverage thresholds."
   "2026-12-06T05:47:35.663Z",codex-sol,"Verified both exact-head profile artifacts against the CI merge tree. Direct cargo llvm-cov report exposed incompatible function hashes across checkout paths. The source-level diagnostic matched every CI counter by symbol and counter count and reproduced all 37 missed branch outcomes: command-line decoding 2, list intent 9, CLI recovery 15, SDK ownership 2, static extension health 6 and shared read output 3. Official exact-head CI remains the gate."
   "2026-12-06T05:53:53.612Z",codex-sol,"Continuation 2 coverage repair: the pinned nightly and workflow report inputs located 37 baseline misses, grouped as command-line 2, list intent 9, dispatcher 15, SDK mutation 2, extension health 6, and read output 3. Added public CLI and SDK checks for shell encoding, credential and recovery text, installed manifest/registry observations, list receipt charging and replay, and close-ended ownership. Removed impossible or duplicate states with reasons in the commit. The targeted instrumented run passed 66 library, 3 binary and 8 CLI tests, then emitted the local changed-module coverage report. Six independent negative controls failed as intended: bare caret, invalid alias parent, attached actor flag, shared receipt recharge, wrong replay prefix, and close-ended release. The exact branch union is left to cross-platform CI. Full clippy and formatting passed. The tracker runner selected and passed the shared-list SDK behavior test."
+  "2026-12-06T06:14:38.250Z",codex-sol,"Exact head 0d71541 passed both instrumented shards. Its CI union narrowed the real gaps from 37 to three branch outcomes (5661/5664), with six lines, one function and 69 regions still missed. Verified 4,257 downloaded per-process profiles against the CI merge identity. LLVM summarizes each function group using its best instantiation, not by combining individual branch outcomes across differently built instances. The three residual outcomes are the in-process repeated-section guard, the executable long-holder truncation branch, and SDK regular-handle refusal. The other regions include test setup propagation, unreachable validated retry exits, malformed offline observations, and platform-specific shell selection. No threshold or file filter changes."
+  "2026-12-06T06:20:15.262Z",codex-sol,"Residual repair: the pinned-nightly targeted report observed both sides of repeated-section ambiguity (1/4), long-holder truncation (1/2), and regular opened-handle refusal (4/96). The targeted run passed 17 library, three binary and two CLI tests. Independent source reverts failed on the PowerShell alias, accepted bundled install record, FIFO watchdog, ambiguous section recovery and durable long-holder display. Cache tests exercise missing and malformed observation fields, and the previous list recharge and replay controls still pass. Formatting and exact all-target Clippy passed. Coverage tooling and thresholds remain unchanged."
 files[41]{path,scope}:
   .github/workflows/ci.yml,project
   Cargo.lock,project
@@ -75,7 +77,7 @@ files[41]{path,scope}:
   tests/support/main_unit.rs,project
   tests/support/mutation_unit.rs,project
   tests/support/orientation_context_unit.rs,project
-tests[11]:
+tests[12]:
   - command: node --test scripts/crash-oracle-pin.test.mts
     scope: project
     provenance:
@@ -160,6 +162,13 @@ tests[11]:
     provenance:
       author: codex-sol
       created_at: "2026-12-06T05:49:10.619Z"
+      source_kind: local_mutation
+      source_ref: cert/oracle-2026-12-05
+  - command: "cargo test --locked --lib --bin pm-rust --test cli_dispatch --no-fail-fast -- repeated_context_recovery_follows_the_sdk_refusal human_claim_activity_distinguishes_unavailable_evidence shell_dialect_rejects_malformed_literal_tokens explicit_shell_aliases_parse_their_own_literal_arguments orientation_context::extension_health::tests shared_list_budget_recharges_receipts_and_preserves_replay list_shared_budget_preserves_the_cli_replay_prefix"
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-06T06:14:39.390Z"
       source_kind: local_mutation
       source_ref: cert/oracle-2026-12-05
 docs[3]{path,scope}:

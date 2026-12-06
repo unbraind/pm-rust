@@ -3690,3 +3690,48 @@ fn enum_recovery_preserves_structured_values_and_prefers_requested_json() {
         assert_eq!(payload["examples"], expected, "{invocation:?}");
     }
 }
+
+/// An actual native context refusal offers help rather than guessing between repeated operands.
+#[test]
+fn repeated_context_recovery_follows_the_sdk_refusal() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join(".agents/pm");
+    fs::create_dir_all(&root)?;
+    fs::write(root.join("settings.json"), "{}")?;
+    let workspace = pm_rust::Workspace::discover(directory.path())?;
+    let options = pm_rust::ContextOptions {
+        sections: vec!["invalid".to_owned(), "activity".to_owned()],
+        ..pm_rust::ContextOptions::default()
+    };
+    let error = workspace
+        .context(&options, "2026-01-02T00:00:00Z")
+        .err()
+        .ok_or("repeated sections should refuse")?;
+    let pm_rust::PmRustError::CommandRefusal {
+        detail,
+        context,
+        exit_code,
+    } = error
+    else {
+        return Err("wrong context refusal".into());
+    };
+    let args = [
+        "context",
+        "--section=invalid",
+        "--section=activity",
+        "--json",
+    ]
+    .map(str::to_owned);
+    let source = super::orientation_error_json(&detail, &context, &args, exit_code);
+    let mut rendered = Vec::new();
+    super::write_command_refusal_to(&mut rendered, &detail, &context, &args, &source)?;
+    let payload: serde_json::Value = serde_json::from_slice(&rendered)?;
+    assert_eq!(
+        payload["examples"],
+        serde_json::json!([
+            "pm context --help",
+            "pm contracts --command context --flags-only --json"
+        ])
+    );
+    Ok(())
+}

@@ -1574,12 +1574,15 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
     // parser. Bootstrap options may precede the command in normalized_args.
     let index = invocation.command.unwrap_or_default();
     let root = args.get(index).map_or("", String::as_str);
-    let path = if root == "item" {
-        args.get(index + 1)
-            .map_or_else(|| root.to_owned(), |leaf| format!("item {leaf}"))
-    } else {
-        root.to_owned()
-    };
+    // A recognized item dispatch includes its leaf. Joining the bounded path
+    // also preserves item-level help for an incomplete invocation.
+    let path = args
+        .iter()
+        .skip(index)
+        .take(1 + usize::from(root == "item"))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
     let contracts =
         pm_rust::render_pm_command(["contracts", "--command", &path, "--flags-only", "--json"]);
     for example in payload["examples"].as_array_mut().into_iter().flatten() {
@@ -1597,31 +1600,36 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
         .and_then(|surface| surface.strip_prefix("--"))
         .unwrap_or_default();
     let mut matching = invocation.options.iter().filter(|opt| opt.name == flag);
-    let retry = matching.next().and_then(|opt| {
-        let value = opt.value?;
-        let attached = args[opt.start].contains('=');
-        if matching.next().is_some()
-            || (!attached && value.starts_with('-'))
-            || value.contains(['=', ',', ':', '\n'])
-            || domain.iter().any(|allowed| allowed == value)
-        {
-            return None;
-        }
-        let replacement = if invocation.options.iter().any(|opt| opt.name == "json")
-            && domain.iter().any(|v| v == "json")
-        {
-            "json"
-        } else {
-            domain.first()?.as_str()?
-        };
-        let mut retry = args.clone();
-        if attached {
-            retry[opt.start] = format!("{}={replacement}", args[opt.start].split_once('=')?.0);
-        } else {
-            replacement.clone_into(&mut retry[opt.start + 1]);
-        }
-        Some(render_recovery(&retry))
-    });
+    let retry = matching
+        .next()
+        .and_then(|opt| opt.value.map(|value| (opt, value)))
+        .and_then(|(opt, value)| {
+            let original = args[opt.start].as_str();
+            let attachment = original.split_once('=');
+            if matching.next().is_some()
+                || (attachment.is_none() && value.starts_with('-'))
+                || value.contains(['=', ',', ':', '\n'])
+                || domain.iter().any(|allowed| allowed == value)
+            {
+                return None;
+            }
+            let replacement = if invocation.options.iter().any(|opt| opt.name == "json")
+                && domain.iter().any(|v| v == "json")
+            {
+                Some("json")
+            } else {
+                domain.first().and_then(serde_json::Value::as_str)
+            };
+            replacement.map(|replacement| {
+                let mut retry = args.clone();
+                if let Some((key, _)) = attachment {
+                    retry[opt.start] = format!("{key}={replacement}");
+                } else {
+                    replacement.clone_into(&mut retry[opt.start + 1]);
+                }
+                render_recovery(&retry)
+            })
+        });
     let help = pm_rust::render_pm_command([root, "--help"]);
     payload["examples"] = retry.map_or_else(
         || serde_json::json!([help, contracts]),

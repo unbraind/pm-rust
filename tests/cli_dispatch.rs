@@ -3955,6 +3955,15 @@ fn human_claim_activity_distinguishes_unavailable_evidence()
     let no_clock = conflict()?;
     assert!(no_clock.contains("activity unknown"));
     assert!(no_clock.contains("(no valid activity time)"), "{no_clock}");
+    let long_holder = "holder".repeat(29);
+    set_legacy_holder(&item, &long_holder)?;
+    let long = conflict()?;
+    let holder_line = long
+        .lines()
+        .find(|line| line.starts_with("Held by:"))
+        .ok_or("claim-holder line")?;
+    assert!(holder_line.starts_with(&format!("Held by: {}...", &long_holder[..120])));
+    assert!(!holder_line.contains(&long_holder));
     Ok(())
 }
 
