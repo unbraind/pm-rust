@@ -3810,10 +3810,10 @@ fn repeated_section_recovery_is_addressed_help() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// Context treats a non-regular manifest as degraded without waiting for a writer.
+/// Context refuses a non-regular manifest without waiting for a writer.
 #[cfg(unix)]
 #[test]
-fn extension_health_fifo_manifest_completes() -> Result<(), Box<dyn std::error::Error>> {
+fn extension_health_fifo_manifest_refuses_promptly() -> Result<(), Box<dyn std::error::Error>> {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -3843,16 +3843,10 @@ fn extension_health_fifo_manifest_completes() -> Result<(), Box<dyn std::error::
         std::thread::sleep(Duration::from_millis(10));
     }
     let output = child.wait_with_output()?;
-    assert!(output.status.success());
-    let context: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(
-        context["extension_health"]["packages"][0]["name"],
-        "fixture"
-    );
-    assert_eq!(
-        context["extension_health"]["packages"][0]["status"],
-        "degraded"
-    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(receipt["code"], "unsupported_native_context");
     Ok(())
 }
 
@@ -3915,6 +3909,114 @@ fn human_recovery_quotes_empty_and_spaced_type_names() -> Result<(), Box<dyn std
             "{diagnostic}"
         );
     }
+    Ok(())
+}
+
+/// The first replayable type produces a successful retry for both option spellings.
+#[test]
+fn search_recovery_skips_unusable_type_names() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    let settings = workspace.path().join(".agents/pm/settings.json");
+    for unusable in ["", "a,b"] {
+        fs::write(
+            &settings,
+            serde_json::json!({"item_types":{"definitions":[{"name":unusable},{"name":"B custom type"}]}}).to_string(),
+        )?;
+        for (spelling, suffix) in [
+            (&["--type=missing-type"][..], &["--type=B custom type"][..]),
+            (
+                &["--type", "missing-type"][..],
+                &["--type", "B custom type"][..],
+            ),
+        ] {
+            let mut invocation = vec!["search", "Dispatch", "--json"];
+            invocation.extend_from_slice(spelling);
+            let failure = pm_rust(&workspace, &invocation)?;
+            assert_eq!(failure.status.code(), Some(2));
+            let receipt: serde_json::Value = serde_json::from_slice(&failure.stderr)?;
+            assert_eq!(receipt["recovery"]["allowed_values"][0], unusable);
+            let retry = receipt["examples"][0].as_str().ok_or("retry example")?;
+            let argv = pm_rust::parse_recovery_command(retry).ok_or("retry argv")?;
+            let argv: Vec<_> = argv[1..].iter().map(String::as_str).collect();
+            assert!(argv.ends_with(suffix), "{argv:?}");
+            let replay = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                .current_dir(workspace.path())
+                .args(&argv)
+                .output()?;
+            assert!(
+                replay.status.success(),
+                "{}",
+                String::from_utf8_lossy(&replay.stderr)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `PowerShell` recovery preserves a literal stop marker and the next multiword argv entry.
+#[test]
+fn powershell_search_recovery_delivers_literal_argv() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    let refused = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(workspace.path())
+        .env("PM_COMMAND_SHELL", "powershell")
+        .args([
+            "search",
+            "--type=not-a-type",
+            "--json",
+            "--",
+            "--%",
+            "two words",
+        ])
+        .output()?;
+    assert_eq!(refused.status.code(), Some(2));
+    let receipt: serde_json::Value = serde_json::from_slice(&refused.stderr)?;
+    let example = receipt["examples"][0].as_str().ok_or("retry example")?;
+    let arguments = example.strip_prefix("pm ").ok_or("pm invocation")?;
+    assert!(
+        arguments.ends_with("'--' (,'--%') 'two words'"),
+        "{example}"
+    );
+    fs::write(
+        workspace.path().join("argv.cjs"),
+        "console.log(JSON.stringify(process.argv.slice(2)))",
+    )?;
+    fs::write(
+        workspace.path().join("read-argv.ps1"),
+        format!(
+            "$PSNativeCommandArgumentPassing = 'Standard'\n& node argv.cjs {arguments}\n$PSNativeCommandArgumentPassing = 'Legacy'\n& node argv.cjs {arguments}\nexit $LASTEXITCODE\n"
+        ),
+    )?;
+    let shell = Command::new("pwsh")
+        .current_dir(workspace.path())
+        .args(["-NoLogo", "-NoProfile", "-File", "read-argv.ps1"])
+        .output();
+    let shell = match shell {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("pwsh unavailable; checked command rendering only");
+            return Ok(());
+        }
+        result => result?,
+    };
+    assert!(
+        shell.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shell.stderr)
+    );
+    let replays: Vec<Vec<String>> = String::from_utf8(shell.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(replays.len(), 2);
+    for argv in &replays {
+        assert!(
+            argv.ends_with(&["--".to_owned(), "--%".to_owned(), "two words".to_owned()]),
+            "{argv:?}"
+        );
+    }
+    assert_eq!(replays[0], replays[1]);
     Ok(())
 }
 

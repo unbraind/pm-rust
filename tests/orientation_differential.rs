@@ -1031,6 +1031,7 @@ fn context_numeric_control_domains() -> TestResult {
 /// Minimal static extension discovery matches the oracle; richer policy refuses explicitly.
 #[test]
 fn context_static_extension_contract() -> TestResult {
+    assert!(include_str!("../docs/COMPATIBILITY.md").contains("There is no maximum age."));
     let Some(published) = published_cli::published_cli_or_skip("orientation extension health")
     else {
         return Ok(());
@@ -1076,26 +1077,36 @@ fn context_static_extension_contract() -> TestResult {
     fs::write(global.join("entry.mjs"), "export function register() {}")?;
     fs::write(global.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
     fs::create_dir_all(project.join("runtime"))?;
+    let installed = "2026-07-01T10:00:00.000Z";
     let state = json!({"version":1,"entries":[{"directory":"fixture-extension","name":"fixture-extension","scope":"project",
-        "manifest_version":"1.0.0","manifest_entry":"entry.mjs","capabilities":[],"installed_at":CLOCK,"updated_at":CLOCK,
+        "manifest_version":"1.0.0","manifest_entry":"entry.mjs","capabilities":[],"installed_at":installed,"updated_at":installed,
         "source":{"kind":"npm","input":"npm:fixture-extension","location":"fixture-extension","package":"fixture-extension","version":"1.0.0"}}]});
     fs::write(
         project.join("extensions/.managed-extensions.json"),
         state.to_string(),
     )?;
-    let observation = json!({"version":1,"observations":[{"name":"fixture-extension","installed_version":"1.0.0","installed_updated_at":CLOCK,"remote_version":"1.1.0","update_available":true,"checked_at":CLOCK}]});
-    fs::write(
-        project.join("runtime/extension-update-observations.json"),
-        observation.to_string(),
-    )?;
-    let expected = oracle(&driver, root.path(), &args)?;
-    compare(&expected, &native(root.path(), &args)?, &args);
-    let response: Value = serde_json::from_slice(&expected.stdout)?;
-    assert_eq!(response["extension_health"]["updates_available"], 1);
-    assert_eq!(
-        response["extension_health"]["packages"][0]["shadowed_by"],
-        "project"
-    );
+    for (checked_at, updates) in [
+        ("2026-07-01T10:00:01.000Z", 1),
+        ("2026-08-22T10:05:00.000Z", 1),
+        ("2026-08-22T10:05:01.000Z", 0),
+    ] {
+        let observation = json!({"version":1,"observations":[{"name":"fixture-extension","installed_version":"1.0.0","installed_updated_at":installed,"remote_version":"1.1.0","update_available":true,"checked_at":checked_at}]});
+        fs::write(
+            project.join("runtime/extension-update-observations.json"),
+            observation.to_string(),
+        )?;
+        let expected = oracle(&driver, root.path(), &args)?;
+        compare(&expected, &native(root.path(), &args)?, &args);
+        let response: Value = serde_json::from_slice(&expected.stdout)?;
+        assert_eq!(
+            response["extension_health"]["updates_available"], updates,
+            "{checked_at}"
+        );
+        assert_eq!(
+            response["extension_health"]["packages"][0]["shadowed_by"],
+            "project"
+        );
+    }
     manifest["contributions"] = json!({});
     fs::write(path.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
     let rejected = native(root.path(), &args)?;
@@ -1112,6 +1123,142 @@ fn context_static_extension_contract() -> TestResult {
     );
     Ok(())
 }
+/// The locked loader sees policy before discovery and recognizes an oversized declaration.
+#[test]
+fn context_extension_certification_boundaries_match_published_discovery() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("extension discovery boundaries")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[item("sample-a", "Task", "open", 1)])?;
+    let pm_root = root.path().join(".agents/pm");
+    let settings_path = pm_root.join("settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&settings_path)?)?;
+    let discovery = || -> Result<Value, Box<dyn std::error::Error>> {
+        let interpreter = PathBuf::from(
+            std::env::var("PM_NODE_INTERPRETER").unwrap_or_else(|_| "node".to_owned()),
+        );
+        let mut command = published_cli::oracle_command(&interpreter);
+        mutation_differential::isolate_environment(&mut command);
+        let output = command
+            .current_dir(root.path())
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/extension-discovery.mts"))
+            .arg(&published.package_root)
+            .arg(&pm_root)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let refused = |args: &[&str]| -> TestResult {
+        let actual = native(root.path(), args)?;
+        assert_eq!(actual.status.code(), Some(2), "{args:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&actual.stderr)?["code"],
+            "unsupported_native_context"
+        );
+        Ok(())
+    };
+    let full = ["context", "--json"];
+    let omit = ["context", "--json", "--no-extension-health"];
+    for (enabled, disabled) in [(vec!["ghost"], vec![]), (vec![], vec!["ghost"])] {
+        settings["extensions"] = json!({"enabled":enabled,"disabled":disabled});
+        fs::write(&settings_path, settings.to_string())?;
+        assert_eq!(
+            discovery()?,
+            json!({"enabled":enabled,"disabled":disabled,"overrides":[]})
+        );
+        refused(&full)?;
+        compare(
+            &oracle(&driver, root.path(), &omit)?,
+            &native(root.path(), &omit)?,
+            &omit,
+        );
+    }
+
+    settings["extensions"] = json!({"enabled":[],"disabled":[]});
+    fs::write(&settings_path, settings.to_string())?;
+    let package = pm_root.join("extensions/scorer");
+    fs::create_dir_all(&package)?;
+    fs::write(package.join("entry.mjs"), "export function register() {}")?;
+    let manifest = json!({
+        "name":"scorer","version":"1.0.0","entry":"entry.mjs",
+        "description":"x".repeat(1 << 20),
+        "contributions":{"schema_version":1,"service_overrides":["context_relevance"]}
+    });
+    fs::write(package.join("manifest.json"), manifest.to_string())?;
+    // The published loader can inspect the complete declaration. The native
+    // slice cannot, so it must refuse instead of silently using core ranking.
+    assert_eq!(discovery()?["overrides"], json!(["context_relevance"]));
+    refused(&full)?;
+    refused(&omit)
+}
+
+/// Lexical and physical containment independently govern the published copy's status.
+#[cfg(unix)]
+#[test]
+fn context_extension_entry_containment_matches_published_loader() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("extension entry containment")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[item("sample-a", "Task", "open", 1)])?;
+    let extensions = root.path().join(".agents/pm/extensions");
+    let package = extensions.join("fixture");
+    let sibling = extensions.join("other");
+    fs::create_dir_all(&package)?;
+    fs::create_dir_all(&sibling)?;
+    fs::write(
+        sibling.join("manifest.json"),
+        r#"{"name":"fixture","version":"1.0.0","entry":"entry.mjs","priority":1}"#,
+    )?;
+    for directory in [&package, &sibling] {
+        fs::write(directory.join("entry.mjs"), "export function register() {}")?;
+    }
+    std::os::unix::fs::symlink(&package, sibling.join("back"))?;
+    std::os::unix::fs::symlink(&sibling, package.join("out"))?;
+    let args = ["context", "--json"];
+    for (entry, status) in [
+        ("../other/back/entry.mjs", "degraded"),
+        ("out/entry.mjs", "degraded"),
+        ("unused/../entry.mjs", "ok"),
+    ] {
+        fs::write(
+            package.join("manifest.json"),
+            json!({"name":"fixture","version":"1.0.0","entry":entry,"priority":2}).to_string(),
+        )?;
+        let expected = oracle(&driver, root.path(), &args)?;
+        assert!(
+            expected.status.success(),
+            "{}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        let health: Value = serde_json::from_slice(&expected.stdout)?;
+        assert_eq!(health["extension_health"]["packages"][0]["status"], status);
+        compare(&expected, &native(root.path(), &args)?, &args);
+    }
+    Ok(())
+}
+
 /// Disabled feedback is a real process setting and leaves the tracker unchanged.
 #[test]
 fn context_usage_disabled_is_read_only() -> TestResult {

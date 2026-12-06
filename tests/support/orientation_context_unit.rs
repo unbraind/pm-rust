@@ -606,6 +606,42 @@ fn context_explicit_global_root() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// A manifest too large to certify never bypasses the override guard.
+#[test]
+fn context_refuses_oversized_manifest_overrides() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace, _) = workspace()?;
+    let package = workspace.pm_root().join("extensions/scorer");
+    fs::create_dir_all(&package)?;
+    let path = package.join("manifest.json");
+    for content in [
+        json!({"description":"x".repeat(1 << 20),"contributions":{"service_overrides":["context_relevance"]}}),
+        json!({"description":"x".repeat(1 << 20)}),
+    ] {
+        fs::write(&path, content.to_string())?;
+        for no_extension_health in [false, true] {
+            let refused = workspace.context_with_global(
+                &ContextOptions {
+                    no_extension_health,
+                    ..Default::default()
+                },
+                NOW,
+                None,
+            );
+            assert!(
+                refused.is_err(),
+                "an unchecked manifest cannot certify ranking"
+            );
+        }
+    }
+    fs::remove_file(path)?;
+    assert!(
+        workspace
+            .context_with_global(&ContextOptions::default(), NOW, None)
+            .is_ok()
+    );
+    Ok(())
+}
+
 /// Structural ordering handles every lifecycle bucket and optional tiebreak.
 #[test]
 fn structural_and_signal_ordering() -> Result<(), Box<dyn std::error::Error>> {
@@ -1829,6 +1865,31 @@ fn fixture_extension_health(
     )
 }
 
+/// Configured policy is assessed even if neither scope has any installed copies.
+#[test]
+fn extension_policy_refuses_on_empty_inventory() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace, _) = workspace()?;
+    for extensions in [
+        json!({"enabled":["ghost"],"disabled":[]}),
+        json!({"enabled":[],"disabled":["ghost"]}),
+        json!({"policy":{"mode":"off","trust_mode":"audit"}}),
+    ] {
+        assert!(
+            fixture_extension_health(&workspace, &json!({"extensions":extensions}), None).is_err()
+        );
+    }
+    for extensions in [
+        json!({"enabled":[],"disabled":[]}),
+        json!({"policy":{"mode":"off","trust_mode":"off"}}),
+    ] {
+        assert!(
+            fixture_extension_health(&workspace, &json!({"extensions":extensions}), None)?
+                .is_none()
+        );
+    }
+    Ok(())
+}
+
 /// Rich extension metadata and configured policy require the explicit omission flag.
 #[test]
 fn extension_health_refusal_boundary() -> Result<(), Box<dyn std::error::Error>> {
@@ -1880,7 +1941,8 @@ fn extension_health_refusal_boundary() -> Result<(), Box<dyn std::error::Error>>
             .is_err()
     );
     fs::write(path.join("manifest.json"), "{broken}")?;
-    assert!(context_state_boundary(&workspace, &[], None).is_ok());
+    assert!(fixture_extension_health(&workspace, &empty, None).is_err());
+    assert!(context_state_boundary(&workspace, &[], None).is_err());
     Ok(())
 }
 

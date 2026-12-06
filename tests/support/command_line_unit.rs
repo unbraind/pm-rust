@@ -219,3 +219,33 @@ fn shell_dialect_rejects_malformed_literal_tokens() {
         Some(vec![windows_arg.to_owned()])
     );
 }
+
+/// Only the generated one-element array is a literal stop marker in native argv.
+#[test]
+fn powershell_stop_marker_round_trip() {
+    let shell = Dialect::PowerShell;
+    let values = ["pm", "search", "--", "--%", "two words", "--%"];
+    let command = values.map(|arg| shell.quote(arg)).join(" ");
+    assert_eq!(command, "pm search '--' (,'--%') 'two words' (,'--%')");
+    assert_eq!(
+        parse_for_shell("pm (,'--%')\t(,'--%')\nword", false, shell),
+        Some(["pm", "--%", "--%", "word"].map(str::to_owned).to_vec())
+    );
+    for single_command in [false, true] {
+        assert_eq!(
+            parse_for_shell(&command, single_command, shell),
+            Some(values.map(str::to_owned).to_vec())
+        );
+        for unsupported in [
+            "pm search -- --% 'two words'",
+            "pm search '--' '--%' 'two words'",
+            "pm search '--' '--%'",
+            "pm search '--' ('--%') 'two words'",
+            "pm search '--' (,'not a marker')",
+            "pm search '--' (,'--%')suffix",
+            "pm search '--' (,'--%'",
+        ] {
+            assert_eq!(parse_for_shell(unsupported, single_command, shell), None);
+        }
+    }
+}
