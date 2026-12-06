@@ -1593,8 +1593,7 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
     let Some(domain) = payload["recovery"]["allowed_values"].as_array() else {
         return;
     };
-    // The enum producers supply an allowed domain only for --type or
-    // --section. Each consumes one value per occurrence.
+    // Enum recovery consumes one value per occurrence.
     let flag = payload["refusal"]["surface"]
         .as_str()
         .and_then(|surface| surface.strip_prefix("--"))
@@ -1613,12 +1612,21 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
             {
                 return None;
             }
-            let replacement = if invocation.options.iter().any(|opt| opt.name == "json")
+            let replacement = if flag == "format"
+                && invocation.options.iter().any(|opt| opt.name == "json")
                 && domain.iter().any(|v| v == "json")
             {
                 Some("json")
             } else {
-                domain.first().and_then(serde_json::Value::as_str)
+                domain
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .find(|candidate| {
+                        !candidate.is_empty()
+                            && candidate.trim() == *candidate
+                            && !candidate.starts_with('-')
+                            && !candidate.contains(['=', ',', ':', '\r', '\n'])
+                    })
             };
             replacement.map(|replacement| {
                 let mut retry = args.clone();

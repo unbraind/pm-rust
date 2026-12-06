@@ -96,12 +96,14 @@ flag. That variadic spelling remains outside the native command slice.
 Native context keeps these bounded exceptions for extension diagnostics and
 identity refusals:
 
-- An unavailable or oversized manifest produces a degraded copy. An incomplete
-  extension inventory produces a degraded row for the affected scope. This
-  keeps context responsive and makes inspection failures visible.
+- A missing manifest produces a degraded copy. Native context refuses an
+  unreadable, invalid, or oversized manifest because it cannot rule out a
+  ranking override, even with `--no-extension-health`. An incomplete extension
+  inventory produces a degraded row for the affected scope.
 - Offline update evidence needs the discovered directory, normalized name and
-  manifest version to match its managed record. The freshness cutoff uses the
-  context request's clock and its five-minute tolerance. The identity mismatch
+  manifest version to match its managed record. There is no maximum age.
+  The five-minute tolerance only rejects `checked_at` timestamps more than
+  five minutes ahead of the context request's clock. The identity mismatch
   is tracked in [pm-cli#1824](https://github.com/unbraind/pm-cli/issues/1824).
 - When rejecting an identity redacts a separate argument, native recovery
   tells the caller to check those arguments before replay. The evidence and

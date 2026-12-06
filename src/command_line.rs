@@ -11,6 +11,11 @@ pub(crate) enum Dialect {
     PowerShell,
 }
 
+/// The native-command binder consumes this scalar even if it was quoted.
+const PS_STOP_PARSING: &str = "--%";
+/// Unary comma wraps the string in a one-member array for native argument binding.
+const PS_LITERAL_STOP: &str = "(,'--%')";
+
 impl Dialect {
     /// Resolves an explicitly declared supported shell, then the platform default.
     pub(crate) fn current() -> Self {
@@ -61,6 +66,10 @@ impl Dialect {
                 quoted
             }
             Self::Cmd => quote_cmd(value),
+            // PowerShell's unary comma makes a one-member array in expression mode:
+            // https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_operators#comma-operator-
+            // The native binder enumerates the array but only consumes a scalar "--%".
+            Self::PowerShell if value == PS_STOP_PARSING => PS_LITERAL_STOP.to_owned(),
             Self::PowerShell => format!(
                 "'{}'",
                 value.chars().fold(String::new(), |mut output, ch| {
@@ -209,7 +218,7 @@ fn parse_for_shell(text: &str, single_command: bool, shell: Dialect) -> Option<V
         }
         if quote.is_none() && matches!(ch, ' ' | '\t' | '\n') {
             if started {
-                args.push(std::mem::take(&mut arg));
+                push_scalar(&mut args, std::mem::take(&mut arg), shell)?;
                 started = false;
             }
             continue;
@@ -233,6 +242,10 @@ fn parse_for_shell(text: &str, single_command: bool, shell: Dialect) -> Option<V
             // Treat a bare caret escape as outside the renderer's grammar.
             arg = decode_caret_argument(&mut chars)?;
             started = true;
+            continue;
+        }
+        if shell == Dialect::PowerShell && !started && ch == '(' {
+            args.push(decode_powershell_stop(&mut chars)?);
             continue;
         }
         started = true;
@@ -291,9 +304,28 @@ fn parse_for_shell(text: &str, single_command: bool, shell: Dialect) -> Option<V
         return None;
     }
     if started {
-        args.push(arg);
+        push_scalar(&mut args, arg, shell)?;
     }
     Some(args)
+}
+
+/// Consumes the remainder of the renderer's fixed array expression, not general syntax.
+fn decode_powershell_stop(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
+    for expected in PS_LITERAL_STOP.chars().skip(1) {
+        if chars.next() != Some(expected) {
+            return None;
+        }
+    }
+    matches!(chars.peek(), None | Some(' ' | '\t' | '\n')).then(|| PS_STOP_PARSING.to_owned())
+}
+
+/// Refuses a `PowerShell` scalar that would be consumed by native argument binding.
+fn push_scalar(args: &mut Vec<String>, arg: String, shell: Dialect) -> Option<()> {
+    if shell == Dialect::PowerShell && arg == PS_STOP_PARSING {
+        return None;
+    }
+    args.push(arg);
+    Some(())
 }
 
 /// Decodes a canonical caret-quoted argv word, rejecting a spliced command or malformed escape.

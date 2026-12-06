@@ -1684,6 +1684,52 @@ fn search_refusals_match_oracle() -> TestResult {
     Ok(())
 }
 
+/// The native retry selects an operand that also succeeds on the locked published CLI.
+#[test]
+fn search_recovery_replacement_replays_on_published_cli() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("custom search recovery") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = write_driver(scratch.path(), &published)?;
+    let tracker = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, tracker.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    let settings_path = tracker.path().join(".agents/pm/settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&settings_path)?)?;
+    settings["item_types"] =
+        json!({"definitions":[{"name":""},{"name":"a,b"},{"name":"B custom type"}]});
+    fs::write(settings_path, settings.to_string())?;
+    for invocation in [
+        &["search", "sample", "--type", "bad", "--json"][..],
+        &["search", "--type=bad", "--json", "--", "--%", "two words"][..],
+    ] {
+        let expected = oracle(&driver, tracker.path(), invocation)?;
+        let rejected = native(tracker.path(), invocation, false)?;
+        assert_eq!(expected.status.code(), Some(2));
+        assert_eq!(rejected.status.code(), Some(2));
+        let expected: Value = serde_json::from_slice(&expected.stderr)?;
+        let rejected: Value = serde_json::from_slice(&rejected.stderr)?;
+        assert_eq!(expected["code"], rejected["code"]);
+        // The published diagnostic splits commas in its displayed domain.
+        // Compare the actual refusal code and replay, not that display list.
+        let example = rejected["examples"][0].as_str().ok_or("retry example")?;
+        let argv = pm_rust::parse_recovery_command(example).ok_or("retry argv")?;
+        let replay: Vec<_> = argv[1..].iter().map(String::as_str).collect();
+        let expected = oracle(&driver, tracker.path(), &replay)?;
+        assert!(
+            expected.status.success(),
+            "{}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        output(&expected, &native(tracker.path(), &replay, false)?, &replay);
+    }
+    Ok(())
+}
+
 /// A bounded snapshot can be replayed exactly and refuses changed projected rows.
 #[test]
 fn search_output_cursor_replays_and_refuses_stale_rows() -> TestResult {

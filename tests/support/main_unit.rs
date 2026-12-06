@@ -3656,6 +3656,18 @@ fn enum_recovery_preserves_structured_values_and_prefers_requested_json() {
             Some("pm deps sample-one --format json --json"),
         ),
         (
+            &["deps", "sample-one", "--format", "bad"][..],
+            "--format",
+            &["markdown", "json"][..],
+            Some("pm deps sample-one --format markdown"),
+        ),
+        (
+            &["deps", "sample-one", "--format", "bad", "--json"][..],
+            "--format",
+            &["markdown"][..],
+            Some("pm deps sample-one --format markdown --json"),
+        ),
+        (
             &["search", "word", "--type", "Task,Note"][..],
             "--type",
             &["Task"][..],
@@ -3688,6 +3700,53 @@ fn enum_recovery_preserves_structured_values_and_prefers_requested_json() {
             |retry| serde_json::json!([retry, help]),
         );
         assert_eq!(payload["examples"], expected, "{invocation:?}");
+    }
+}
+
+/// Unsafe configured names never become search operands, even in an empty usable domain.
+#[test]
+fn enum_recovery_needs_a_replayable_replacement() {
+    let invalid = [
+        None,
+        Some(""),
+        Some(" leading"),
+        Some("trailing "),
+        Some("-flag"),
+        Some("a=b"),
+        Some("a,b"),
+        Some("a:b"),
+        Some("a\nb"),
+        Some("a\rb"),
+    ];
+    for safe in [None, Some("A custom type")] {
+        let mut allowed: Vec<_> = invalid
+            .into_iter()
+            .map(|value| serde_json::json!(value))
+            .collect();
+        if let Some(safe) = safe {
+            allowed.extend([serde_json::json!(safe), serde_json::json!("json")]);
+        }
+        let mut payload = serde_json::json!({
+            "code":"invalid_argument_value", "refusal":{"surface":"--type"},
+            "recovery":{"normalized_args":["search","word","--type","bad","--json"],"allowed_values":allowed},
+            "examples":["pm contracts --command <command> --flags-only --json"]
+        });
+        super::bind_recovery_examples(&mut payload);
+        let expected = safe.map_or_else(
+            || {
+                serde_json::json!([
+                    "pm search --help",
+                    "pm contracts --command search --flags-only --json"
+                ])
+            },
+            |value| {
+                serde_json::json!([
+                    pm_rust::render_pm_command(["search", "word", "--type", value, "--json"]),
+                    "pm search --help"
+                ])
+            },
+        );
+        assert_eq!(payload["examples"], expected);
     }
 }
 

@@ -2,8 +2,8 @@
 use super::{PmRustError, Workspace, text};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read as _};
-use std::path::Path;
+use std::io::{self, ErrorKind, Read as _};
+use std::path::{Component, Path, PathBuf};
 
 /// Certifies canonical calendar-version triples up to the locked oracle contract.
 fn compatible_minimum(value: &Value) -> bool {
@@ -56,10 +56,30 @@ pub(super) fn extension_health(
     global: Option<std::path::PathBuf>,
     now: time::OffsetDateTime,
 ) -> Result<Option<Value>, PmRustError> {
+    let configured = ["enabled", "disabled"].iter().any(|key| {
+        settings["extensions"][key]
+            .as_array()
+            .is_some_and(|values| !values.is_empty())
+    }) || settings["extensions"].as_object().is_some_and(|fields| {
+        fields.keys().any(|key| {
+            !(matches!(key.as_str(), "enabled" | "disabled")
+                || key == "policy"
+                    && fields[key]["mode"] == "off"
+                    && fields[key]["trust_mode"] == "off")
+        })
+    });
+    if configured {
+        return Err(extension_health_boundary());
+    }
     let roots = global
         .into_iter()
         .map(|root| ("global", root))
-        .chain(std::iter::once(("project", workspace.pm_root().to_owned())));
+        // Use the published read spelling for lexical resolution. The entry
+        // and package root are still canonicalized independently below.
+        .chain(std::iter::once((
+            "project",
+            workspace.read_pm_root().to_owned(),
+        )));
     let mut copies = Vec::new();
     for (scope, root) in roots {
         let observations = std::cell::OnceCell::new();
@@ -69,19 +89,7 @@ pub(super) fn extension_health(
         }
         for entry in directories {
             let path = entry.path();
-            let manifest = read_manifest(&path).unwrap_or(Value::Null);
-            let configured = ["enabled", "disabled"].iter().any(|key| {
-                settings["extensions"][key]
-                    .as_array()
-                    .is_some_and(|values| !values.is_empty())
-            }) || settings["extensions"].as_object().is_some_and(|fields| {
-                fields.keys().any(|key| {
-                    !(matches!(key.as_str(), "enabled" | "disabled")
-                        || key == "policy"
-                            && fields[key]["mode"] == "off"
-                            && fields[key]["trust_mode"] == "off")
-                })
-            });
+            let manifest = manifest_for_context(&path)?.unwrap_or(Value::Null);
             let rich = manifest.as_object().is_some_and(|fields| {
                 fields.keys().any(|key| {
                     !matches!(
@@ -101,12 +109,8 @@ pub(super) fn extension_health(
                 .get("pm_min_version")
                 .filter(|value| !value.is_null())
                 .is_some_and(|version| !compatible_minimum(version));
-            if configured || rich || version_boundary {
-                return Err(crate::collections::refusal(
-                    "Native context cannot certify configured extension policy or nonminimal manifests; use --no-extension-health or the published pm CLI.",
-                    2,
-                    json!({"code":"unsupported_native_context"}),
-                ));
+            if rich || version_boundary {
+                return Err(extension_health_boundary());
             }
             let valid = static_manifest_valid(&manifest);
             let name = if valid {
@@ -114,11 +118,7 @@ pub(super) fn extension_health(
             } else {
                 entry.file_name().to_string_lossy().into_owned()
             };
-            let ready = valid
-                && std::fs::canonicalize(path.join(text(&manifest, "entry").trim()))
-                    .ok()
-                    .zip(std::fs::canonicalize(&path).ok())
-                    .is_some_and(|(entry, root)| entry.starts_with(root));
+            let ready = valid && entry_contained(&path, text(&manifest, "entry").trim());
             let directory = entry.file_name().to_string_lossy().into_owned();
             let priority = manifest["priority"].as_f64().unwrap_or(100.0);
             let version = valid.then(|| text(&manifest, "version").trim());
@@ -129,6 +129,89 @@ pub(super) fn extension_health(
         }
     }
     Ok(summarize_copies(copies, workspace.query_pm_root()))
+}
+
+/// Reports static extension policies and manifests outside the native inventory slice.
+fn extension_health_boundary() -> PmRustError {
+    crate::collections::refusal(
+        "Native context cannot certify configured extension policy or nonminimal manifests; use --no-extension-health or the published pm CLI.",
+        2,
+        json!({"code":"unsupported_native_context"}),
+    )
+}
+
+/// Normalizes an absolute path without following symlinks.
+fn normalize_absolute(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            resolved.pop();
+        } else {
+            resolved.push(component);
+        }
+    }
+    resolved
+}
+
+/// Uses component boundaries for lexical containment on non-Windows hosts.
+#[cfg(not(windows))]
+fn lexically_within(entry: &Path, root: &Path) -> bool {
+    entry.starts_with(root)
+}
+
+/// Compares equivalent Windows drive and share prefixes without rewriting the path to be opened.
+#[cfg(windows)]
+fn windows_prefix_matches(left: Option<Component<'_>>, right: Option<Component<'_>>) -> bool {
+    use std::path::Prefix::{Disk, UNC, VerbatimDisk, VerbatimUNC};
+    let (Some(Component::Prefix(left)), Some(Component::Prefix(right))) = (left, right) else {
+        return false;
+    };
+    match (left.kind(), right.kind()) {
+        (Disk(left) | VerbatimDisk(left), Disk(right) | VerbatimDisk(right)) => {
+            left.eq_ignore_ascii_case(&right)
+        }
+        (
+            UNC(left_server, left_share) | VerbatimUNC(left_server, left_share),
+            UNC(right_server, right_share) | VerbatimUNC(right_server, right_share),
+        ) => {
+            left_server.eq_ignore_ascii_case(right_server)
+                && left_share.eq_ignore_ascii_case(right_share)
+        }
+        (left, right) => left == right,
+    }
+}
+
+/// Compares logical components even when only one Windows path uses an extended-length spelling.
+#[cfg(windows)]
+fn lexically_within(entry: &Path, root: &Path) -> bool {
+    let mut entry = entry.components();
+    let mut root = root.components();
+    // Windows canonicalize supplies extended-length syntax for the workspace root.
+    windows_prefix_matches(root.next(), entry.next())
+        && root.all(|part| {
+            entry
+                .next()
+                .is_some_and(|candidate| match (part, candidate) {
+                    (Component::Normal(left), Component::Normal(right)) => {
+                        left.eq_ignore_ascii_case(right)
+                    }
+                    _ => part == candidate,
+                })
+        })
+}
+
+/// Checks the lexically resolved entry before checking its physical target.
+fn entry_contained(root: &Path, entry: &str) -> bool {
+    std::path::absolute(root).is_ok_and(|root| {
+        let root = normalize_absolute(&root);
+        // The published loader probes the lexically resolved target.
+        let entry = normalize_absolute(&root.join(entry));
+        lexically_within(&entry, &root)
+            && std::fs::canonicalize(entry)
+                .ok()
+                .zip(std::fs::canonicalize(root).ok())
+                .is_some_and(|(entry, root)| entry.starts_with(root))
+    })
 }
 
 /// Enumerates regular extension directories and retains an incomplete-inventory signal.
@@ -152,10 +235,34 @@ fn extension_directories(path: &Path) -> (Vec<std::fs::DirEntry>, bool) {
     (directories, incomplete)
 }
 
-/// Reads a manifest from one bounded regular handle for both native context consumers.
-pub(super) fn read_manifest(directory: &Path) -> Option<Value> {
-    let bytes = bounded_bytes(&directory.join("manifest.json"), 1 << 20, true)?;
-    crate::strict_json::from_slice(&bytes).ok()
+/// Admits a manifest only if context can certify its ranking declarations.
+pub(super) fn manifest_for_context(directory: &Path) -> Result<Option<Value>, PmRustError> {
+    read_manifest(directory).map_err(|_| {
+        crate::collections::refusal(
+            "Native context cannot certify context_relevance service overrides in an unreadable or oversized extension manifest; use the published pm CLI.",
+            2,
+            json!({"code":"unsupported_native_context"}),
+        )
+    })
+}
+
+/// Distinguishes an absent manifest from one whose contents cannot be certified.
+fn read_manifest(directory: &Path) -> io::Result<Option<Value>> {
+    let path = directory.join("manifest.json");
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let file = crate::changes::open_history_stream(&path, true)?;
+    let bytes = read_bounded(file, 1 << 20).ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::InvalidData,
+            "manifest is not a bounded regular file",
+        )
+    })?;
+    crate::strict_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))
 }
 
 /// Discovered copy identity, loader precedence, and the fields exposed to context.
@@ -282,7 +389,14 @@ fn bounded_bytes(path: &Path, limit: u64, links: bool) -> Option<Vec<u8>> {
     if !links && !std::fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
-    let file = crate::changes::open_history_stream(path, links).ok()?;
+    read_bounded(
+        crate::changes::open_history_stream(path, links).ok()?,
+        limit,
+    )
+}
+
+/// Reads at most the limit plus one byte from the same handle used to check file type.
+fn read_bounded(file: std::fs::File, limit: u64) -> Option<Vec<u8>> {
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return None;
     }
@@ -657,24 +771,117 @@ mod tests {
         assert_eq!(incomplete["packages"][1]["status"], "degraded");
     }
 
+    /// Distinguishes absent manifests from entries whose target cannot be opened.
+    #[cfg(unix)]
+    #[test]
+    fn dangling_manifest_is_not_absent() {
+        let directory = tempfile::tempdir().expect("create project");
+        assert!(
+            read_manifest(directory.path())
+                .expect("inspect absent manifest")
+                .is_none()
+        );
+        std::os::unix::fs::symlink("missing.json", directory.path().join("manifest.json"))
+            .expect("create dangling manifest");
+        assert!(read_manifest(directory.path()).is_err());
+        let file = directory.path().join("not-a-directory");
+        std::fs::write(&file, "").expect("write non-directory fixture");
+        assert!(read_manifest(&file).is_err());
+    }
+
+    /// The independent lexical and canonical checks both reject out-of-scope paths.
+    #[cfg(unix)]
+    #[test]
+    fn extension_entry_requires_lexical_and_canonical_containment() {
+        let dir = tempfile::tempdir().expect("create project");
+        let root = dir.path().join("extension");
+        let other = dir.path().join("other");
+        std::fs::create_dir(&root).expect("create extension directory");
+        std::fs::create_dir(&other).expect("create sibling directory");
+        std::fs::write(root.join("entry.mjs"), "export {};").expect("write extension entry");
+        std::fs::write(other.join("entry.mjs"), "export {};").expect("write sibling entry");
+        std::os::unix::fs::symlink(&root, other.join("back"))
+            .expect("link sibling back to fixture");
+        std::os::unix::fs::symlink(&other, root.join("out")).expect("link fixture to sibling");
+        assert!(!entry_contained(&root, "../other/back/entry.mjs"));
+        assert!(!entry_contained(&root, "out/entry.mjs"));
+        assert!(entry_contained(&root, "unused/../entry.mjs"));
+        assert!(entry_contained(
+            &root,
+            root.join("entry.mjs").to_str().expect("entry path")
+        ));
+        assert!(!entry_contained(&root, "missing.mjs"));
+    }
+
+    /// Extended-length prefixes are equivalent only within the same volume or share.
+    #[cfg(windows)]
+    #[test]
+    fn lexical_containment_accepts_equivalent_windows_prefixes() {
+        for (root, entry, within) in [
+            (r"\\?\C:\Tracker\demo", r"c:\tracker\demo\entry.mjs", true),
+            (r"C:\tracker\demo", r"\\?\C:\tracker\demo\entry.mjs", true),
+            (
+                r"\\?\C:\tracker\demo",
+                r"\\?\C:\tracker\demo\entry.mjs",
+                true,
+            ),
+            (r"\\?\C:\tracker\demo", r"D:\tracker\demo\entry.mjs", false),
+            (
+                r"\\?\C:\tracker\demo",
+                r"C:\tracker\demo-other\entry.mjs",
+                false,
+            ),
+            (r"\\?\C:\tracker\demo", r"C:\tracker", false),
+            (r"\\?\C:\tracker\demo", r"tracker\demo\entry.mjs", false),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\FIXTURE\Share\demo\entry.mjs",
+                true,
+            ),
+            (
+                r"\\fixture\share\demo",
+                r"\\?\UNC\fixture\share\demo\entry.mjs",
+                true,
+            ),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\other\share\demo\entry.mjs",
+                false,
+            ),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\fixture\other\demo\entry.mjs",
+                false,
+            ),
+            (r"\\?\UNC\fixture\share\demo", r"C:\demo\entry.mjs", false),
+            (r"\\.\fixture\demo", r"\\.\fixture\demo\entry.mjs", true),
+        ] {
+            assert_eq!(
+                lexically_within(Path::new(entry), Path::new(root)),
+                within,
+                "{root:?}, {entry:?}"
+            );
+        }
+    }
+
     /// The manifest reader refuses a regular file above its byte limit before parsing.
     #[test]
-    fn oversized_manifest_degrades() {
+    fn oversized_manifest_exceeds_read_bound() {
         let dir = tempfile::tempdir().expect("create project");
         ready_copy(dir.path(), "demo", "2");
         let package = dir.path().join("extensions/demo");
-        assert!(read_manifest(&package).is_some());
+        assert!(read_manifest(&package).expect("read manifest").is_some());
         let path = package.join("manifest.json");
         let mut bytes = std::fs::read(&path).expect("read the fixture manifest");
         bytes.resize((1 << 20) + 1, b' ');
         std::fs::write(path, bytes).expect("write the oversized manifest");
-        assert!(read_manifest(&package).is_none());
+        assert!(read_manifest(&package).is_err());
     }
 
-    /// The SDK context rejects a FIFO on its opened handle with no writer.
+    /// The SDK refuses to certify a FIFO manifest without waiting for a writer.
     #[cfg(unix)]
     #[test]
-    fn context_degrades_a_fifo_manifest_without_waiting_for_a_writer() {
+    fn context_refuses_a_fifo_manifest_without_waiting_for_a_writer() {
         let dir = tempfile::tempdir().expect("create project");
         let root = dir.path().join(".agents/pm");
         ready_copy(&root, "demo", "2");
@@ -699,15 +906,11 @@ mod tests {
             });
             sender.send(context).expect("send context result");
         });
-        let context = receiver
+        let result = receiver
             .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("context must not wait for a manifest writer")
-            .expect("render context");
+            .expect("context must not wait for a manifest writer");
         worker.join().expect("complete context request");
-        assert_eq!(
-            context["extension_health"]["packages"][0]["status"],
-            "degraded"
-        );
+        assert!(result.is_err());
     }
 
     /// A reused directory cannot borrow a different installation's source or revision.
@@ -896,6 +1099,8 @@ mod tests {
                 .context_with_global(&options, clock, None)
                 .expect("render context")
         };
+        // A successful observation cannot claim an update without an installed identity.
+        assert_eq!(context()["extension_health"]["updates_available"], 0);
         let managed = |input: &str| {
             let npm = json!({"directory":"demo","name":"demo","scope":"project",
                 "manifest_version":"1","manifest_entry":"index.js","capabilities":[],

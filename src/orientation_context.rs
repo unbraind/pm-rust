@@ -900,7 +900,9 @@ fn context_state_boundary(
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
-            let manifest = extension_health::read_manifest(&entry.path()).unwrap_or(Value::Null);
+            let Some(manifest) = extension_health::manifest_for_context(&entry.path())? else {
+                continue;
+            };
             if manifest["contributions"]["service_overrides"]
                 .as_array()
                 .is_some_and(|services| {
