@@ -708,6 +708,116 @@ mod tests {
         assert!(update(&evidence));
     }
 
+    /// Optional cache inputs must name a real registry selector or repository verdict.
+    #[test]
+    fn offline_verdict_source_boundaries() {
+        for (spec, registry) in [
+            ("@scope", false),
+            ("@/demo", false),
+            ("@sc:ope/demo", false),
+            ("@scope/demo", true),
+            ("demo.tar@latest", true),
+            ("demo@npm:old@^1.0", true),
+            ("demo@npm:old@npm:other", false),
+            ("@npm:recover", false),
+            (".demo", false),
+            ("@", false),
+            ("demo@../previous", false),
+            ("demo@https://example.invalid/a.tgz", false),
+        ] {
+            assert_eq!(registry_spec(spec), registry, "{spec}");
+        }
+        assert!(npm_version("1.2").is_none());
+        assert!(npm_version("1.2.3.4").is_none());
+        let installed = json!({"kind":"github","commit":"abcdef01234567"});
+        assert!(!consistent(&installed, "012345x89abc", true));
+        assert!(!consistent(
+            &json!({"kind":"github","commit":" "}),
+            "123456789abc",
+            true
+        ));
+    }
+
+    /// Rejects stale or malformed offline rows while retaining an applicable earlier check.
+    #[test]
+    fn offline_observation_rows_validate_every_identity_field() {
+        let clock = "1970-01-01T00:00:00Z";
+        let initial = json!({"directory":"demo","name":"demo","manifest_version":"1",
+            "source":{"kind":"github","commit":"abcdef01234567"},"updated_at":clock});
+        let check = json!({"name":"demo","installed_version":"1","installed_updated_at":clock,
+            "remote_version":"123456789abc","update_available":true,"checked_at":clock});
+        let mut evidence = Observations {
+            installs: vec![initial.clone()],
+            checks: vec![check.clone()],
+        };
+        let update = |evidence: &Observations| {
+            evidence
+                .update("demo", "demo", Some("1"), time::OffsetDateTime::UNIX_EPOCH)
+                .is_some()
+        };
+        assert!(update(&evidence));
+        for (field, invalid) in [
+            ("name", json!("")),
+            ("name", json!("old")),
+            ("name", json!("a".repeat(257))),
+            ("installed_version", json!("0")),
+            ("installed_updated_at", json!("1969-12-31T00:00:00Z")),
+            ("remote_version", Value::Null),
+            ("remote_version", json!(5)),
+        ] {
+            evidence.checks[0] = check.clone();
+            evidence.checks[0][field] = invalid;
+            assert!(!update(&evidence), "{field}");
+        }
+        evidence.checks[0] = check;
+        evidence.installs[0]["directory"] = json!("renamed");
+        assert!(!update(&evidence));
+    }
+
+    /// A malformed record cannot lend its source to another discovered copy.
+    #[test]
+    fn invalid_managed_install_fields_are_rejected() {
+        let row = json!({"directory":"demo","name":"demo","scope":"project",
+            "manifest_version":"1.0","manifest_entry":"index.js",
+            "installed_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
+            "source":{"kind":"npm","input":"demo","location":"demo"},"capabilities":[]});
+        assert!(valid_install(&row));
+        for field in ["directory", "manifest_entry", "capabilities"] {
+            let mut invalid = row.clone();
+            invalid[field] = Value::Null;
+            assert!(!valid_install(&invalid), "{field}");
+        }
+        let mut invalid = row;
+        invalid["source"]["location"] = Value::Null;
+        assert!(!valid_install(&invalid));
+    }
+
+    /// A tracker spelling ending in whitespace survives the CLI's argument trim.
+    #[test]
+    fn upgrade_hint_preserves_a_trailing_space_in_the_tracker()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = Path::new("tracker ");
+        let mut copy = CopyDiagnostic::unavailable("demo", "project");
+        copy.named = true;
+        copy.row["status"] = json!("ok");
+        copy.row["update"] = json!("2.0.0");
+        let health = summarize_copies(vec![copy], root).ok_or("health")?;
+        let command = health["next"][0].as_str().ok_or("hint")?;
+        let args = crate::parse_command_args(command).ok_or("hint argv")?;
+        assert_eq!(args[2], format!("tracker {}.", std::path::MAIN_SEPARATOR));
+        Ok(())
+    }
+
+    /// A directory at the observation path is unavailable evidence.
+    #[test]
+    fn optional_cache_must_be_a_regular_file() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("observations.json");
+        std::fs::create_dir(&path)?;
+        assert!(bounded_json(&path, 1024, false).is_none());
+        Ok(())
+    }
+
     /// The complete managed state is ignored if any declared contribution has the wrong type.
     #[test]
     fn malformed_contribution_inventory_is_unknown() {

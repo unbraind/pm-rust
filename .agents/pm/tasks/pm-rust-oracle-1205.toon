@@ -6,14 +6,14 @@ status: open
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-05T19:57:19.377Z"
-updated_at: "2026-12-06T04:46:52.299Z"
+updated_at: "2026-12-06T04:56:32.245Z"
 deadline: "2026-12-06T00:00:00.000Z"
 author: codex-sol
 estimated_minutes: 150
 acceptance_criteria: "Run both Quick Rust shards against the installed package and the crash harness, document each divergence, verify both tar dependency trees and audit results, and publish exact-head CI evidence."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rust-github-209f88df620c-200,related,"2026-12-05T19:57:19.377Z",codex-sol,"cli:create:dep",detected
-comments[14]{created_at,author,text}:
+comments[16]{created_at,author,text}:
   "2026-12-05T19:57:22.183Z",codex-sol,"Read #200, #219 and failed Quick Rust logs on #227 and #238. Baseline both shards with failure continuation before changes. Main pins the differential and crash oracles to 2026.11.18 and the benchmark oracle to 2026.10.21."
   "2026-12-05T19:58:20.281Z",codex-sol,"Installed both lockfiles. In tests/oracle and tests/bench-oracle, npm ls tar --all shows a single @unbrained/pm-cli@2026.12.5 -> tar@8.0.4. npm audit in each directory reports zero vulnerabilities."
   "2026-12-05T20:01:13.271Z",codex-sol,"Issue #219 stays open independently. In the 2026.12.5 published SDK, the linked-test force timer still delegates to killProcessTree with the saved process id, and the POSIX group signal precedes its child liveness check. The pin and the clean npm audits do not certify timeout ownership."
@@ -28,6 +28,8 @@ comments[14]{created_at,author,text}:
   "2026-12-06T04:03:12.762Z",codex-sol,"Review controls on PR #250. A source snapshot retained the new assertions and restored the old behavior independently exercised by each test. The negative Rust controls each ran one test, failed its intended assertion or bounded availability check, and exited 101. The same controls on the delivery source each ran one test and exited 0. No negative compilation failure was counted.\n\n| Thread | Fixed behavior and control |\n| --- | --- |\n| PRRT_kwDOTwgMRs7AL3VM | Bounded shared manifest reader. extension_health_fifo_manifest_completes ends within the deadline and degrades the row. The old reader reaches the watchdog and is stopped. oversized_manifest_degrades also rejects just over the limit. |\n| PRRT_kwDOTwgMRs7ALv4h, PRRT_kwDOTwgMRs7AL3VO | Decimal priorities use the validated numeric value. decimal_priorities_still_select_the_same_copy identifies the winner for 2.0 versus 50. |\n| PRRT_kwDOTwgMRs7AL3VL | incomplete_inventory_degrades_only_its_scope reports one degraded global row beside a healthy project package. |\n| PRRT_kwDOTwgMRs7AL3VQ | observation_requires_the_manifest_identity refuses evidence for a different managed name or manifest version. Tracked upstream in pm-cli#1824. |\n| PRRT_kwDOTwgMRs7AL3VS | observation_cutoff_uses_the_request_clock rejects five minutes plus one second and accepts five minutes. |\n| PRRT_kwDOTwgMRs7AL3VI | identity_refusal_warns_about_redacted_other_arguments warns after argv projection changes a separate argument, with an unaffected-argv control. |\n| PRRT_kwDOTwgMRs7AL3VV | Current benchmark guide equals tests/bench-oracle/package.json. The delivery guide passes, and the guide at 878e563 fails the manifest comparison. |\n| PRRT_kwDOTwgMRs7AL3VZ | PM_COMMAND_SHELL=cmd round15_command_argument_round_trip passes on Unix. Restoring OS-based expected arguments fails the cmd newline case. |\n| PRRT_kwDOTwgMRs7AL3Vb | PM_COMMAND_SHELL=powershell closure_completion_and_quote_boundaries passes on Unix. Restoring OS-based exact quoting fails. |\n\nCLI recovery compares the single inline replacement, repeated spaced forms, and repeated attached forms. repeated_section_recovery_is_addressed_help fails if the old rejected-operand selection is restored. The Windows shard 2 fix renders the upgrade hint with the workspace spelling used by the published read path."
   "2026-12-06T04:30:56.745Z",codex-sol,"Local Quick Rust shard 1 completed across all 21 targets. The exact shard command ran through identity_audit, with the remaining six targets and five examples verified using Cargo failure continuation because the local shared store still contains the original unreferenced identity fixture. Combined results: 980 passed, one pre-existing all-object identity failure, zero ignored. All 70 CLI dispatch, 81 claim/release and 35 pagination cases passed. cargo fmt --all -- --check, cargo clippy --locked --all-targets --all-features -- -D warnings, and the PM-linked pin test passed."
   "2026-12-06T04:45:33.249Z",codex-sol,"Exact head c645360 passed both Linux shards, both macOS shards, Windows shard 2, both coverage shards, release quality, tracker and documentation, crash, CodeQL, and Greptile (5/5). Windows shard 1 exposed an older test that checked only POSIX formatting in native cmd output. The scoped control now requests both dialects locally and preserves JSON byte assertions, with the old cmd assertion reproduced as a negative control. The exact coverage union reported 99.7048% lines, 99.6873% functions, 99.5690% regions and 98.7531% branches. Investigating the CI profile gaps without changing thresholds."
+  "2026-12-06T04:55:13.243Z",codex-sol,"Verified the c645360 profile artifacts and inspected their source locations. The exact CI union missed 72 lines, eight functions, 173 regions and 71 branch outcomes. Focused checks now exercise additional offline record and registry boundaries, shell literal rejection, whitespace on an upgrade hint, and the enum retry guard. The original totals and unchanged thresholds remain the certification evidence until the exact-head CI union reports again."
+  "2026-12-06T04:56:29.074Z",codex-sol,"Additional local coverage controls passed: 20 extension-health and command-line unit tests, one enum recovery unit, formatting, and all-target Clippy. Production code and the previously recorded review controls are unchanged by this test-only supplement."
 files[40]{path,scope}:
   .github/workflows/ci.yml,project
   Cargo.lock,project
@@ -69,7 +71,7 @@ files[40]{path,scope}:
   tests/support/main_unit.rs,project
   tests/support/mutation_unit.rs,project
   tests/support/orientation_context_unit.rs,project
-tests[8]:
+tests[10]:
   - command: node --test scripts/crash-oracle-pin.test.mts
     scope: project
     provenance:
@@ -130,6 +132,22 @@ tests[8]:
     provenance:
       author: codex-sol
       created_at: "2026-12-06T04:00:12.027Z"
+      source_kind: local_mutation
+      source_ref: cert/oracle-2026-12-05
+  - command: cargo test --locked --all-features --lib -- extension_health command_line
+    scope: project
+    timeout_seconds: 1800
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-06T04:56:27.113Z"
+      source_kind: local_mutation
+      source_ref: cert/oracle-2026-12-05
+  - command: cargo test --locked --all-features --bin pm-rust enum_recovery_preserves_structured_values_and_prefers_requested_json
+    scope: project
+    timeout_seconds: 1800
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-06T04:56:28.116Z"
       source_kind: local_mutation
       source_ref: cert/oracle-2026-12-05
 docs[3]{path,scope}:

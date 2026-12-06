@@ -3644,3 +3644,49 @@ fn review154_generic_warning_refusals_redact_userinfo() -> Result<(), Box<dyn st
     }
     Ok(())
 }
+
+/// Shared enum recovery rewrites only an unambiguous single option operand.
+#[test]
+fn enum_recovery_preserves_structured_values_and_prefers_requested_json() {
+    for (invocation, surface, allowed, retry) in [
+        (
+            &["deps", "sample-one", "--format", "bad", "--json"][..],
+            "--format",
+            &["markdown", "json"][..],
+            Some("pm deps sample-one --format json --json"),
+        ),
+        (
+            &["search", "word", "--type", "Task,Note"][..],
+            "--type",
+            &["Task"][..],
+            None,
+        ),
+        (
+            &["search", "word", "--type", "Task"][..],
+            "--type",
+            &["Task"][..],
+            None,
+        ),
+        (
+            &["context", "--limit", "-1"][..],
+            "--limit",
+            &["0"][..],
+            None,
+        ),
+    ] {
+        let mut payload = serde_json::json!({
+            "code":"invalid_argument_value", "refusal":{"surface":surface},
+            "recovery":{"normalized_args":invocation,"allowed_values":allowed},
+            "examples":["pm contracts --command <command> --flags-only --json"]
+        });
+        super::bind_recovery_examples(&mut payload);
+        let command = invocation[0];
+        let help = format!("pm {command} --help");
+        let contracts = format!("pm contracts --command {command} --flags-only --json");
+        let expected = retry.map_or_else(
+            || serde_json::json!([help, contracts]),
+            |retry| serde_json::json!([retry, help]),
+        );
+        assert_eq!(payload["examples"], expected, "{invocation:?}");
+    }
+}

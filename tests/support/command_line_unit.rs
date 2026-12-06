@@ -169,3 +169,26 @@ fn shell_dialect_literal_arguments() {
         }
     }
 }
+
+/// Truncated or spliced dialect-specific argument encodings have no executable argv.
+#[test]
+fn shell_dialect_rejects_malformed_literal_tokens() {
+    for input in [
+        r#"pm ^"unfinished"#,
+        r#"pm ^"a^xb^""#,
+        r#"pm ^"a&b^""#,
+        r#"pm ^"a%^"b"#,
+        r#"pm ^"a% x^""#,
+    ] {
+        assert!(
+            parse_for_shell(input, true, Dialect::Cmd).is_none(),
+            "{input}"
+        );
+    }
+    assert!(parse_for_shell("pm invalid!", true, Dialect::PowerShell).is_none());
+    let windows_arg = r"a\ path\";
+    assert_eq!(
+        parse_for_shell(&Dialect::Cmd.quote(windows_arg), true, Dialect::Cmd),
+        Some(vec![windows_arg.to_owned()])
+    );
+}
