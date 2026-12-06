@@ -681,8 +681,13 @@ mod tests {
         std::fs::write(root.join("settings.json"), "{}").expect("write project settings");
         let manifest = root.join("extensions/demo/manifest.json");
         std::fs::remove_file(&manifest).expect("remove the regular manifest");
-        rustix::fs::mkfifoat(rustix::fs::CWD, &manifest, rustix::fs::Mode::RUSR)
-            .expect("create FIFO manifest");
+        // rustix has no mkfifoat on Apple targets, so use the portable mkfifo utility.
+        let created = std::process::Command::new("mkfifo")
+            .args(["-m", "400"])
+            .arg(&manifest)
+            .status()
+            .expect("run mkfifo");
+        assert!(created.success(), "create FIFO manifest");
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             let context = Workspace::discover(dir.path()).and_then(|workspace| {
