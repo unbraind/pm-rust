@@ -1259,6 +1259,49 @@ fn context_extension_entry_containment_matches_published_loader() -> TestResult 
     Ok(())
 }
 
+/// A normal absolute entry matches loader health when the native root is a verbatim Windows path.
+#[cfg(windows)]
+#[test]
+fn context_extension_windows_absolute_entry_matches_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("absolute Windows extension entry")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[item("sample-a", "Task", "open", 1)])?;
+    let package = root.path().join(".agents/pm/extensions/fixture");
+    fs::create_dir_all(&package)?;
+    let entry = package.join("entry.mjs");
+    fs::write(&entry, "export function register() {}")?;
+    let entry = entry.to_str().ok_or("extension entry path")?;
+    let entry = entry.strip_prefix(r"\\?\UNC\").map_or_else(
+        || entry.strip_prefix(r"\\?\").unwrap_or(entry).to_owned(),
+        |share| format!(r"\\{share}"),
+    );
+    fs::write(
+        package.join("manifest.json"),
+        json!({"name":"fixture","version":"1.0.0","entry":entry}).to_string(),
+    )?;
+    let args = ["context", "--json"];
+    let expected = oracle(&driver, root.path(), &args)?;
+    assert!(
+        expected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&expected.stderr)
+    );
+    let health: Value = serde_json::from_slice(&expected.stdout)?;
+    assert_eq!(health["extension_health"]["packages"][0]["status"], "ok");
+    compare(&expected, &native(root.path(), &args)?, &args);
+    Ok(())
+}
+
 /// Disabled feedback is a real process setting and leaves the tracker unchanged.
 #[test]
 fn context_usage_disabled_is_read_only() -> TestResult {

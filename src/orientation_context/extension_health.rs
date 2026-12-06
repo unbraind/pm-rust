@@ -148,13 +148,60 @@ fn normalize_absolute(path: &Path) -> PathBuf {
     resolved
 }
 
+/// Uses component boundaries for lexical containment on non-Windows hosts.
+#[cfg(not(windows))]
+fn lexically_within(entry: &Path, root: &Path) -> bool {
+    entry.starts_with(root)
+}
+
+/// Compares equivalent Windows drive and share prefixes without rewriting the path to be opened.
+#[cfg(windows)]
+fn windows_prefix_matches(left: Option<Component<'_>>, right: Option<Component<'_>>) -> bool {
+    use std::path::Prefix::{Disk, UNC, VerbatimDisk, VerbatimUNC};
+    let (Some(Component::Prefix(left)), Some(Component::Prefix(right))) = (left, right) else {
+        return false;
+    };
+    match (left.kind(), right.kind()) {
+        (Disk(left) | VerbatimDisk(left), Disk(right) | VerbatimDisk(right)) => {
+            left.eq_ignore_ascii_case(&right)
+        }
+        (
+            UNC(left_server, left_share) | VerbatimUNC(left_server, left_share),
+            UNC(right_server, right_share) | VerbatimUNC(right_server, right_share),
+        ) => {
+            left_server.eq_ignore_ascii_case(right_server)
+                && left_share.eq_ignore_ascii_case(right_share)
+        }
+        (left, right) => left == right,
+    }
+}
+
+/// Compares logical components even when only one Windows path uses an extended-length spelling.
+#[cfg(windows)]
+fn lexically_within(entry: &Path, root: &Path) -> bool {
+    let mut entry = entry.components();
+    let mut root = root.components();
+    // Windows canonicalize supplies extended-length syntax for the workspace root.
+    windows_prefix_matches(root.next(), entry.next())
+        && root.all(|part| {
+            entry
+                .next()
+                .is_some_and(|candidate| match (part, candidate) {
+                    (Component::Normal(left), Component::Normal(right)) => {
+                        left.eq_ignore_ascii_case(right)
+                    }
+                    _ => part == candidate,
+                })
+        })
+}
+
 /// Checks the lexically resolved entry before checking its physical target.
 fn entry_contained(root: &Path, entry: &str) -> bool {
     std::path::absolute(root).is_ok_and(|root| {
         let root = normalize_absolute(&root);
         // The published loader probes the lexically resolved target.
         let entry = normalize_absolute(&root.join(entry));
-        entry.starts_with(&root)
+        lexically_within(&entry, &root)
             && std::fs::canonicalize(entry)
                 .ok()
                 .zip(std::fs::canonicalize(root).ok())
@@ -722,40 +769,94 @@ mod tests {
     /// Distinguishes absent manifests from entries whose target cannot be opened.
     #[cfg(unix)]
     #[test]
-    fn dangling_manifest_is_not_absent() -> Result<(), Box<dyn std::error::Error>> {
-        let directory = tempfile::tempdir()?;
-        assert!(read_manifest(directory.path())?.is_none());
-        std::os::unix::fs::symlink("missing.json", directory.path().join("manifest.json"))?;
+    fn dangling_manifest_is_not_absent() {
+        let directory = tempfile::tempdir().expect("create project");
+        assert!(
+            read_manifest(directory.path())
+                .expect("inspect absent manifest")
+                .is_none()
+        );
+        std::os::unix::fs::symlink("missing.json", directory.path().join("manifest.json"))
+            .expect("create dangling manifest");
         assert!(read_manifest(directory.path()).is_err());
         let file = directory.path().join("not-a-directory");
-        std::fs::write(&file, "")?;
+        std::fs::write(&file, "").expect("write non-directory fixture");
         assert!(read_manifest(&file).is_err());
-        Ok(())
     }
 
     /// The independent lexical and canonical checks both reject out-of-scope paths.
     #[cfg(unix)]
     #[test]
-    fn extension_entry_requires_lexical_and_canonical_containment()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
+    fn extension_entry_requires_lexical_and_canonical_containment() {
+        let dir = tempfile::tempdir().expect("create project");
         let root = dir.path().join("extension");
         let other = dir.path().join("other");
-        std::fs::create_dir(&root)?;
-        std::fs::create_dir(&other)?;
-        std::fs::write(root.join("entry.mjs"), "export {};")?;
-        std::fs::write(other.join("entry.mjs"), "export {};")?;
-        std::os::unix::fs::symlink(&root, other.join("back"))?;
-        std::os::unix::fs::symlink(&other, root.join("out"))?;
+        std::fs::create_dir(&root).expect("create extension directory");
+        std::fs::create_dir(&other).expect("create sibling directory");
+        std::fs::write(root.join("entry.mjs"), "export {};").expect("write extension entry");
+        std::fs::write(other.join("entry.mjs"), "export {};").expect("write sibling entry");
+        std::os::unix::fs::symlink(&root, other.join("back"))
+            .expect("link sibling back to fixture");
+        std::os::unix::fs::symlink(&other, root.join("out")).expect("link fixture to sibling");
         assert!(!entry_contained(&root, "../other/back/entry.mjs"));
         assert!(!entry_contained(&root, "out/entry.mjs"));
         assert!(entry_contained(&root, "unused/../entry.mjs"));
         assert!(entry_contained(
             &root,
-            root.join("entry.mjs").to_str().ok_or("entry path")?
+            root.join("entry.mjs").to_str().expect("entry path")
         ));
         assert!(!entry_contained(&root, "missing.mjs"));
-        Ok(())
+    }
+
+    /// Extended-length prefixes are equivalent only within the same volume or share.
+    #[cfg(windows)]
+    #[test]
+    fn lexical_containment_accepts_equivalent_windows_prefixes() {
+        for (root, entry, within) in [
+            (r"\\?\C:\Tracker\demo", r"c:\tracker\demo\entry.mjs", true),
+            (r"C:\tracker\demo", r"\\?\C:\tracker\demo\entry.mjs", true),
+            (
+                r"\\?\C:\tracker\demo",
+                r"\\?\C:\tracker\demo\entry.mjs",
+                true,
+            ),
+            (r"\\?\C:\tracker\demo", r"D:\tracker\demo\entry.mjs", false),
+            (
+                r"\\?\C:\tracker\demo",
+                r"C:\tracker\demo-other\entry.mjs",
+                false,
+            ),
+            (r"\\?\C:\tracker\demo", r"C:\tracker", false),
+            (r"\\?\C:\tracker\demo", r"tracker\demo\entry.mjs", false),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\FIXTURE\Share\demo\entry.mjs",
+                true,
+            ),
+            (
+                r"\\fixture\share\demo",
+                r"\\?\UNC\fixture\share\demo\entry.mjs",
+                true,
+            ),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\other\share\demo\entry.mjs",
+                false,
+            ),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\fixture\other\demo\entry.mjs",
+                false,
+            ),
+            (r"\\?\UNC\fixture\share\demo", r"C:\demo\entry.mjs", false),
+            (r"\\.\fixture\demo", r"\\.\fixture\demo\entry.mjs", true),
+        ] {
+            assert_eq!(
+                lexically_within(Path::new(entry), Path::new(root)),
+                within,
+                "{root:?}, {entry:?}"
+            );
+        }
     }
 
     /// The manifest reader refuses a regular file above its byte limit before parsing.
@@ -993,6 +1094,8 @@ mod tests {
                 .context_with_global(&options, clock, None)
                 .expect("render context")
         };
+        // A successful observation cannot claim an update without an installed identity.
+        assert_eq!(context()["extension_health"]["updates_available"], 0);
         let managed = |input: &str| {
             let npm = json!({"directory":"demo","name":"demo","scope":"project",
                 "manifest_version":"1","manifest_entry":"index.js","capabilities":[],
