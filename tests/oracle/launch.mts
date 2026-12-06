@@ -12,7 +12,7 @@ if (!entry) throw new Error('--entry requires an oracle entry script');
 const result = spawnSync(tool ? entry : process.execPath, tool ? args : [entry, ...args], {
   env: {
     ...process.env,
-    PM_SENTRY_DISABLED: '1',
+    PM_TELEMETRY_DISABLED: '1', PM_SENTRY_DISABLED: '1',
     PM_TELEMETRY_SOURCE_CONTEXT: 'test',
   },
   stdio: 'inherit',

@@ -1556,10 +1556,119 @@ fn rejected_orientation_argument<'a>(
         .map_or("option", |arg| arg.split('=').next().unwrap_or_default())
 }
 
+/// Binds invalid-value examples to the addressed command and its single refused operand.
+fn bind_recovery_examples(payload: &mut serde_json::Value) {
+    if payload["code"] != "invalid_argument_value" {
+        return;
+    }
+    let Some(values) = payload["recovery"]["normalized_args"].as_array() else {
+        return;
+    };
+    let args: Vec<_> = values
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let invocation = Invocation::parse(&args);
+    // Invalid-value payloads come from recognized command dispatch or its
+    // parser. Bootstrap options may precede the command in normalized_args.
+    let index = invocation.command.unwrap_or_default();
+    let root = args.get(index).map_or("", String::as_str);
+    // A recognized item dispatch includes its leaf. Joining the bounded path
+    // also preserves item-level help for an incomplete invocation.
+    let path = args
+        .iter()
+        .skip(index)
+        .take(1 + usize::from(root == "item"))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let contracts =
+        pm_rust::render_pm_command(["contracts", "--command", &path, "--flags-only", "--json"]);
+    for example in payload["examples"].as_array_mut().into_iter().flatten() {
+        if example == "pm contracts --command <command> --flags-only --json" {
+            *example = serde_json::json!(contracts);
+        }
+    }
+    let Some(domain) = payload["recovery"]["allowed_values"].as_array() else {
+        return;
+    };
+    // The enum producers supply an allowed domain only for --type or
+    // --section. Each consumes one value per occurrence.
+    let flag = payload["refusal"]["surface"]
+        .as_str()
+        .and_then(|surface| surface.strip_prefix("--"))
+        .unwrap_or_default();
+    let mut matching = invocation.options.iter().filter(|opt| opt.name == flag);
+    let retry = matching
+        .next()
+        .and_then(|opt| opt.value.map(|value| (opt, value)))
+        .and_then(|(opt, value)| {
+            let original = args[opt.start].as_str();
+            let attachment = original.split_once('=');
+            if matching.next().is_some()
+                || (attachment.is_none() && value.starts_with('-'))
+                || value.contains(['=', ',', ':', '\n'])
+                || domain.iter().any(|allowed| allowed == value)
+            {
+                return None;
+            }
+            let replacement = if invocation.options.iter().any(|opt| opt.name == "json")
+                && domain.iter().any(|v| v == "json")
+            {
+                Some("json")
+            } else {
+                domain.first().and_then(serde_json::Value::as_str)
+            };
+            replacement.map(|replacement| {
+                let mut retry = args.clone();
+                if let Some((key, _)) = attachment {
+                    retry[opt.start] = format!("{key}={replacement}");
+                } else {
+                    replacement.clone_into(&mut retry[opt.start + 1]);
+                }
+                render_recovery(&retry)
+            })
+        });
+    let help = pm_rust::render_pm_command([root, "--help"]);
+    payload["examples"] = retry.map_or_else(
+        || serde_json::json!([help, contracts]),
+        |retry| serde_json::json!([retry, help]),
+    );
+}
+
 /// Completes scope and credential projection once before any refusal rendering.
 fn complete_refusal(payload: &serde_json::Value, raw: &[String]) -> serde_json::Value {
     let mut payload = payload.clone();
     preserve_refusal_scope(&mut payload, raw);
+    bind_recovery_examples(&mut payload);
+    if payload["code"] == "release_claim_ended_by_close" {
+        // The pause ownership refusal supplies its storage ID together with
+        // the holder and takeover guidance.
+        let id = payload["item_id"].as_str().unwrap_or_default();
+        let mut args = invocation_scope(raw);
+        args.extend(["claim".to_owned(), id.to_owned(), "--force".to_owned()]);
+        if let Some(author) = Invocation::parse(raw)
+            .options
+            .iter()
+            .rev()
+            .find(|opt| opt.name == "author")
+            .and_then(|opt| opt.value)
+        {
+            let author = author.trim();
+            if author.starts_with('-') {
+                args.push(format!("--author={author}"));
+            } else {
+                args.extend(["--author".to_owned(), author.to_owned()]);
+            }
+        }
+        if !refusal::invocation_carries_credentials(&args) {
+            let command = pm_rust::render_pm_command(args);
+            payload["next_steps"][1] = serde_json::json!(format!(
+                "Take the item first with a coordinated {command} only when that takeover is approved."
+            ));
+        }
+    }
     refusal::redact(&mut payload, raw);
     if payload["title"]
         .as_str()
@@ -1607,8 +1716,8 @@ fn write_identity_refusal(
     };
     let mut context = serde_json::json!({
         "code": "invalid_argument_value",
-        "required": format!("Set {setting} to a plain name such as agent-a, without user:[redacted]@ or token@ userinfo."),
-        "next_steps": [refusal::RESTORE, format!("Rerun with {setting} set to a plain name.")]
+        "required": format!("Set {setting} to a plain name such as agent-a, with no URL userinfo (no user, password or token before the host)."),
+        "next_steps": [format!("Rerun with {setting} set to a plain name.")]
     });
     if flag {
         context["flag"] = serde_json::json!(source);
@@ -1621,7 +1730,22 @@ fn write_identity_refusal(
         args.first().map_or("command", String::as_str)
     };
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":2});
-    let mut payload = complete_refusal(&payload, &raw_invocation());
+    let raw = raw_invocation();
+    let mut scoped = payload.clone();
+    preserve_refusal_scope(&mut scoped, &raw);
+    let mut payload = complete_refusal(&payload, &raw);
+    let other_arguments_redacted =
+        payload["recovery"]["normalized_args"] != scoped["recovery"]["normalized_args"];
+    let mut steps = payload["next_steps"]
+        .as_array_mut()
+        .map_or_else(Vec::new, std::mem::take);
+    steps.retain(|step| step != refusal::RESTORE);
+    if refusal::invocation_carries_credentials(&raw) {
+        steps.insert(0, serde_json::json!(format!("URL credentials in this invocation were replaced with [redacted]. Those in {setting} caused this refusal, so do not restore them: give {setting} a value without URL credentials, and restore any other redacted credentials before replaying.")));
+    } else if other_arguments_redacted {
+        steps.insert(0, serde_json::json!(format!("Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted].")));
+    }
+    payload["next_steps"] = serde_json::Value::Array(steps);
     if json_requested(args) {
         write_json_to(writer, &payload)
     } else {
@@ -1840,41 +1964,18 @@ fn orientation_error_json(
     }
     if let Some(domain) = context["recovery"].get("allowed_values") {
         result["recovery"]["allowed_values"] = domain.clone();
-        let rejected = context["section_index"]
-            .as_u64()
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| {
-                Invocation::parse(&args)
-                    .options
-                    .into_iter()
-                    .filter(|option| option.name == "section" && option.value.is_some())
-                    .nth(index)
+        // Published section diagnostics identify the first supplied operand,
+        // even when a later occurrence produced the invalid section.
+        let value = Invocation::parse(&args)
+            .options
+            .into_iter()
+            .find(|option| option.name == "section")
+            .and_then(|option| {
+                option
+                    .value
+                    .or_else(|| args.get(option.start + 1).map(String::as_str))
             });
-        let value = rejected.as_ref().and_then(|option| option.value);
         result["refusal"] = serde_json::json!({"surface":"--section","rejected_value":value,"legal_domain":domain,"exit_code":exit_code});
-        if let Some(option) = rejected.filter(|option| option.end == option.start + 2) {
-            let mut retry = args.clone();
-            domain[0]
-                .as_str()
-                .unwrap_or_default()
-                .clone_into(&mut retry[option.start + 1]);
-            result["examples"] = serde_json::json!([
-                format!(
-                    "pm {}",
-                    retry
-                        .iter()
-                        .map(|arg| pm_rust::quote_command_arg(arg))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                ),
-                "pm context --help"
-            ]);
-        } else {
-            result["examples"] = serde_json::json!([
-                "pm context --help",
-                "pm contracts --command <command> --flags-only --json"
-            ]);
-        }
     }
     if let Some(flag) = context.get("flag") {
         result["refusal"] = serde_json::json!({"surface":flag,"rejected_value":context["value"],"exit_code":exit_code});
@@ -1965,20 +2066,6 @@ fn search_error_json(
             })
         });
         result["refusal"] = serde_json::json!({"surface":"--type","rejected_value":rejected,"legal_domain":domain,"exit_code":exit_code});
-        // The pinned oracle extracts equals-form values, but emits a corrected
-        // retry only for the separate-token spelling. Preserve its exact bytes.
-        if let Some(index) = args.iter().position(|arg| arg == "--type") {
-            let mut retry = args.to_vec();
-            if let Some(value) = retry.get_mut(index + 1) {
-                domain[0].as_str().unwrap_or_default().clone_into(value);
-            }
-            result["examples"] = serde_json::json!([render_recovery(&retry), "pm search --help"]);
-        } else {
-            result["examples"] = serde_json::json!([
-                "pm search --help",
-                "pm contracts --command <command> --flags-only --json"
-            ]);
-        }
         let provided = result["recovery"]["provided_fields"]
             .as_array()
             .into_iter()
@@ -2834,21 +2921,32 @@ fn append_claim_holder(parts: &mut Vec<String>, payload: &serde_json::Value) {
             .filter(|value| !value.is_empty())
             .map_or_else(String::new, |value| format!(" since {value}"));
         let activity = &payload["claim_activity"];
-        let idle = activity["idle_hours"]
-            .as_i64()
-            .map_or_else(String::new, |hours| {
-                let policy = &activity["stale_policy"];
-                let verdict = if policy["stale"] == true {
+        let policy = &activity["stale_policy"];
+        let setting = policy["setting"].as_str().unwrap_or_default();
+        let threshold = &policy["threshold_hours"];
+        let hours = activity["idle_hours"].as_i64();
+        let idle = if activity["state"] == "unknown" {
+            let cause = if activity["history_unreadable"] == true {
+                "history unreadable".to_owned()
+            } else if let Some(reason) = activity["unproven_activity"].as_str() {
+                format!("idleness unproven: {reason}")
+            } else {
+                "no valid activity time".to_owned()
+            };
+            let last = hours.map_or_else(String::new, |h| {
+                format!(", last recorded activity {h}h ago")
+            });
+            format!("; activity unknown under {setting}={threshold} ({cause}{last})")
+        } else {
+            hours.map_or_else(String::new, |hours| {
+                let state = if policy["stale"] == true {
                     "stale"
                 } else {
                     "active"
                 };
-                format!(
-                    "; idle {hours}h, {verdict} under {}={}",
-                    policy["setting"].as_str().unwrap_or_default(),
-                    policy["threshold_hours"]
-                )
-            });
+                format!("; idle {hours}h, {state} under {setting}={threshold}")
+            })
+        };
         parts.push(format!(
             "\nHeld by: {holder} ({}{since}){idle}",
             payload["claim_source"].as_str().unwrap_or("unknown")
@@ -2907,19 +3005,31 @@ fn append_recovery_domains(parts: &mut Vec<String>, recovery: &serde_json::Value
                 |values| {
                     values
                         .iter()
-                        .take(if key == "allowed_values" {
+                        .take(if key == "allowed_values" && values.len() > 12 {
                             8
                         } else {
                             usize::MAX
                         })
                         .filter_map(serde_json::Value::as_str)
+                        .map(|value| {
+                            if key != "allowed_values"
+                                || !value.is_empty()
+                                    && value
+                                        .chars()
+                                        .all(|ch| ch.is_alphanumeric() || "._:/@=-".contains(ch))
+                            {
+                                value.to_owned()
+                            } else {
+                                serde_json::json!(value).to_string()
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(", ")
                 },
             );
             parts.push(format!("  {key}: {value}"));
             if key == "allowed_values"
-                && let Some(values) = recovery[key].as_array().filter(|values| values.len() > 8)
+                && let Some(values) = recovery[key].as_array().filter(|values| values.len() > 12)
             {
                 parts.push(format!("  allowed_values_omitted: {} (complete domain via SDK error.context.recovery.allowed_values; JSON diagnostics may be budgeted)",values.len()-8));
             }

@@ -1,7 +1,7 @@
 # Large tracker agent hot paths
 
 Run `just bench` on Linux with Node 24+, Rust 1.90 and GNU time. The benchmark
-installs its own lockfile-pinned pm-cli oracle from `tests/bench-oracle` (currently **2026.10.21**). Installed-version validation follows that manifest rather than a source literal. The executable-identity refusal precedes version validation, so independently updated parity and benchmark pins do not break that refusal contract.
+installs its own lockfile-pinned pm-cli oracle from `tests/bench-oracle` (currently **2026.12.5**). Installed-version validation follows that manifest rather than a source literal. The executable-identity refusal precedes version validation, so independently updated parity and benchmark pins do not break that refusal contract.
 
 The default run generates 1,000, 10,000 and 50,000 real canonical TOON items in
 disposable plain directories initialized by `pm init`. Every item carries four

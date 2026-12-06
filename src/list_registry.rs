@@ -144,6 +144,11 @@ impl Lifecycle {
         self.canonical(&self.progress)
     }
 
+    /// Context compares both sides through the workflow alias registry.
+    pub(crate) fn context_progress(&self, status: &str) -> bool {
+        self.canonical(status) == self.activity_progress_status()
+    }
+
     /// Returns the canonical configured open status for pause transitions.
     pub(crate) fn open_status(&self) -> String {
         self.canonical(&self.open)

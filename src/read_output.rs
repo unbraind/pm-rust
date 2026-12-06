@@ -176,7 +176,6 @@ fn compact_strings_at(value: &mut Value, preserve_intent: bool, envelope: bool) 
             compact_strings_at(row, false, false) | changed
         }),
         Value::Object(map) => map.iter_mut().fold(false, |changed, (key, row)| {
-            // Intentional divergence from pm-cli 2026.11.18 (unbraind/pm-cli#1754).
             // Cursor names inside item metadata still follow the ordinary string budget.
             (!(key == "focus_row_states"
                 || (envelope
@@ -457,15 +456,26 @@ fn receipt_for_encoding(
 }
 
 /// Applies canonical amount and cost controls and returns full bounded receipts.
+#[cfg(test)]
 pub(crate) fn apply(result: ListOutput, options: &ListOptions) -> Result<ListOutput, PmRustError> {
     apply_command(result, options, "list")
 }
 
 /// Applies the shared read-output contract with command-specific cursor ownership.
 pub(crate) fn apply_command(
+    result: ListOutput,
+    options: &ListOptions,
+    command: &'static str,
+) -> Result<ListOutput, PmRustError> {
+    apply_bound(result, options, command, None)
+}
+
+/// Applies output ceilings to delivered rows while validating against the original intent prefix.
+pub(crate) fn apply_bound(
     mut result: ListOutput,
     options: &ListOptions,
     command: &'static str,
+    binding: Option<&(usize, String)>,
 ) -> Result<ListOutput, PmRustError> {
     if options.toon {
         crate::toon_output::validate(&result)?;
@@ -474,11 +484,16 @@ pub(crate) fn apply_command(
     let mut budget = shared_budget(options)?;
     let default_budget = options.output_budget.is_none() && budget.is_some();
     let original_rows = result["items"].clone();
-    let snapshot = result.row_fingerprint();
+    let (length, snapshot) = binding.cloned().unwrap_or_else(|| {
+        (
+            original_rows.as_array().map_or(0, Vec::len),
+            result.row_fingerprint(),
+        )
+    });
     let cursor = options
         .output_cursor
         .as_deref()
-        .map(|raw| pagination::output_command(raw, &original_rows, &snapshot, command))
+        .map(|raw| pagination::output_command(raw, length, &snapshot, command))
         .transpose()?;
     if result.get("budget_exceeded").is_some() || result.get("output_budget_exceeded").is_some() {
         return Ok(terminal_receipt(
@@ -515,18 +530,14 @@ pub(crate) fn apply_command(
         let offset =
             usize::try_from(cursor["o"].as_u64().unwrap_or_default()).unwrap_or(usize::MAX);
         result.skip_rows(offset);
-        result.value["items"] = json!(
-            original_rows
-                .as_array()
-                .into_iter()
-                .flatten()
-                .skip(offset)
-                .cloned()
-                .collect::<Vec<_>>()
-        );
+        // An admitted cursor has a producer row array. Reuse the captured
+        // array here so the metadata and retained rows use the same offset.
+        let rows = original_rows.as_array().into_iter().flatten();
+        result.value["items"] = Value::Array(rows.skip(offset).cloned().collect());
     }
     let mut state = capture(&result, options, cursor.as_ref());
     state.command = command;
+    state.total = length;
     if cursor.is_none() {
         state.fingerprint = snapshot;
     }
@@ -612,7 +623,21 @@ fn terminal_receipt(
 fn refresh_list_budget(result: &mut ListOutput, toon: bool, intent_feasible: Option<bool>) {
     if let Some(feasible) = intent_feasible {
         result.value["context_intent"]["declaration_feasible"] = json!(feasible);
-        crate::list_intent::stabilize(result, toon);
+    }
+    // Terminal omissions have already returned through terminal_receipt.
+    if result["context_intent"].is_object() {
+        for _ in 0..8 {
+            let estimate = json!(measure(result, toon));
+            let estimates = [
+                &result["read_output"]["estimated_tokens"],
+                &result["context_intent"]["estimated_tokens"],
+            ];
+            if estimates == [&estimate; 2] {
+                break;
+            }
+            result.value["read_output"]["estimated_tokens"] = estimate.clone();
+            result.value["context_intent"]["estimated_tokens"] = estimate;
+        }
     } else {
         update_output(result, toon);
     }

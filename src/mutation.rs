@@ -2677,55 +2677,6 @@ fn missing_close_fields(document: &ItemDocument) -> Vec<&'static str> {
         .collect()
 }
 
-/// Quotes one command argument with the published platform-specific renderer.
-#[cfg(not(windows))]
-#[must_use]
-pub fn quote_command_arg(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/@=-".contains(&byte))
-    {
-        return value.to_owned();
-    }
-    let mut result = String::from("\"");
-    for ch in value.chars() {
-        if matches!(ch, '\"' | '\\' | '$' | '`') {
-            result.push('\\');
-        }
-        result.push(ch);
-    }
-    result.push('\"');
-    result
-}
-
-/// Quotes one command argument using the Windows native command-line grammar.
-#[cfg(windows)]
-#[must_use]
-pub fn quote_command_arg(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/\\@=-".contains(&byte))
-    {
-        return value.to_owned();
-    }
-    let mut result = String::from("\"");
-    let mut pending = 0;
-    for ch in value.chars() {
-        if ch == '\\' {
-            pending += 1;
-            continue;
-        }
-        result.push_str(&"\\".repeat(if ch == '\"' { pending * 2 + 1 } else { pending }));
-        result.push(ch);
-        pending = 0;
-    }
-    result.push_str(&"\\".repeat(pending * 2));
-    result.push('\"');
-    result
-}
-
 /// Builds the same evidence recovery tokens using the actual disposable tracker root.
 fn close_recovery(display_root: &Path, document: &ItemDocument) -> Option<Value> {
     let (flags, command, args) = close_evidence_tokens(display_root, document)?;
@@ -3731,12 +3682,16 @@ pub(crate) fn ownership_item_with_options(
     } else {
         principal.trim()
     };
-    let previous_assignee = if assignee.trim().is_empty() {
+    let mut previous_assignee = if assignee.trim().is_empty() {
         None
     } else {
         Some(public_assignee.to_string())
     };
     let foreign = previous_assignee.is_some() && principal != caller_principal;
+    let ended = !claim
+        && foreign
+        && !options.release_bypass
+        && claim_activity::ended_by_close(&history_path, &caller_principal);
     let mut document = before.clone();
     let mut warnings = Vec::new();
     let mut suggestions = Vec::new();
@@ -3829,6 +3784,14 @@ pub(crate) fn ownership_item_with_options(
                 document.metadata.extra.insert(field.to_owned(), value);
             }
         }
+    } else if ended {
+        previous_assignee = None;
+        let holder = public_assignee.trim();
+        warnings.push(format!(
+            "release_claim_ended_by_close:{}:{holder}",
+            request.id
+        ));
+        suggestions.push(format!("A close of {} already ended your claim; {holder} claimed it afterwards and keeps it. The item was not changed.", request.id));
     } else {
         if foreign
             && !request.force
@@ -3908,7 +3871,7 @@ pub(crate) fn ownership_item_with_options(
         None
     };
     // Claim skips history on no-op; release deliberately records even an empty patch.
-    if !claim || changed > 0 {
+    if (!claim && !ended) || changed > 0 {
         let timestamp = if action == crate::ownership::OwnershipAction::ReleaseAfterClose
             && OffsetDateTime::parse(&before.metadata.updated_at, &Rfc3339)
                 .ok()
@@ -4105,6 +4068,25 @@ pub(crate) fn lifecycle_status(
     } else {
         held_principal.trim()
     };
+    if !start
+        && !owner.trim().is_empty()
+        && held_principal != principal
+        && claim_activity::ended_by_close(&history_path, &principal)
+    {
+        let id = &request.id;
+        let holder = crate::AuthorIdentity::redact_credentials(owner.trim());
+        return Err(owner_conflict(
+            Some(&owner),
+            format!(
+                "A close of {id} already ended your claim, and {holder} has claimed it since; --pause cannot move or release another holder's claim."
+            ),
+            serde_json::json!({"code":"release_claim_ended_by_close","item_id":id,"claimed_by":holder,"claimed_at":null,"claim_source":"unknown",
+                "required":format!("Only the current holder ({holder}) can release or hand off {id}."),
+                "why":"A close ends its holder's claim, so that holder's later release must not change work another principal claimed after it.",
+                "next_steps":[format!("Ask {holder} to release or hand off {id}."), "Take the item first with a coordinated pm claim --force as the same author only when that takeover is approved."]
+            }),
+        ));
+    }
     if !owner.trim().is_empty()
         && held_principal != principal
         && !request.force

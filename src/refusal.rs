@@ -956,6 +956,13 @@ fn rendered_attempt(recovery: &Value) -> Option<&str> {
     (render_attempted_command(Some(command), args) == command).then_some(command)
 }
 
+/// Reports whether replaying these command-line arguments requires restoring URL credentials.
+#[doc(hidden)]
+#[must_use]
+pub fn invocation_carries_credentials(raw: &[String]) -> bool {
+    raw.iter().any(|token| !userinfos(token).is_empty())
+}
+
 /// Redacts every refusal field once, before either JSON or human rendering.
 pub fn redact(payload: &mut Value, raw: &[String]) {
     let mut sources = raw.to_vec();

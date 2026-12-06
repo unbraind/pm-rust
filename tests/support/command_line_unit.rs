@@ -12,6 +12,14 @@ fn round15_command_argument_round_trip() {
             .chain(args)
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        let expected = if Dialect::current() == Dialect::Cmd {
+            expected
+                .into_iter()
+                .map(|token| token.replace("\r\n", " ").replace(['\r', '\n'], " "))
+                .collect()
+        } else {
+            expected
+        };
         assert_eq!(parse_command_args(&command), Some(expected));
     }
     assert_eq!(
@@ -19,13 +27,18 @@ fn round15_command_argument_round_trip() {
         "pm get sample-ordinary"
     );
     assert_eq!(parse_command_args(" \t\n"), Some(vec![]));
-    assert_eq!(parse_command_args("pm \"unterminated"), None);
+    let quote = if Dialect::current() == Dialect::PowerShell {
+        "'"
+    } else {
+        "\""
+    };
+    assert_eq!(parse_command_args(&format!("pm {quote}unterminated")), None);
 }
 
 /// POSIX escapes preserve literals without ever evaluating shell syntax.
-#[cfg(not(windows))]
 #[test]
 fn round15_posix_decoder_edges() {
+    let parse = |text| parse_for_shell(text, false, Dialect::Posix);
     for (text, args) in [
         ("pm 'single quoted'", vec!["pm", "single quoted"]),
         ("pm \"a\\qb\"", vec!["pm", "a\\qb"]),
@@ -35,7 +48,7 @@ fn round15_posix_decoder_edges() {
         ("pm 'a\\b'", vec!["pm", "a\\b"]),
     ] {
         assert_eq!(
-            parse_command_args(text),
+            parse(text),
             Some(args.into_iter().map(str::to_owned).collect())
         );
     }
@@ -50,11 +63,11 @@ fn round15_posix_decoder_edges() {
         "pm `x`",
         "pm \"$(x)\"",
     ] {
-        assert_eq!(parse_command_args(input), None);
+        assert_eq!(parse(input), None);
     }
-    assert_eq!(parse_command_args("\\\n"), Some(vec![]));
-    assert_eq!(parse_command_args("pm trailing\\"), None);
-    assert_eq!(parse_command_args("pm 'unclosed"), None);
+    assert_eq!(parse("\\\n"), Some(vec![]));
+    assert_eq!(parse("pm trailing\\"), None);
+    assert_eq!(parse("pm 'unclosed"), None);
 }
 
 /// Concrete commands preserve every argument when parsed by the platform's POSIX shell.
@@ -63,8 +76,12 @@ fn round15_posix_decoder_edges() {
 fn round15_posix_shell_argument_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     for value in corpus::VALUES {
         let args = ["--pm-path", value, "comment", value, "--message", value];
+        let command = std::iter::once("pm".to_owned())
+            .chain(args.map(|arg| Dialect::Posix.quote(arg)))
+            .collect::<Vec<_>>()
+            .join(" ");
         corpus::assert_shell_args(
-            &render_pm_command(args),
+            &command,
             &std::iter::once("pm").chain(args).collect::<Vec<_>>(),
         )?;
     }
@@ -72,9 +89,9 @@ fn round15_posix_shell_argument_round_trip() -> Result<(), Box<dyn std::error::E
 }
 
 /// Windows halves backslashes before a quote: even runs toggle quoting, odd runs escape it.
-#[cfg(windows)]
 #[test]
 fn round19_windows_decoder_edges() {
+    let parse = |text| parse_for_shell(text, false, Dialect::Cmd);
     // Two backslashes emit one literal backslash and open or close the quoted span.
     // One or three emit zero or one backslash plus a literal quote, without toggling.
     // Runs not followed by a quote (including a trailing run) stay literal.
@@ -89,27 +106,116 @@ fn round19_windows_decoder_edges() {
         (r"pm a\\b", vec!["pm", r"a\\b"]),
     ] {
         assert_eq!(
-            parse_command_args(text),
+            parse(text),
             Some(args.into_iter().map(str::to_owned).collect()),
             "{text}"
         );
     }
-    assert_eq!(parse_command_args(r#"pm a\\"b"#), None);
-    assert_eq!(parse_command_args(r#"pm "a\\"b""#), None);
+    assert_eq!(parse(r#"pm a\\"b"#), None);
+    assert_eq!(parse(r#"pm "a\\"b""#), None);
 }
 
 /// Strict Windows recovery accepts quoted operators only as argument data.
-#[cfg(windows)]
 #[test]
 fn windows_recovery_rejects_unquoted_command_operators() {
     for operator in ["&&", "&", "||", "|", "<", ">", "(", ")"] {
         let unquoted = format!("pm get first {operator} pm get second");
-        assert!(parse_recovery_command(&unquoted).is_none(), "{unquoted}");
-        assert!(parse_command_args(&unquoted).is_some(), "{unquoted}");
+        assert!(
+            parse_for_shell(&unquoted, true, Dialect::Cmd).is_none(),
+            "{unquoted}"
+        );
+        assert!(
+            parse_for_shell(&unquoted, false, Dialect::Cmd).is_some(),
+            "{unquoted}"
+        );
         let quoted = format!(r#"pm get "{operator}""#);
         assert_eq!(
-            parse_recovery_command(&quoted),
+            parse_for_shell(&quoted, true, Dialect::Cmd),
             Some(["pm", "get", operator].map(str::to_owned).to_vec())
         );
     }
+}
+
+/// All selectable dialects preserve literal token boundaries; cmd folds line breaks.
+#[test]
+fn shell_dialect_literal_arguments() {
+    for shell in [Dialect::Cmd, Dialect::PowerShell, Dialect::Posix] {
+        for value in [
+            "ordinary",
+            "@scope/package",
+            "--",
+            "=left",
+            "line\r\nbreak",
+            "tail\\",
+            "two words",
+            "a%b",
+            "a%&b",
+            "x\"y",
+            "We’re here!",
+            "tick's",
+            "",
+        ] {
+            let rendered = shell.quote(value);
+            let expected = if shell == Dialect::Cmd {
+                value.replace("\r\n", " ")
+            } else {
+                value.to_owned()
+            };
+            assert_eq!(
+                parse_for_shell(&rendered, true, shell),
+                Some(vec![expected]),
+                "{rendered}"
+            );
+        }
+    }
+}
+
+/// Explicit shell aliases select a parser independently of the platform default.
+#[test]
+fn explicit_shell_aliases_parse_their_own_literal_arguments() {
+    for (name, literal) in [
+        (" Bash ", "'two words'"),
+        (" CMD.EXE ", "\"two words\""),
+        (" PwSh ", "'two words'"),
+        (" PowerShell ", "'tick''s'"),
+    ] {
+        let shell = Dialect::from_name(name);
+        let value = if name.trim() == "PowerShell" {
+            "tick's"
+        } else {
+            "two words"
+        };
+        assert_eq!(
+            parse_for_shell(literal, true, shell),
+            Some(vec![value.to_owned()]),
+            "{name}"
+        );
+    }
+    assert!(matches!(Dialect::from_name("unknown"), Dialect::Cmd) == cfg!(windows));
+}
+
+/// Truncated or spliced dialect-specific argument encodings have no executable argv.
+#[test]
+fn shell_dialect_rejects_malformed_literal_tokens() {
+    for input in [
+        r#"pm ^"unfinished"#,
+        r#"pm ^"a^xb^""#,
+        r#"pm ^"a&b^""#,
+        r#"pm ^"a%^"b"#,
+        r#"pm ^"a% x^""#,
+        "pm ^x",
+        "pm ^",
+        r#"pm ^"unfinished^"#,
+    ] {
+        assert!(
+            parse_for_shell(input, true, Dialect::Cmd).is_none(),
+            "{input}"
+        );
+    }
+    assert!(parse_for_shell("pm invalid!", true, Dialect::PowerShell).is_none());
+    let windows_arg = r"a\ path\";
+    assert_eq!(
+        parse_for_shell(&Dialect::Cmd.quote(windows_arg), true, Dialect::Cmd),
+        Some(vec![windows_arg.to_owned()])
+    );
 }

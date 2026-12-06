@@ -523,7 +523,7 @@ fn protected_history_pointer(pointer: &str) -> bool {
     })
 }
 /// Applies strict JSON-patch operations to an isolated replay value.
-fn apply_patch(document: &mut Value, changes: &Value) -> Option<()> {
+pub(crate) fn apply_patch(document: &mut Value, changes: &Value) -> Option<()> {
     for change in changes.as_array().into_iter().flatten() {
         let (Some(op), Some(pointer)) = (change["op"].as_str(), change["path"].as_str()) else {
             continue;

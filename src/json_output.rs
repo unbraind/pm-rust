@@ -79,7 +79,15 @@ impl ListOutput {
 
     /// Measures the original projected rows with sorted keys and preserved cuts.
     pub(crate) fn row_fingerprint(&self) -> String {
-        let mut sorted = self.value["items"].clone();
+        self.prefix_fingerprint(usize::MAX)
+    }
+
+    /// Hashes the original producer prefix before intent string and row compaction.
+    pub(crate) fn prefix_fingerprint(&self, length: usize) -> String {
+        let mut sorted = self.value["items"].as_array().map_or_else(
+            || self.value["items"].clone(),
+            |rows| Value::Array(rows[..rows.len().min(length)].to_vec()),
+        );
         sorted.sort_all_objects();
         let view = OutputView {
             value: &sorted,

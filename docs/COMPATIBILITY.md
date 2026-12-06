@@ -1,7 +1,7 @@
 # Compatibility contract
 
 The current `pm-rust` slice is a native read-and-mutate compatibility
-implementation for the published `pm` 2026.10.9 workspace format. Read flag boundaries and remaining
+implementation for the published `pm` 2026.12.5 workspace format. Read flag boundaries and remaining
 command gaps are enumerated in [the parity matrix](CLI_PARITY_2026_10_2.md).
 
 ## Supported
@@ -76,7 +76,34 @@ TOON v4.1 distinguishes the encoder's numeric-like grammar from numeric decoding
 `05` remains a quoted string even though the decoder also accepts it unquoted
 as a string; `0.` is unquoted and stays a string. The previous decoder probe
 depended on 0.5's lenient number parsing and is unsuitable for 0.6.1. Strict
-document decoding remains enforced. The live 2026.10.9 oracle compares complete
+document decoding remains enforced. The live 2026.12.5 oracle compares complete
 item and history bytes for scalar fields, tag arrays and tabular comment cells;
 the original golden list envelopes and mutation fixtures remain unchanged.
 See [the upgrade and candidate assessment](TOON_UPGRADE_2026_10_9.md).
+
+## Published CLI oracle
+
+The differential, benchmark, and crash harnesses use the exact published
+`@unbrained/pm-cli@2026.12.5` package. The bounded Linux comparison covers
+claim evidence and release after close, scoped refusal guidance, workflow
+progress and static extension health, and list continuation replay. The
+historical matrix and platform reports above retain their original dates.
+
+Native context accepts multiple section choices as repeated `--section` flags.
+The published CLI also accepts several space-separated choices under a single
+flag. That variadic spelling remains outside the native command slice.
+
+Native context keeps these bounded exceptions for extension diagnostics and
+identity refusals:
+
+- An unavailable or oversized manifest produces a degraded copy. An incomplete
+  extension inventory produces a degraded row for the affected scope. This
+  keeps context responsive and makes inspection failures visible.
+- Offline update evidence needs the discovered directory, normalized name and
+  manifest version to match its managed record. The freshness cutoff uses the
+  context request's clock and its five-minute tolerance. The identity mismatch
+  is tracked in [pm-cli#1824](https://github.com/unbraind/pm-cli/issues/1824).
+- When rejecting an identity redacts a separate argument, native recovery
+  tells the caller to check those arguments before replay. The evidence and
+  regression controls are recorded in the
+  [oracle refresh task](../.agents/pm/tasks/pm-rust-oracle-1205.toon).

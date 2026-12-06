@@ -156,32 +156,32 @@ fn orientation_error_recovery_contract() {
     for suffix in [vec![], vec!["--json"], vec!["--no-tags"]] {
         let mut dangling = strings(&["context", "--section=bad", "--activity-limit", "--section"]);
         dangling.extend(strings(&suffix));
-        let recovery = super::orientation_error_json(
+        let mut recovery = super::orientation_error_json(
             "Context --section must be one of hierarchy",
-            &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+            &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
             &dangling,
             2,
         );
+        super::bind_recovery_examples(&mut recovery);
         // proof-behavior
         assert_eq!(recovery["exit_code"], 2);
         // proof-behavior
         assert_eq!(recovery["refusal"]["rejected_value"], "bad");
         // proof-behavior
+        let mut corrected = dangling.clone();
+        corrected[1] = "--section=hierarchy".to_owned();
         assert_eq!(
             recovery["examples"],
-            serde_json::json!([
-                "pm context --help",
-                "pm contracts --command <command> --flags-only --json"
-            ])
+            serde_json::json!([pm_rust::render_pm_command(corrected), "pm context --help"])
         );
     }
     let absent_value = super::orientation_error_json(
         "Context --section must be one of hierarchy",
-        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+        &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
         &strings(&["context", "--section", "--no-tags", "--section=bad"]),
         2,
     );
-    assert_eq!(absent_value["refusal"]["rejected_value"], "bad");
+    assert_eq!(absent_value["refusal"]["rejected_value"], "--no-tags");
     let why = "Conflict markers break JSONL parsing.";
     let conflict = serde_json::json!({"code":"history_merge_conflict_markers_detected","why":why});
     for encoding in [&[][..], &["--json"]] {
@@ -195,12 +195,13 @@ fn orientation_error_recovery_contract() {
         );
         assert_eq!(receipt["why"], why);
     }
-    let retry = super::orientation_error_json(
+    let mut retry = super::orientation_error_json(
         "Context --section must be one of hierarchy",
-        &serde_json::json!({"code":"invalid_argument_value","section_index":0,"recovery":{"allowed_values":["hierarchy"]}}),
+        &serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":["hierarchy"]}}),
         &strings(&["context", "--section", "bad"]),
         2,
     );
+    super::bind_recovery_examples(&mut retry);
     // proof-behavior
     assert_eq!(retry["examples"][0], "pm context --section hierarchy");
     for (args, detail, context) in [
@@ -2476,12 +2477,12 @@ fn round5_partial_recovery_producer_shapes() -> Result<(), Box<dyn std::error::E
     let mut parts = vec![];
     super::append_recovery_domains(
         &mut parts,
-        &serde_json::json!({"allowed_values":(0..10).map(|i|format!("choice-{i}")).collect::<Vec<_>>()}),
+        &serde_json::json!({"allowed_values":(0..13).map(|i|format!("choice-{i}")).collect::<Vec<_>>()}),
     );
     assert!(
         parts
             .iter()
-            .any(|part| part.contains("allowed_values_omitted: 2"))
+            .any(|part| part.contains("allowed_values_omitted: 5"))
     );
     assert!(!parts[0].contains("choice-8"));
     assert_eq!(
@@ -3489,7 +3490,10 @@ fn round15_search_advice_does_not_reinterpolate() -> Result<(), Box<dyn std::err
     let args = ["search", query, "--type", "bad"].map(str::to_owned);
     let context =
         serde_json::json!({"code":"invalid_argument_value","recovery":{"allowed_values":[domain]}});
-    let result = super::search_error_json("Invalid type", &context, &args, 2);
+    let result = super::complete_refusal(
+        &super::search_error_json("Invalid type", &context, &args, 2),
+        &args,
+    );
     corpus::assert_shell_args(
         result["examples"][0].as_str().ok_or("corrected example")?,
         &["pm", "search", query, "--type", domain],
@@ -3638,5 +3642,96 @@ fn review154_generic_warning_refusals_redact_userinfo() -> Result<(), Box<dyn st
             "review154: generic warning diagnostics retain main userinfo redaction"
         );
     }
+    Ok(())
+}
+
+/// Shared enum recovery rewrites only an unambiguous single option operand.
+#[test]
+fn enum_recovery_preserves_structured_values_and_prefers_requested_json() {
+    for (invocation, surface, allowed, retry) in [
+        (
+            &["deps", "sample-one", "--format", "bad", "--json"][..],
+            "--format",
+            &["markdown", "json"][..],
+            Some("pm deps sample-one --format json --json"),
+        ),
+        (
+            &["search", "word", "--type", "Task,Note"][..],
+            "--type",
+            &["Task"][..],
+            None,
+        ),
+        (
+            &["search", "word", "--type", "Task"][..],
+            "--type",
+            &["Task"][..],
+            None,
+        ),
+        (
+            &["context", "--limit", "-1"][..],
+            "--limit",
+            &["0"][..],
+            None,
+        ),
+    ] {
+        let mut payload = serde_json::json!({
+            "code":"invalid_argument_value", "refusal":{"surface":surface},
+            "recovery":{"normalized_args":invocation,"allowed_values":allowed},
+            "examples":["pm contracts --command <command> --flags-only --json"]
+        });
+        super::bind_recovery_examples(&mut payload);
+        let command = invocation[0];
+        let help = format!("pm {command} --help");
+        let contracts = format!("pm contracts --command {command} --flags-only --json");
+        let expected = retry.map_or_else(
+            || serde_json::json!([help, contracts]),
+            |retry| serde_json::json!([retry, help]),
+        );
+        assert_eq!(payload["examples"], expected, "{invocation:?}");
+    }
+}
+
+/// An actual native context refusal offers help rather than guessing between repeated operands.
+#[test]
+fn repeated_context_recovery_follows_the_sdk_refusal() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join(".agents/pm");
+    fs::create_dir_all(&root)?;
+    fs::write(root.join("settings.json"), "{}")?;
+    let workspace = pm_rust::Workspace::discover(directory.path())?;
+    let options = pm_rust::ContextOptions {
+        sections: vec!["invalid".to_owned(), "activity".to_owned()],
+        ..pm_rust::ContextOptions::default()
+    };
+    let error = workspace
+        .context(&options, "2026-01-02T00:00:00Z")
+        .err()
+        .ok_or("repeated sections should refuse")?;
+    let pm_rust::PmRustError::CommandRefusal {
+        detail,
+        context,
+        exit_code,
+    } = error
+    else {
+        return Err("wrong context refusal".into());
+    };
+    let args = [
+        "context",
+        "--section=invalid",
+        "--section=activity",
+        "--json",
+    ]
+    .map(str::to_owned);
+    let source = super::orientation_error_json(&detail, &context, &args, exit_code);
+    let mut rendered = Vec::new();
+    super::write_command_refusal_to(&mut rendered, &detail, &context, &args, &source)?;
+    let payload: serde_json::Value = serde_json::from_slice(&rendered)?;
+    assert_eq!(
+        payload["examples"],
+        serde_json::json!([
+            "pm context --help",
+            "pm contracts --command context --flags-only --json"
+        ])
+    );
     Ok(())
 }

@@ -91,7 +91,7 @@ function auditedRewrite(root: string, path: string, original: Buffer, current: B
     const verifierEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('PM_')));
     const result = spawnSync(process.execPath, [oracle, '--pm-path', join(root, '.agents/pm'), 'history',
       item, '--verify', '--strict-exit', '--limit', '1', '--json', '--no-extensions'],
-    { cwd: root, env: { ...verifierEnv, PM_SENTRY_DISABLED: '1', PM_TELEMETRY_SOURCE_CONTEXT: 'test' },
+    { cwd: root, env: { ...verifierEnv, PM_TELEMETRY_DISABLED: '1', PM_SENTRY_DISABLED: '1', PM_TELEMETRY_SOURCE_CONTEXT: 'test' },
       encoding: 'utf8', timeout: 30000, maxBuffer: 8 * 1024 * 1024 });
     if (result.status !== 0) return false;
     const { verification } = JSON.parse(result.stdout);

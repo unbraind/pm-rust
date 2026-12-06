@@ -2199,9 +2199,9 @@ fn round5_long_intent_cursor_remains_executable() -> TestResult {
     long_intent_cursor_case(fixture(8, 2000)?.path())
 }
 
-/// Verifies bounded output with the known item metadata exception in unbraind/pm-cli#1754.
+/// Cursor-named item metadata compacts under the same budgets in both runtimes.
 #[test]
-fn full_item_cursor_metadata_budget_with_known_exception_1754() -> TestResult {
+fn full_item_cursor_metadata_budget_matches_oracle() -> TestResult {
     let directory = fixture(1, 0)?;
     let path = directory.path().join(".agents/pm/tasks/demo-0000.toon");
     let mut item: Value = toon_format::decode_default(&fs::read_to_string(&path)?)?;
@@ -2209,9 +2209,7 @@ fn full_item_cursor_metadata_budget_with_known_exception_1754() -> TestResult {
     item["output_cursor"] = serde_json::json!("y".repeat(30_000));
     fs::write(path, toon_format::encode_default(&item)?)?;
     let flags = ["--full", "--output-budget", "2000"];
-    let native = native_output(directory.path(), &flags, false)?;
-    assert!(native.status.success());
-    let result: Value = serde_json::from_slice(&native.stdout)?;
+    let result = compare(directory.path(), &flags, true)?;
     assert_eq!(
         result["items"][0]["next_cursor"],
         format!("{}…[+29760 chars]", "x".repeat(240))
@@ -2223,15 +2221,6 @@ fn full_item_cursor_metadata_budget_with_known_exception_1754() -> TestResult {
     assert_eq!(result["count"], 1);
     assert_eq!(result["read_output"]["within_budget"], true);
     if directory.path().join("driver.mjs").is_file() {
-        let published = published_output(directory.path(), &flags)?;
-        assert_eq!(
-            published.status.code(),
-            Some(2),
-            "Known exception unbraind/pm-cli#1754 changed; recheck native parity"
-        );
-        let omitted: Value = serde_json::from_slice(&published.stdout)?;
-        assert_eq!(omitted["read_output"]["result_omitted"], true);
-        assert_eq!(omitted["read_output"]["strings_compacted"], false);
         let wide = compare(
             directory.path(),
             &["--full", "--output-budget", "20000"],
