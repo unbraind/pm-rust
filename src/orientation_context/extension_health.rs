@@ -74,7 +74,12 @@ pub(super) fn extension_health(
     let roots = global
         .into_iter()
         .map(|root| ("global", root))
-        .chain(std::iter::once(("project", workspace.pm_root().to_owned())));
+        // Use the published read spelling for lexical resolution. The entry
+        // and package root are still canonicalized independently below.
+        .chain(std::iter::once((
+            "project",
+            workspace.read_pm_root().to_owned(),
+        )));
     let mut copies = Vec::new();
     for (scope, root) in roots {
         let observations = std::cell::OnceCell::new();

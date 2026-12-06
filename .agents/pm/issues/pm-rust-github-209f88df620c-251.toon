@@ -7,13 +7,13 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#251","github_author:unbraind"
 created_at: "2026-12-06T06:54:38Z"
-updated_at: "2026-12-06T11:24:30.387Z"
+updated_at: "2026-12-06T11:38:37.158Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #251. Required fields can be filled after triage.
   deadline,Imported from GitHub issue #251. Required fields can be filled after triage.
   estimated_minutes,Imported from GitHub issue #251. Required fields can be filled after triage.
-comments[7]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-12-06T10:30:51.633Z",codex-sol,"Working on all six reported gaps from origin/main. Plan: add behavior regressions and direct comparisons to the locked 2026.12.5 oracle where equivalent. Preserve bounded refusal, lexical and canonical containment, and literal PowerShell argument behavior."
   "2026-12-06T10:38:21.939Z",codex-sol,"The pinned loader can read the oversized fixture and sees its declared context_relevance override. Native context cannot certify the manifest within its byte bound, so it refuses with or without extension diagnostics. Confirmed in real PowerShell that a scalar stop marker is consumed even when quoted or parenthesized, while a parenthesized unary-comma array is preserved in native argv."
   "2026-12-06T11:04:38.206Z",codex-sol,"Revert proof at origin/main 4118e2221452cf1e76a350c198e4599050960631 with the new tests and original product code/docs: six expected failures. context_refuses_oversized_manifest_overrides accepted unchecked ranking; extension_policy_refuses_on_empty_inventory accepted configured policy; context_extension_entry_containment_matches_published_loader reported the lexical escape as ready; powershell_stop_marker_round_trip emitted a scalar marker; search_recovery_skips_unusable_type_names chose an unusable filter; context_static_extension_contract lacked the no-maximum-age statement."
@@ -21,6 +21,8 @@ comments[7]{created_at,author,text}:
   "2026-12-06T11:11:05.533Z",codex-sol,"Exact-head review identified a Windows parity regression in the lexical comparison: canonical tracker roots use extended-length prefixes while a valid absolute entry can use normal drive or UNC spelling. Adjust only lexical comparison and retain both the resolved entry and the canonical containment check."
   "2026-12-06T11:24:07.782Z",codex-sol,"Addressed the exact-head Windows review finding with prefix-equivalent lexical comparison and an unchanged canonical check. Added Windows drive, UNC and boundary unit cases and a Windows CLI comparison with pm-cli 2026.12.5. Linux focused oracle cases passed. Optional Windows cross-target Clippy found only pre-existing diagnostics, tracked separately in pm-rust-windows-sync-lint."
   "2026-12-06T11:24:15.006Z",codex-sol,"The first exact-head CI run found 13 uncovered regions: 12 fixture early-return sites and one missing optional managed-cache open. Setup now follows the existing fixture assertion style, and a behavior test checks that an observation without an installed identity cannot report an update. Re-ran the CI-nightly orientation suite (73 passed) and verified extension_health.rs at 960/960 lines, 121/121 functions, 1789/1789 regions and 134/134 branches. No coverage thresholds changed."
+  "2026-12-06T11:36:57.468Z",codex-sol,"Windows exact-head oracle regression reproduced: the published loader marked the ordinary absolute fixture ready, while native context marked it degraded. Use the existing published read-path spelling for project extension discovery, so lexical containment compares names from the same resolver. Keep independent canonical containment and the Windows regression unchanged."
+  "2026-12-06T11:38:25.883Z",codex-sol,The read-spelling fix passed cargo check --locked --target x86_64-pc-windows-gnu --lib --test orientation_differential and 18 focused extension-context tests under the CI llvm-cov nightly. The unchanged native Windows differential remains the acceptance gate.
 files[11]{path,scope}:
   src/command_line.rs,project
   src/main.rs,project
