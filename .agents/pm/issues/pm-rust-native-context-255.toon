@@ -6,20 +6,23 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-rust#255"
 created_at: "2026-12-06T16:31:12.509Z"
-updated_at: "2026-12-06T17:02:54.902Z"
+updated_at: "2026-12-06T17:21:28.622Z"
 author: codex-sol
-comments[5]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2026-12-06T16:31:16.721Z",codex-sol,"Read the complete GitHub issue and its comment. All four follow-ups are present on origin/main at f615ff4. No item matched the issue URL, number, or tag. Plan: check the pinned loader, add portable regressions and mutation proofs, and keep the coverage gate unchanged."
   "2026-12-06T16:35:09.171Z",codex-sol,"The pinned @unbrained/pm-cli@2026.12.5 loader in dist/core/extensions/loader.js calls path.resolve(package, entry) before lexical containment and realpath checks. Node win32.resolve uses the package as the base for a same-drive relative entry and does not borrow it for a different drive or UNC device. The Windows comparison runs in the existing quick Rust windows-latest shard 2. Coverage thresholds are untouched."
   "2026-12-06T16:38:25.002Z",codex-sol,"All four revert proofs behaved as expected, and all mutations were restored. Making the Windows resolver decline the same-drive tail failed the portable test on C:entry.mjs. Restoring the old compatibility paragraph failed the documentation assertion. With PowerShell available and Node absent, the fixed test passed its render-only branch and the old test failed after capturing zero argv records. With Node present, real Standard and Legacy PowerShell argv replay passed. Dropping --% in native retry rendering passed the old differential replay but failed the new exact argv assertion."
   "2026-12-06T16:56:05.812Z",codex-sol,"The linked combined integration run hit its local 1000-second timeout during search_collections_differential, after CLI dispatch and orientation had finished. Rerunning the search target separately to obtain a complete receipt."
   "2026-12-06T17:02:53.535Z",codex-sol,"Local verification complete through linked tests. Extension health: 17 passed. The combined command completed CLI dispatch (76 passed) and orientation differential (59 passed) before its search timeout. The standalone search collections differential rerun passed all 28. The pinned published CLI was required. Format, strict Clippy for lib and tests, harness TypeScript, harness ESLint, and changelog check passed. The existing hosted Windows leg and coverage union are the remaining exact-head checks."
+  "2026-12-06T17:18:03.797Z",codex-sol,"The first pushed head passed the Windows oracle and code gates but the exact CI coverage union measured three uncovered branch outcomes, 99.94738688179588 percent branches, and 100 percent lines, functions, and regions. Investigating the changed path helper under the pinned coverage toolchain without relaxing any threshold."
+  "2026-12-06T17:19:04.951Z",codex-sol,"The pinned nightly branch probe reproduced exactly 9 of 12 covered outcomes in the new helper. The compiler expands the guard separately for backslash and forward-slash package spellings. Only the forward-slash positive case was present, so the three negative guard outcomes were missing. Added forward-slash cases for an invalid drive letter, a different drive, and a rooted entry. No runtime logic or coverage thresholds changed."
+  "2026-12-06T17:21:26.980Z",codex-sol,The focused pinned-toolchain LLVM report now covers all 12 of 12 branch outcomes in the Windows path helper (six true and six false outcomes). All 17 extension-health tests passed both instrumented and uninstrumented. The linked formatting and strict Clippy checks passed again. Only the test cases and tracker evidence changed in this follow-up.
 files[4]{path,scope}:
   src/orientation_context/extension_health.rs,project
   tests/cli_dispatch.rs,project
   tests/orientation_differential.rs,project
   tests/search_collections_differential.rs,project
-tests[8]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[9]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   "cargo test --locked --lib orientation_context::extension_health",project,600,codex-sol,"2026-12-06T16:35:55.087Z",local_mutation,fix/native-context-255
   cargo test --locked --test cli_dispatch --test orientation_differential --test search_collections_differential,project,1000,codex-sol,"2026-12-06T16:35:56.627Z",local_mutation,fix/native-context-255
   cargo fmt --check,project,120,codex-sol,"2026-12-06T16:35:58.712Z",local_mutation,fix/native-context-255
@@ -28,6 +31,7 @@ tests[8]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   tests/harness/node_modules/.bin/eslint -c tests/harness/eslint.config.mjs scripts/ci-*.mts scripts/crash-*.mts scripts/context-real*.mts scripts/native-adapter-*.mts scripts/perf-revert-proof.mts scripts/context-proof-*.mts scripts/context-feature-revert.mts scripts/context-windows-job.mts scripts/context-revert-helpers.mts,project,120,codex-sol,"2026-12-06T16:36:04.230Z",local_mutation,fix/native-context-255
   "npm run changelog:check",project,300,codex-sol,"2026-12-06T16:36:05.786Z",local_mutation,fix/native-context-255
   cargo test --locked --test search_collections_differential,project,1000,codex-sol,"2026-12-06T16:56:07.391Z",local_mutation,fix/native-context-255
+  "cargo +nightly-2026-08-06 llvm-cov --locked --branch --lib -- orientation_context::extension_health",project,600,codex-sol,"2026-12-06T17:19:08.641Z",local_mutation,fix/native-context-255
 docs[2]:
   - path: docs/COMPATIBILITY.md
     scope: project

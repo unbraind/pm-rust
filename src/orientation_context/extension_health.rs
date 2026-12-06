@@ -868,6 +868,10 @@ mod tests {
             (r"\\server\share\demo", "C:entry.mjs", None),
             (r"\\?\C:\tracker\demo", "C:entry.mjs", None),
             (r"1:\tracker\demo", "1:entry.mjs", None),
+            // Repeat rejected cases for forward-slash package spellings.
+            ("C:/tracker/demo", "D:entry.mjs", None),
+            ("C:/tracker/demo", "C:/entry.mjs", None),
+            ("1:/tracker/demo", "1:entry.mjs", None),
         ] {
             assert_eq!(
                 same_drive_relative_tail(root.as_bytes(), entry),
