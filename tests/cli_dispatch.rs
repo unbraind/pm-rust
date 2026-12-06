@@ -3732,11 +3732,17 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                 &["deps", "sample-cli", "--format", rejected],
                 &["item", "deps", "sample-cli", "--format", rejected],
             ] {
-                for encoding in [&[][..], &["--json"]] {
+                for (shell, expected_text) in [
+                    (
+                        "posix",
+                        concat!(r"bad\x1bname\x07with\rcontrols", "\ncontinued"),
+                    ),
+                    ("cmd", r"bad\x1bname\x07with controls continued"),
+                ] {
                     let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                         .args(&prefix)
+                        .env("PM_COMMAND_SHELL", shell)
                         .args(invocation)
-                        .args(encoding)
                         .output()?;
                     assert_eq!(output.status.code(), Some(2));
                     assert!(output.stdout.is_empty());
@@ -3746,24 +3752,23 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                         !diagnostic.contains(['\x1b', '\x07', '\r']),
                         "{diagnostic:?}"
                     );
-                    if encoding.is_empty() {
-                        assert!(
-                            diagnostic
-                                .contains(concat!(r"bad\x1bname\x07with\rcontrols", "\ncontinued")),
-                            "{diagnostic:?}"
-                        );
-                    } else {
-                        let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
-                        assert!(
-                            receipt["recovery"]["normalized_args"]
-                                .as_array()
-                                .is_some_and(|args| args.iter().any(|arg| arg == rejected))
-                        );
-                        assert!(
-                            diagnostic.contains(r"bad\u001bname\u0007with\rcontrols\r\ncontinued")
-                        );
-                    }
+                    assert!(diagnostic.contains(expected_text), "{diagnostic:?}");
                 }
+                let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                    .args(&prefix)
+                    .args(invocation)
+                    .arg("--json")
+                    .output()?;
+                assert_eq!(output.status.code(), Some(2));
+                assert!(output.stdout.is_empty());
+                let diagnostic = String::from_utf8(output.stderr)?;
+                let receipt: serde_json::Value = serde_json::from_str(&diagnostic)?;
+                assert!(
+                    receipt["recovery"]["normalized_args"]
+                        .as_array()
+                        .is_some_and(|args| args.iter().any(|arg| arg == rejected))
+                );
+                assert!(diagnostic.contains(r"bad\u001bname\u0007with\rcontrols\r\ncontinued"));
             }
         }
     }
