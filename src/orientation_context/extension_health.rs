@@ -200,12 +200,46 @@ fn lexically_within(entry: &Path, root: &Path) -> bool {
         })
 }
 
+/// Returns the tail of a drive-relative entry resolved against a same-drive package.
+///
+/// The locked `@unbrained/pm-cli@2026.12.5` loader (`dist/core/extensions/loader.js`
+/// in `tests/oracle/package-lock.json`'s package) calls `path.resolve(package, entry)`
+/// before its lexical and realpath checks. Node's Windows resolver matches disk
+/// letters case-insensitively. A different drive or a UNC device cannot supply
+/// the base for a drive-relative entry.
+#[cfg(any(test, windows))]
+fn same_drive_relative_tail<'a>(root: &[u8], entry: &'a str) -> Option<&'a str> {
+    match (root, entry.as_bytes()) {
+        ([drive, b':', b'\\' | b'/', ..], [device, b':', tail @ ..])
+            if drive.is_ascii_alphabetic()
+                && drive.eq_ignore_ascii_case(device)
+                && !matches!(tail.first(), Some(b'\\' | b'/')) =>
+        {
+            entry.get(2..)
+        }
+        _ => None,
+    }
+}
+
+/// Maps a Windows same-drive entry to a package-relative path before joining.
+#[cfg(windows)]
+fn join_extension_entry(root: &Path, entry: &str) -> PathBuf {
+    same_drive_relative_tail(root.as_os_str().as_encoded_bytes(), entry)
+        .map_or_else(|| root.join(entry), |tail| root.join(format!(r".\{tail}")))
+}
+
+/// Joins paths using the native separator and absolute-path semantics on other hosts.
+#[cfg(not(windows))]
+fn join_extension_entry(root: &Path, entry: &str) -> PathBuf {
+    root.join(entry)
+}
+
 /// Checks the lexically resolved entry before checking its physical target.
 fn entry_contained(root: &Path, entry: &str) -> bool {
     std::path::absolute(root).is_ok_and(|root| {
         let root = normalize_absolute(&root);
         // The published loader probes the lexically resolved target.
-        let entry = normalize_absolute(&root.join(entry));
+        let entry = normalize_absolute(&join_extension_entry(&root, entry));
         lexically_within(&entry, &root)
             && std::fs::canonicalize(entry)
                 .ok()
@@ -811,6 +845,40 @@ mod tests {
             root.join("entry.mjs").to_str().expect("entry path")
         ));
         assert!(!entry_contained(&root, "missing.mjs"));
+    }
+
+    /// Exercises the locked loader's Windows device selection on every test host.
+    #[test]
+    fn windows_drive_relative_entries_use_the_same_drive_package() {
+        for (root, entry, tail) in [
+            (r"C:\tracker\demo", "C:entry.mjs", Some("entry.mjs")),
+            (
+                "C:/tracker/demo",
+                "c:unused/../entry.mjs",
+                Some("unused/../entry.mjs"),
+            ),
+            (r"c:\tracker\demo", r"C:..\entry.mjs", Some(r"..\entry.mjs")),
+            (r"C:\tracker\demo", "C:", Some("")),
+            (r"C:\tracker\demo", "D:entry.mjs", None),
+            (r"C:\tracker\demo", r"c:\entry.mjs", None),
+            (r"C:\tracker\demo", "C:/entry.mjs", None),
+            (r"C:\tracker\demo", "entry.mjs", None),
+            (r"C:\tracker\demo", r"\entry.mjs", None),
+            (r"C:\tracker\demo", "é:entry.mjs", None),
+            (r"\\server\share\demo", "C:entry.mjs", None),
+            (r"\\?\C:\tracker\demo", "C:entry.mjs", None),
+            (r"1:\tracker\demo", "1:entry.mjs", None),
+            // Repeat rejected cases for forward-slash package spellings.
+            ("C:/tracker/demo", "D:entry.mjs", None),
+            ("C:/tracker/demo", "C:/entry.mjs", None),
+            ("1:/tracker/demo", "1:entry.mjs", None),
+        ] {
+            assert_eq!(
+                same_drive_relative_tail(root.as_bytes(), entry),
+                tail,
+                "{root:?}, {entry:?}"
+            );
+        }
     }
 
     /// Extended-length prefixes are equivalent only within the same volume or share.

@@ -3979,6 +3979,19 @@ fn powershell_search_recovery_delivers_literal_argv() -> Result<(), Box<dyn std:
         arguments.ends_with("'--' (,'--%') 'two words'"),
         "{example}"
     );
+    // Rendering is always checked. Native argv replay additionally needs Node.
+    let node = match Command::new("node").arg("--version").output() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("node unavailable; checked command rendering only");
+            return Ok(());
+        }
+        result => result?,
+    };
+    assert!(
+        node.status.success(),
+        "{}",
+        String::from_utf8_lossy(&node.stderr)
+    );
     fs::write(
         workspace.path().join("argv.cjs"),
         "console.log(JSON.stringify(process.argv.slice(2)))",

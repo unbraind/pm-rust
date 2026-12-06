@@ -1259,12 +1259,52 @@ fn context_extension_entry_containment_matches_published_loader() -> TestResult 
     Ok(())
 }
 
-/// A normal absolute entry matches loader health when the native root is a verbatim Windows path.
+/// A schema-invalid manifest is degraded, but invalid JSON blocks certification.
+#[test]
+fn context_manifest_documentation_distinguishes_invalid_json() -> TestResult {
+    let docs = include_str!("../docs/COMPATIBILITY.md");
+    assert!(docs.contains("manifest such as `{}` produces a degraded copy"));
+    assert!(
+        docs.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Native context refuses invalid JSON")
+    );
+    let root = tempfile::tempdir()?;
+    fixture(root.path(), &[item("sample-a", "Task", "open", 1)])?;
+    fs::write(root.path().join(".agents/pm/settings.json"), "{}")?;
+    let package = root.path().join(".agents/pm/extensions/fixture");
+    fs::create_dir_all(&package)?;
+    let manifest = package.join("manifest.json");
+    fs::write(&manifest, "{}")?;
+    let full = ["context", "--json"];
+    let output = native(root.path(), &full)?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let health: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        health["extension_health"]["packages"],
+        json!([{"name":"fixture","scope":"project","version":null,
+            "status":"degraded","update":null,"shadowed_by":null}])
+    );
+    fs::write(manifest, "{")?;
+    for args in [&full[..], &["context", "--json", "--no-extension-health"]] {
+        let output = native(root.path(), args)?;
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let refusal: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(refusal["code"], "unsupported_native_context");
+    }
+    Ok(())
+}
+
+/// Absolute and same-drive relative Windows entries match the locked loader.
 #[cfg(windows)]
 #[test]
-fn context_extension_windows_absolute_entry_matches_oracle() -> TestResult {
-    let Some(published) = published_cli::published_cli_or_skip("absolute Windows extension entry")
-    else {
+fn context_extension_windows_entries_match_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("Windows extension entries") else {
         return Ok(());
     };
     let scratch = tempfile::tempdir()?;
@@ -1285,20 +1325,36 @@ fn context_extension_windows_absolute_entry_matches_oracle() -> TestResult {
         || entry.strip_prefix(r"\\?\").unwrap_or(entry).to_owned(),
         |share| format!(r"\\{share}"),
     );
-    fs::write(
-        package.join("manifest.json"),
-        json!({"name":"fixture","version":"1.0.0","entry":entry}).to_string(),
-    )?;
+    let [drive, b':', ..] = entry.as_bytes() else {
+        return Err("Windows extension fixture must be on a drive".into());
+    };
+    let same_drive = char::from(drive.to_ascii_lowercase());
+    let other_drive = if same_drive == 'z' { 'y' } else { 'z' };
     let args = ["context", "--json"];
-    let expected = oracle(&driver, root.path(), &args)?;
-    assert!(
-        expected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&expected.stderr)
-    );
-    let health: Value = serde_json::from_slice(&expected.stdout)?;
-    assert_eq!(health["extension_health"]["packages"][0]["status"], "ok");
-    compare(&expected, &native(root.path(), &args)?, &args);
+    for (entry, status) in [
+        (entry, "ok"),
+        (format!("{same_drive}:entry.mjs"), "ok"),
+        (format!(r"{same_drive}:unused\..\entry.mjs"), "ok"),
+        (format!(r"{same_drive}:..\entry.mjs"), "degraded"),
+        (format!("{other_drive}:entry.mjs"), "degraded"),
+    ] {
+        fs::write(
+            package.join("manifest.json"),
+            json!({"name":"fixture","version":"1.0.0","entry":entry}).to_string(),
+        )?;
+        let expected = oracle(&driver, root.path(), &args)?;
+        assert!(
+            expected.status.success(),
+            "{entry}: {}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        let health: Value = serde_json::from_slice(&expected.stdout)?;
+        assert_eq!(
+            health["extension_health"]["packages"][0]["status"], status,
+            "{entry}"
+        );
+        compare(&expected, &native(root.path(), &args)?, &args);
+    }
     Ok(())
 }
 
