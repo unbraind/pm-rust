@@ -32,6 +32,8 @@
 
 ### Bug Fixes
 
+- Fix native context resolution, manifest docs, and recovery regressions ([pm-rust-native-context-255](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-native-context-255.toon)) _type:Issue; status:closed; P2_
+- Native context parity: oversized manifests, empty-scope extension policy, lexical entry containment, PowerShell --%, retry example replacement ([pm-rust-github-209f88df620c-251](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-251.toon)) _type:Issue; status:closed; P2_
 - Daily gated issue sync is failing ([pm-rust-github-209f88df620c-247](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-247.toon)) _type:Issue; status:closed; P2_
 - Finish native context intent and proof review follow-ups ([pm-rust-context-review-239](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-review-239.toon)) _type:Issue; status:closed; P2_
 - Align exit status for an effective context intent omission ([pm-rust-context-omission-exit](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-omission-exit.toon)) _type:Issue; status:closed; P3_

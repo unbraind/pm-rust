@@ -2,13 +2,16 @@ id: pm-rust-native-context-255
 title: "Fix native context resolution, manifest docs, and recovery regressions"
 description: "Four native context follow-ups remain at f615ff4: drive-relative entry containment, invalid manifest wording, PowerShell argv replay without Node, and exact search retry arguments."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-rust#255"
 created_at: "2026-12-06T16:31:12.509Z"
-updated_at: "2026-12-06T17:21:28.622Z"
+updated_at: "2026-12-07T09:54:30.232Z"
+closed_at: "2026-12-06T18:23:40Z"
+completed_at: "2026-12-06T18:23:40Z"
 author: codex-sol
-comments[8]{created_at,author,text}:
+comments[9]{created_at,author,text}:
+  "2026-12-06T12:53:51Z","coderabbitai[bot]","<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated issue plan by CodeRabbit -->\n<details>\n<summary>🔗 Related PRs</summary>\n<dl>\n<dd>\n<br>\n\nunbraind/pm-rust#250 - Refresh the published-CLI parity oracle to 2026.12.5 [merged]\n</dd>\n</dl>\n</details>\n\n---\n<details>\n<summary>📝 Issue Planner</summary>\n<dl>\n<dd>\n<br>\n\n<sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n\n- [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n</dd>\n</dl>\n</details>\n\n\n---\n<details>\n<summary> 🧪 Issue enrichment is currently in open beta.</summary>\n<dl>\n<dd>\n<br>\n\n\nYou can configure auto-planning by selecting labels in the issue_enrichment configuration.\n\nTo disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n```yaml\nissue_enrichment:\n  auto_enrich:\n    enabled: false\n```\n</dd>\n</dl>\n</details>\n\n💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n<!-- pm-github:comment:7457726317 -->"
   "2026-12-06T16:31:16.721Z",codex-sol,"Read the complete GitHub issue and its comment. All four follow-ups are present on origin/main at f615ff4. No item matched the issue URL, number, or tag. Plan: check the pinned loader, add portable regressions and mutation proofs, and keep the coverage gate unchanged."
   "2026-12-06T16:35:09.171Z",codex-sol,"The pinned @unbrained/pm-cli@2026.12.5 loader in dist/core/extensions/loader.js calls path.resolve(package, entry) before lexical containment and realpath checks. Node win32.resolve uses the package as the base for a same-drive relative entry and does not borrow it for a different drive or UNC device. The Windows comparison runs in the existing quick Rust windows-latest shard 2. Coverage thresholds are untouched."
   "2026-12-06T16:38:25.002Z",codex-sol,"All four revert proofs behaved as expected, and all mutations were restored. Making the Windows resolver decline the same-drive tail failed the portable test on C:entry.mjs. Restoring the old compatibility paragraph failed the documentation assertion. With PowerShell available and Node absent, the fixed test passed its render-only branch and the old test failed after capturing zero argv records. With Node present, real Standard and Legacy PowerShell argv replay passed. Dropping --% in native retry rendering passed the old differential replay but failed the new exact argv assertion."
@@ -38,6 +41,14 @@ docs[2]:
   - path: tests/oracle/package-lock.json
     scope: project
     note: Locks the loader used by the Windows differential test
+github_close_reason: "Closed on GitHub as completed on 2026-12-06T18:23:40Z; closing PR https://github.com/unbraind/pm-rust/pull/256 (\"Fix native Windows extension entry and recovery regressions\")"
+github_closed_at: "2026-12-06T18:23:40Z"
+github_created_at: "2026-12-06T12:53:29Z"
+github_link_only: false
 github_number: 255
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-06T18:23:40Z"
 github_url: "https://github.com/unbraind/pm-rust/issues/255"
 body: ""

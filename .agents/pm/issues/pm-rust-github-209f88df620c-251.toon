@@ -1,13 +1,15 @@
 id: pm-rust-github-209f88df620c-251
 title: "Native context parity: oversized manifests, empty-scope extension policy, lexical entry containment, PowerShell --%, retry example replacement"
-description: "GH issue #251: https://github.com/unbraind/pm-rust/issues/251 · author @unbraind · created 2026-12-06T06:54:38Z · updated 2026-12-06T06:54:38Z"
+description: "GH issue #251: https://github.com/unbraind/pm-rust/issues/251 · author @unbraind · state reason completed · created 2026-12-06T06:54:38Z · updated 2026-12-06T12:54:11Z"
 type: Issue
 pm_format_version: 4
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#251","github_author:unbraind"
 created_at: "2026-12-06T06:54:38Z"
-updated_at: "2026-12-06T11:38:37.158Z"
+updated_at: "2026-12-07T09:54:29.765Z"
+closed_at: "2026-12-06T12:54:11Z"
+completed_at: "2026-12-06T12:54:11Z"
 author: pm-github
 deferred_fields[3]{field,reason}:
   acceptance_criteria,Imported from GitHub issue #251. Required fields can be filled after triage.
@@ -45,14 +47,15 @@ tests[7]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   cargo clippy --locked --lib --tests -- -D warnings,project,codex-sol,"2026-12-06T10:42:41.188Z",local_mutation,fix/native-context-parity-251
 docs[1]{path,scope}:
   docs/COMPATIBILITY.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-06T12:54:11Z; closing PR https://github.com/unbraind/pm-rust/pull/254 (\"Fix native context and recovery parity\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-06T12:54:11Z; closing PR https://github.com/unbraind/pm-rust/pull/254 (\"Fix native context and recovery parity\")"
+github_closed_at: "2026-12-06T12:54:11Z"
 github_created_at: "2026-12-06T06:54:38Z"
 github_link_only: false
 github_number: 251
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-06T06:54:38Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-06T12:54:11Z"
 github_url: "https://github.com/unbraind/pm-rust/issues/251"
 body: "Six Minor parity gaps in native context and recovery guidance, left after the oracle re-certification to pm-cli 2026.12.5. Each needs a regression that fails on revert.\n\n1. **Oversized manifests bypass the override refusal** (`src/orientation_context.rs`, the `read_manifest` → `Value::Null` mapping before `context_state_boundary`). A `manifest.json` over 1 MiB that declares `contributions.service_overrides` with `context_relevance` is read as \"no overrides\", so native context runs instead of refusing as the oracle does. `--no-extension-health` does not affect this. A manifest that cannot be read within the bound must keep the refusal.\n2. **Configured extension policy is ignored when no package directories exist** (`src/orientation_context/extension_health.rs`). The `extensions.enabled` / `extensions.disabled` refusal (`unsupported_native_context`) runs only inside the per-directory loop. With `extensions.enabled = [\"ghost\"]` and no packages, context succeeds; with one unrelated package, it refuses. Evaluate the policy before discovery.\n3. **Entry containment is checked only after canonicalization** (`extension_health.rs`). The pinned loader rejects `../other/back/index.js` lexically, but if `other/back` symlinks back into the extension, native context reports the copy as `ok` and it can win precedence. Check lexical containment first, and keep the canonical check.\n4. **A literal `--%` is not preserved in PowerShell recovery commands** (`src/command_line.rs`). `'--%'` is still the stop-parsing token for native commands, so a recovery command for `search -- --% \"two words\"` changes the query. The non-executing parser also reports a false round trip. Use an encoding PowerShell keeps literal, and make the parser agree.\n5. **Retry examples can choose a replacement `search` refuses** (`src/main.rs`, `bind_recovery_examples`). `domain.first()` can be an empty configured type name or one containing a comma, giving `--type=` or `--type=a,b`. Choose the first value that is non-empty, untrimmed-safe, does not start with `-`, and has no `=`, `,`, `:` or newline; otherwise keep the help/contracts examples.\n6. **The docs imply evidence expires** (`docs/COMPATIBILITY.md`). The five-minute \"freshness cutoff\" is a future-clock tolerance on `checked_at`; there is no maximum age. Say so."
