@@ -1,0 +1,60 @@
+id: pm-rust-serde-json-audit-264
+title: Update serde_json to restore the production Rust audit
+description: "The production lockfile on main resolved serde_json 1.0.154, and cargo audit rejected it for RUSTSEC-2026-0649 and RUSTSEC-2026-0650. Raise the manifest floor and lockfile to 1.0.157 without dependency churn or audit exceptions."
+type: Issue
+status: open
+priority: 1
+tags[1]: "gh:unbraind/pm-rust#264"
+created_at: "2026-12-08T05:29:52.881Z"
+updated_at: "2026-12-08T05:35:57.497Z"
+author: codex-sol
+acceptance_criteria: Cargo audit passes for the patched Cargo.lock and fails for the original lockfile. The locked build and focused published CLI parity tests pass.
+comments[4]{created_at,author,text}:
+  "2026-12-08T05:30:12.722Z",codex-sol,"Baseline cargo audit on main reported both blocking serde_json advisories. The targeted Cargo update changed only the serde_json version and checksum in Cargo.lock. The direct dependency and the toon-format dependency share the same resolved entry. Confirm the before/after result with the CI-pinned audit tool, then run the locked build, focused JSON tests and published CLI output parity."
+  "2026-12-08T05:30:49.810Z",codex-sol,"Revert proof with CI-pinned cargo-audit 0.23.0 and 1,627 advisories: auditing a disposable copy of the original lockfile from bb3bf2c exits 1 with RUSTSEC-2026-0649 and RUSTSEC-2026-0650 for serde_json 1.0.154. Auditing the updated Cargo.lock exits 0. Both scans resolve 145 entries. The only remaining report is the pre-existing non-blocking unsafe-libyaml 0.2.11 maintenance warning (RUSTSEC-2024-0449) through the serde_yaml_ng dev dependency, already tracked in pm-rust-unsafe-libyaml-maintenance. No audit configuration changed."
+  "2026-12-08T05:35:02.465Z",codex-sol,"Locked Rust build and all four linked commands passed. Focused test counts: strict JSON 1/1, JSON output 5/5, and generated output parity 2/2 with the locked published pm-cli 2026.12.5 required. No test failures or skips. Rust formatting, TypeScript harness typecheck and harness ESLint also passed. Test-result persistence is disabled by project configuration, so these command results are recorded here. Full release and coverage gates are delegated to CI under the focused local test budget."
+  "2026-12-08T05:35:55.311Z",codex-sol,Clippy passed with all targets and features and warnings denied. The audit proof preserves both original and updated lockfile evidence without running vulnerability payloads. Leave this item open and unclaimed after local verification for orchestrator review and exact-head CI.
+files[6]{path,scope}:
+  .github/workflows/ci.yml,project
+  Cargo.lock,project
+  Cargo.toml,project
+  tests/output_parity_differential.rs,project
+  tests/support/json_output_unit.rs,project
+  tests/support/strict_json_unit.rs,project
+tests[4]:
+  - command: cargo audit
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-08T05:30:53.485Z"
+      source_kind: local_mutation
+      source_ref: deps/serde-json-1.0.157
+  - command: "cargo test --locked -j 2 --lib strict_json:: -- --test-threads=2"
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-08T05:30:53.485Z"
+      source_kind: local_mutation
+      source_ref: deps/serde-json-1.0.157
+  - command: "cargo test --locked -j 2 --lib json_output:: -- --test-threads=2"
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-08T05:30:53.485Z"
+      source_kind: local_mutation
+      source_ref: deps/serde-json-1.0.157
+  - command: PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo test --locked -j 2 --test output_parity_differential -- --test-threads=2
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-08T05:30:53.485Z"
+      source_kind: local_mutation
+      source_ref: deps/serde-json-1.0.157
+docs[1]{path,scope}:
+  docs/json-decode-audit.md,project
+github_number: 264
+github_url: "https://github.com/unbraind/pm-rust/issues/264"
+body: ""
