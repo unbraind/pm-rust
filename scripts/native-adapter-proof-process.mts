@@ -9,6 +9,12 @@ import { fileURLToPath } from 'node:url';
 const supervisor = fileURLToPath(import.meta.url);
 type ProofSignal = 'SIGINT' | 'SIGTERM' | 'SIGKILL';
 
+/** A spawn-time identity and its bound delivery mechanism. */
+export interface ProofIdentity {
+  readonly startedAt?: string;
+  signal(request: ProofSignal): void;
+}
+
 type SignalHandle = Pick<ChildProcess, 'exitCode' | 'signalCode' | 'connected' | 'send' | 'kill'>;
 interface ProofOutput extends SignalHandle, Pick<ChildProcess, 'stdout' | 'stderr'> {
   once(event: 'error', callback: (error: Error) => void): unknown;
@@ -21,6 +27,7 @@ interface ProofControl {
   timedOut: boolean;
   noticeLost: boolean;
   stopRequested: boolean;
+  released: boolean;
   deadline?: number;
   send(request: GuardRequest): void;
 }
@@ -29,6 +36,8 @@ interface ProofLaunch {
   control?: ProofControl;
   error?: Error;
   pipesError?: Error;
+  identity?: ProofIdentity;
+  abandon?: () => void;
 }
 type SpawnChild = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
@@ -36,15 +45,23 @@ const launches = new WeakMap<SignalHandle, ProofLaunch>();
 const timeoutMessage = 'bounded compilation/test timeout';
 
 /** Connect the caller directly to a watchdog inside the proof's detached POSIX group. */
-export function spawnProof(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv },
+export function spawnProof(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; bindIdentity?: (child: ChildProcess) => ProofIdentity },
   spawnChild: SpawnChild = spawn): ChildProcess {
+  const { bindIdentity, ...spawnOptions } = options;
   const windows = process.platform === 'win32';
   const child = windows
-    ? spawnChild(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+    ? spawnChild(command, args, { ...spawnOptions, stdio: ['ignore', 'pipe', 'pipe'] })
     : spawnChild(process.execPath, [supervisor, 'supervise', command, ...args], {
-      ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc', 'pipe', 'pipe'],
+      ...spawnOptions, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc', 'pipe', 'pipe'],
     });
-  const launch: ProofLaunch = {};
+  const launch: ProofLaunch = {
+    identity: bindIdentity?.(child),
+    abandon() {
+      if (child.connected) child.disconnect();
+      for (const pipe of child.stdio?.slice(3) ?? []) pipe?.destroy();
+      child.unref();
+    },
+  };
   // Node can queue an EMFILE or ENFILE error before populating stdio.
   child.on('error', error => { launch.error ??= error; });
   launches.set(child, launch);
@@ -62,19 +79,19 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
     timedOut: false,
     noticeLost: false,
     stopRequested: false,
+    released: false,
     send(request) { commands.write(JSON.stringify(request) + '\n', () => {}); },
   };
   launch.control = control;
-  let releaseAccepted = false;
   commands.on('error', () => {});
   createInterface({ input: notices }).on('line', notice => {
     if (notice === 'ready') control.ready = true;
     if (notice === 'timeout') control.timedOut = true;
-    if (notice === 'released') releaseAccepted = true;
+    if (notice === 'released') control.released = true;
   });
   // Bun reports a deliberately destroyed pipe as ended as well as closed.
   notices.once('close', () => {
-    control.noticeLost = !releaseAccepted &&
+    control.noticeLost = !control.released &&
       (!notices.readableEnded || (child.exitCode === null && child.signalCode === null));
   });
   child.on('message', message => {
@@ -93,12 +110,14 @@ export function spawnProof(command: string, args: string[], options: { cwd: stri
 export function signalProof(child: SignalHandle, request: ProofSignal): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
-    child.kill(request);
+    directSignal(child, request);
   } else {
     const control = launches.get(child)?.control;
     if (control) {
       if (request === 'SIGKILL') control.stopRequested = true;
       control.send(request);
+    } else if (launches.get(child)?.identity) {
+      directSignal(child, request);
     } else if (child.connected) {
       // Exit can race the send. Its callback consumes a closed-channel error.
       child.send(request, () => {});
@@ -106,10 +125,17 @@ export function signalProof(child: SignalHandle, request: ProofSignal): void {
   }
 }
 
+/** Route a direct stop through the caller's ownership guard when supplied. */
+function directSignal(child: SignalHandle, request: ProofSignal): void {
+  const guarded = launches.get(child)?.identity;
+  if (guarded) guarded.signal(request);
+  else child.kill(request);
+}
+
 /** Bound a proof's lifetime and diagnostic output, including pipes inherited by descendants. */
 export function collectProof(child: ProofOutput,
-  timeoutMs = 900_000, graceMs = 5_000): Promise<{
-    status: number | null; stdout: string; stderr: string; error?: Error;
+  timeoutMs = 900_000, graceMs = 5_000, bounded?: { drainMs: number; interrupt?: AbortSignal }): Promise<{
+    status: number | null; stdout: string; stderr: string; error?: Error; released?: boolean;
   }> {
   return new Promise(resolveResult => {
     const launch = launches.get(child);
@@ -120,30 +146,58 @@ export function collectProof(child: ProofOutput,
     let pipesError = launch?.pipesError;
     let timer: ReturnType<typeof setTimeout>;
     let escalation: ReturnType<typeof setTimeout> | undefined;
-    child.once('error', failure => { error ??= failure; });
-    child.once('close', status => {
+    let hardDeadline: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    /** Resolve at most once and keep the first failure, including one set during output drain. */
+    const finish = (status: number | null): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       clearTimeout(escalation);
+      clearTimeout(hardDeadline);
+      bounded?.interrupt?.removeEventListener('abort', interrupt);
+      resolveResult({ status, ...output, error: error ?? pipesError, ...(bounded && { released: control?.released === true }) });
+    };
+    child.once('error', failure => { error ??= failure; });
+    child.once('close', status => {
       // The watchdog kills its group if its notice is lost. For that path the
       // caller still has the deadline, final signal and its own stop requests.
       if (control?.timedOut || (control?.noticeLost && !control.stopRequested && child.signalCode === 'SIGKILL' &&
         control.deadline !== undefined && performance.now() >= control.deadline)) {
         error ??= new Error(timeoutMessage);
       }
-      resolveResult({ status, ...output, error: error ?? pipesError });
+      finish(status);
     });
     const { stdout, stderr } = child;
     if (!stdout || !stderr) pipesError ??= new Error('Proof diagnostics require piped stdout and stderr');
     const streams = { stdout, stderr };
-    /** After a hard stop no more diagnostics can contribute to a proof. */
+    /** Capture synchronous stop failures without dropping the first diagnostic or the drain deadline. */
+    const requestStop = (signal: ProofSignal, direct = false): void => {
+      try { (direct ? directSignal : signalProof)(child, signal); }
+      catch (failure) { error ??= failure instanceof Error ? failure : new Error(String(failure)); }
+    };
+    /** Ask for a hard stop and leave the diagnosis pipes open only for the drain window. */
     const stop = (): void => {
-      signalProof(child, 'SIGKILL');
+      if (bounded && hardDeadline === undefined) {
+        hardDeadline = setTimeout(() => {
+          stdout?.destroy();
+          stderr?.destroy();
+          launch?.abandon?.();
+          finish(null);
+        }, bounded.drainMs);
+      }
+      requestStop('SIGKILL');
       // A Windows descendant can hold the direct child's pipes past its exit.
       // On POSIX the supervisor owns both pipes and drains them up to its exit.
-      if (process.platform === 'win32') {
+      if (!bounded && process.platform === 'win32') {
         stdout?.destroy();
         stderr?.destroy();
       }
+    };
+    /** Treat caller interruption as a stop even if the child never emits close. */
+    const interrupt = (): void => {
+      error ??= new Error('Context proof interrupted');
+      stop();
     };
     if (control) {
       control.deadline = performance.now() + timeoutMs;
@@ -152,17 +206,23 @@ export function collectProof(child: ProofOutput,
         // The supervisor cannot launch work until the watchdog is in the group.
         // If readiness has not arrived, the child handle is sufficient. An
         // already launched watchdog will also receive the supervisor's EOF.
+        if (bounded) {
+          error ??= new Error(timeoutMessage);
+          stop();
+        }
         if (control.ready || child.exitCode !== null || child.signalCode !== null) return;
         error ??= new Error(timeoutMessage);
-        child.kill('SIGKILL');
+        requestStop('SIGKILL', true);
       }, timeoutMs + graceMs);
     } else {
       timer = setTimeout(() => {
         error ??= new Error(timeoutMessage);
-        signalProof(child, 'SIGTERM');
+        requestStop('SIGTERM');
         escalation = setTimeout(stop, graceMs);
       }, timeoutMs);
     }
+    bounded?.interrupt?.addEventListener('abort', interrupt, { once: true });
+    if (bounded?.interrupt?.aborted) interrupt();
     for (const stream of ['stdout', 'stderr'] as const) {
       streams[stream]?.setEncoding('utf8').on('data', (chunk: string) => {
         if (bytes > 2_097_152) return;

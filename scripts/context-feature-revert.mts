@@ -1,14 +1,11 @@
 /** Run one named context mutation in a disposable copy using the existing proof supervisor. */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertionFailureDiagnostic } from './context-proof-diagnostics.mts';
-import { assertNamedTests, copyWorkingTree, proofCargoArgs, supportedProofs, verifyMutation } from './context-revert-helpers.mts';
-import { windowsJob, windowsJobStop } from './context-windows-job.mts';
-import { collectProof, signalProof, spawnProof } from './native-adapter-proof-process.mts';
+import { assertNamedTests, copyWorkingTree, proofCargoArgs, proofOracleEnvironment, supportedProofs, verifyMutation } from './context-revert-helpers.mts';
+import { runContextProof } from './context-proof-process.mts';
 
 interface Proof {
   path: string;
@@ -60,15 +57,12 @@ if (list) {
 /** Prove the release contract before mutation, during mutation and after byte restoration. */
 async function runProof(proof: Proof, name: string): Promise<void> {
   const source = resolve('.');
-  const modules = join(source, 'tests/oracle/node_modules');
-  assert.ok(existsSync(join(modules, '@unbrained/pm-cli/dist/cli.js')),
-    'Missing oracle dependencies; run just oracle-install');
+  const env = proofOracleEnvironment(source, process.env);
   const scratch = mkdtempSync(join(tmpdir(), 'pm-rust-context-proof-'));
   let cleanupSafe = true;
   let interrupted = false;
   try {
     copyWorkingTree(source, scratch);
-    symlinkSync(modules, join(scratch, 'tests/oracle/node_modules'), 'junction');
     const path = join(scratch, proof.path);
     const fixed = readFileSync(path, 'utf8');
     assert.equal(fixed.split(proof.before).length - 1, 1, 'Expected one source mutation anchor');
@@ -82,36 +76,29 @@ async function runProof(proof: Proof, name: string): Promise<void> {
 
     async function check(reverted: boolean): Promise<void> {
       const args = [...proofCargoArgs(scratch), 'test', '-j', '2', '--locked', ...proof.target, proof.test, '--', '--exact', '--test-threads=2'];
-      const marker = `pm-rust-context-proof-${randomUUID()}`;
-      const windows = process.platform === 'win32';
-      const invocation = windows ? windowsJob('cargo', args, marker) : { command: 'cargo', args };
-      const child = spawnProof(invocation.command, invocation.args, {
-        cwd: scratch,
-        env: {
-          ...process.env,
-          CARGO_TARGET_DIR: join(scratch, 'target'),
-          PM_RUST_REQUIRE_PUBLISHED_CLI: '1',
-          PM_TELEMETRY_DISABLED: '1',
-          PM_SENTRY_DISABLED: '1',
-        },
-      });
+      const controller = new AbortController();
+      /** Interrupt only this invocation and let its bounded owner drain. */
       const stop = (): void => {
         interrupted = true;
-        signalProof(child, 'SIGKILL');
+        controller.abort();
       };
       process.on('SIGINT', stop);
       process.on('SIGTERM', stop);
       try {
-        const result = await collectProof(child, 600_000);
-        if (windows && !result.stderr.includes(marker)) {
-          const terminate = windowsJobStop(marker);
-          const stopped = spawnSync(terminate.command, terminate.args, { timeout: 12_000, encoding: 'utf8' });
-          cleanupSafe = !stopped.error && stopped.status === 0;
-          assert.ok(cleanupSafe, `Could not prove Windows job termination: ${stopped.error?.message ?? stopped.stderr}`);
-        }
-        if (!windows && result.status === null) cleanupSafe = false;
+        cleanupSafe = false;
+        const result = await runContextProof('cargo', args, {
+          cwd: scratch,
+          env: {
+            ...env,
+            CARGO_TARGET_DIR: join(scratch, 'target'),
+            PM_RUST_REQUIRE_PUBLISHED_CLI: '1',
+            PM_TELEMETRY_DISABLED: '1',
+            PM_SENTRY_DISABLED: '1',
+          },
+        }, { interrupt: controller.signal });
+        cleanupSafe = result.drained;
         assert.ok(!interrupted, 'Context proof interrupted');
-        assertNamedTests({ ...result, stderr: result.stderr.replace(marker, '') }, [proof.test], reverted, false, diagnostic);
+        assertNamedTests(result, [proof.test], reverted, false, diagnostic);
       } finally {
         process.off('SIGINT', stop);
         process.off('SIGTERM', stop);

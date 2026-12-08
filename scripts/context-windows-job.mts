@@ -1,3 +1,11 @@
+import { join } from 'node:path';
+
+/** Find the system interpreter even if proof configuration supplies an empty PATH. */
+export function windowsPowerShell(): string {
+  const root = process.env.SystemRoot;
+  return root ? join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe';
+}
+
 /** Windows owns descendants with a kernel job, including children orphaned between snapshots. */
 export function windowsJob(command: string, args: string[], marker: string): { command: string; args: string[] } {
   // Assign the kill-on-close job as a creation attribute before resuming. Even
@@ -59,6 +67,11 @@ public static class ProofJob {
       }
       Console.Error.Write(marker);
       return unchecked((int)code);
+    } catch {
+      // A failed launch did not create an assigned child. Attest that case as
+      // well, without intercepting the PowerShell exception diagnostic.
+      if(!assigned && child.process==IntPtr.Zero) Console.Error.Write(marker);
+      throw;
     } finally {
       if(!assigned && child.process!=IntPtr.Zero) TerminateProcess(child.process,1);
       if(child.thread!=IntPtr.Zero) CloseHandle(child.thread);
@@ -76,7 +89,7 @@ public static class ProofJob {
   const line = [command, ...args].map(quote).join(' ');
   const payload = Buffer.from(JSON.stringify({ command, args, line, marker })).toString('base64');
   const script = `$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\n$invocation = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json\nAdd-Type -TypeDefinition @'\n${declarations}\n'@\nexit ([ProofJob]::Run($invocation.line,$invocation.marker))`;
-  return { command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
+  return { command: windowsPowerShell(), args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
 }
 
 /** Terminate the uniquely named kernel job without looking up or trusting a process ID. */
@@ -89,7 +102,7 @@ public static class StopProofJob {
  [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
  public static void Run(string name) {
   IntPtr job=OpenJobObject(12,false,name);
-  if(job==IntPtr.Zero) { if(Marshal.GetLastWin32Error()==2) return; throw new System.ComponentModel.Win32Exception(); }
+  if(job==IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
   IntPtr data=Marshal.AllocHGlobal(48);
   try {
    if(!TerminateJobObject(job,1)) throw new System.ComponentModel.Win32Exception();
@@ -104,5 +117,5 @@ public static class StopProofJob {
 }`;
   const name = Buffer.from(marker).toString('base64');
   const script = `$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\nAdd-Type -TypeDefinition @'\n${declarations}\n'@\n[StopProofJob]::Run([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${name}')))`;
-  return { command: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
+  return { command: windowsPowerShell(), args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] };
 }
