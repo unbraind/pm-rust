@@ -63,7 +63,7 @@ context-feature-revert-proof proof: oracle-install
 
 # Validate proof admission and synthetic intent replay with bounded local fixtures.
 context-proof-unit:
-    node --test --test-concurrency=1 scripts/context-proof-helpers.test.mts
+    node --test --test-concurrency=1 scripts/context-proof-process.test.mts scripts/context-proof-helpers.test.mts
 
 # Reproduce large synthetic non-git trackers against the requested current oracle.
 bench-oracle-install:

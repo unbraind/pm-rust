@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 
 /** Minimal subprocess outcome accepted by both synchronous and bounded async runners. */
 export interface TestOutcome {
@@ -152,4 +152,25 @@ export function supportedProofs<T extends { test: string; name?: string; unixOnl
     report(JSON.stringify({ skipped: proof.name ?? proof.test, reason: `${kind} proof requires a Unix host` }));
     return false;
   });
+}
+
+/** Validate the selected pinned oracle before staging a source copy, and anchor overrides to the caller. */
+export function proofOracleEnvironment(source: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const selected = resolve(source, env.PM_NODE_CLI ?? 'tests/oracle/node_modules/@unbrained/pm-cli');
+  const entrySuffix = sep + normalize('dist/cli.js');
+  const root = selected.endsWith(entrySuffix) ? dirname(dirname(selected)) : selected;
+  const expected: unknown = JSON.parse(readFileSync(join(source, 'tests/oracle/package.json'), 'utf8')).dependencies['@unbrained/pm-cli'];
+  assert.ok(typeof expected === 'string' && expected.length > 0, 'Proof oracle lock must declare the pinned CLI version');
+  const versionFile = join(root, 'package.json');
+  const entry = join(root, 'dist/cli.js');
+  assert.ok(statSync(entry, { throwIfNoEntry: false })?.isFile() && statSync(versionFile, { throwIfNoEntry: false })?.isFile(),
+    'Missing selected oracle dependencies; run just oracle-install or correct PM_NODE_CLI');
+  const version: unknown = JSON.parse(readFileSync(versionFile, 'utf8')).version;
+  assert.equal(version, expected, 'Selected oracle must match the pinned CLI version');
+  const interpreter = env.PM_NODE_INTERPRETER;
+  return {
+    ...env,
+    PM_NODE_CLI: root,
+    ...(interpreter && /[\\/]/.test(interpreter) ? { PM_NODE_INTERPRETER: resolve(source, interpreter) } : {}),
+  };
 }

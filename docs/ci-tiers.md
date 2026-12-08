@@ -43,6 +43,7 @@ the coverage merge job explicitly requires and executes them.
 | Locked published CLI differential oracle | Every Cargo shard and coverage; missing oracle fails | Every full Cargo gate; missing oracle fails |
 | LLVM nightly branch coverage, all four dimensions at 100% | Two Linux coverage shards and exact LLVM union, full source scope | All four complete aggregates |
 | Typed crash/adapter harness typecheck, lint and tests | Linux crash job, focused syscall cases | Full harness in every aggregate; live syscall corpus on Linux |
+| Context proof subprocess identity, bounded drain, and diagnostics | First Rust shard on Linux, macOS and Windows | `just context-proof-unit` |
 | Real SIGKILL rename/fsync/history-open recovery | Focused retained cases on Linux | Exhaustive ordinal corpus on Linux |
 | Tracker history-prefix and retained evidence commit gates | Policy job on every PR | Complete aggregate crash-check |
 | All-object Git identity audit, reachable and unreachable | Node policy audit; Rust audit remains in shards/coverage | Rust audit in full suites |
