@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
@@ -157,8 +157,15 @@ test('feature proof reports a missing oracle before attempting to copy the sourc
 });
 
 test('feature proof runner invokes the shared mutation verifier', () => {
-  const root = mkdtempSync(join(tmpdir(), 'pm-rust-proof-verifier-'));
+  const fixture = mkdtempSync(join(tmpdir(), 'pm-rust-proof-verifier-'));
   try {
+    const source = join(fixture, 'source');
+    mkdirSync(source);
+    // Unix restores the physical cwd in the child, even when cwd was an alias
+    // (as on macOS, where the system temporary directory can be aliased).
+    const root = process.platform === 'win32' ? source : join(fixture, 'checkout alias');
+    if (root !== source) symlinkSync(source, root, 'dir');
+    const expectedRoot = process.platform === 'win32' ? root : realpathSync(root);
     const intent = join(root, 'src/orientation_context');
     const oracle = join(root, 'custom oracle');
     const interpreter = join(root, 'custom interpreter/node');
@@ -184,9 +191,9 @@ test('feature proof runner invokes the shared mutation verifier', () => {
     const observe = [
       "import assert from 'node:assert/strict';",
       'export async function runContextProof(_command, _args, options) {',
-      `  assert.equal(options.env.PM_NODE_CLI, ${JSON.stringify(oracle)});`,
-      `  assert.equal(options.env.PM_NODE_INTERPRETER, ${JSON.stringify(interpreter)});`,
-      `  assert.notEqual(options.cwd, ${JSON.stringify(root)});`,
+      `  assert.equal(options.env.PM_NODE_CLI, ${JSON.stringify(join(expectedRoot, relative(root, oracle)))});`,
+      `  assert.equal(options.env.PM_NODE_INTERPRETER, ${JSON.stringify(join(expectedRoot, relative(root, interpreter)))});`,
+      `  assert.notEqual(options.cwd, ${JSON.stringify(expectedRoot)});`,
       '  return { drained: true, status: 0, stdout: "test orientation_context::intent::tests::core_intent_boundaries_and_budget_receipts ... ok", stderr: "" };',
       '}',
     ].join('\n');
@@ -203,12 +210,16 @@ test('feature proof runner invokes the shared mutation verifier', () => {
       fileURLToPath(new URL('./context-feature-revert.mts', import.meta.url)), 'defaults',
     ], {
       cwd: root, encoding: 'utf8', timeout: 30_000,
-      env: { ...process.env, PM_NODE_CLI: relative(root, oracle), PM_NODE_INTERPRETER: relative(root, interpreter), PM_TELEMETRY_DISABLED: '1', PM_SENTRY_DISABLED: '1' },
+      env: {
+        ...process.env, TMPDIR: fixture, TEMP: fixture, TMP: fixture,
+        PM_NODE_CLI: relative(root, oracle), PM_NODE_INTERPRETER: relative(root, interpreter),
+        PM_TELEMETRY_DISABLED: '1', PM_SENTRY_DISABLED: '1',
+      },
     });
     assert.ifError(output.error);
     assert.equal(output.status, 1, output.stderr);
     assert.match(output.stderr, /fixture reached shared mutation verifier/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { rmSync(fixture, { recursive: true, force: true }); }
 });
 
 test('Windows proof jobs preserve argv and attest that the job drained', {
