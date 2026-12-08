@@ -1627,7 +1627,6 @@ fn attach_collection_receipts(
     }
     result["mutation_receipt"] = receipt;
     let groups = if withheld {
-        let command = if key == "tests" { "test" } else { key };
         // Discovery canonicalizes the tracker. Resolve the invocation directory on the same
         // basis so symlinked temporary roots and Windows short paths retain relative recovery.
         let relative = cli_cwd.and_then(|cwd| {
@@ -1636,30 +1635,41 @@ fn attach_collection_receipts(
                 .strip_prefix(canonical.as_deref().unwrap_or(cwd))
                 .ok()
         });
-        let scope = match relative {
-            Some(relative) if relative.as_os_str().is_empty() => Some(".".to_owned()),
-            Some(relative) => relative
-                .to_str()
-                .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/")),
-            None => pm_root.to_str().map(str::to_owned),
-        };
-        let name = format!("{key}_history");
-        if let Some(scope) = scope {
-            let scope_args = crate::pm_path_args(&scope);
-            let args = scope_args.iter().map(String::as_str).chain([command, id]);
-            let mut group = json!({"name":name,"restore_with":crate::render_pm_command(args)});
-            if relative.is_some() {
-                group["restore_guidance"] =
-                    json!("Run this command from the original invocation directory.");
-            }
-            json!([group])
-        } else {
-            json!([{"name":name,"restore_guidance":format!("Select the original tracker manually and list {key} for {id}. The tracker scope cannot be encoded as UTF-8.")}])
-        }
+        json!([collection_history_restore_group(key, id, pm_root, relative)])
     } else {
         json!([])
     };
     result["omission_receipt"] = json!({"has_omissions":withheld,"omitted_field_group_count":usize::from(withheld),"omitted_field_groups":groups});
+}
+
+/// Renders a restore command only if the selected scope can be encoded losslessly.
+fn collection_history_restore_group(
+    key: &str,
+    id: &str,
+    pm_root: &Path,
+    relative: Option<&Path>,
+) -> Value {
+    let scope = match relative {
+        Some(relative) if relative.as_os_str().is_empty() => Some(".".to_owned()),
+        Some(relative) => relative
+            .to_str()
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/")),
+        None => pm_root.to_str().map(str::to_owned),
+    };
+    let name = format!("{key}_history");
+    if let Some(scope) = scope {
+        let command = if key == "tests" { "test" } else { key };
+        let scope_args = crate::pm_path_args(&scope);
+        let args = scope_args.iter().map(String::as_str).chain([command, id]);
+        let mut group = json!({"name":name,"restore_with":crate::render_pm_command(args)});
+        if relative.is_some() {
+            group["restore_guidance"] =
+                json!("Run this command from the original invocation directory.");
+        }
+        group
+    } else {
+        json!({"name":name,"restore_guidance":format!("Select the original tracker manually and list {key} for {id}. The tracker scope cannot be encoded as UTF-8.")})
+    }
 }
 
 /// Checks only the links returned by the current response.

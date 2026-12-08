@@ -1833,6 +1833,108 @@ fn sdk_verbatim_directory_link_parent_removes_the_target_parent_link() -> TestRe
     Ok(())
 }
 
+/// Either unencodable operand prevents an SDK replay, even without a tracker on disk.
+#[cfg(any(unix, windows))]
+#[test]
+fn sdk_note_conflict_checks_non_utf8_retry_paths_in_memory() -> TestResult {
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt as _;
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt as _;
+
+    #[cfg(unix)]
+    let malformed = Path::new(std::ffi::OsStr::from_bytes(b"selected-\xff"));
+    #[cfg(windows)]
+    let malformed_path = PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]));
+    #[cfg(windows)]
+    let malformed = malformed_path.as_path();
+    let root = Path::new("sélection/.agents/pm");
+    let cwd = Path::new("répertoire");
+    let options = CollectionOptions {
+        author: "fixture".into(),
+        add: vec!["path=source.rs,note=second".into()],
+        ..Default::default()
+    };
+    let conflicts = [
+        json!({"path":"source.rs","scope":"project","source":"stored","existing_note":"first","requested_note":"second"}),
+    ];
+    for (retry_root, retry_cwd) in [(malformed, cwd), (root, malformed), (root, cwd)] {
+        let PmRustError::CommandRefusal {
+            exit_code, context, ..
+        } = note_conflict_refusal(
+            "sample-one",
+            "files",
+            &options,
+            &conflicts,
+            Some((retry_root, retry_cwd)),
+        )
+        else {
+            return Err("expected a note conflict".into());
+        };
+        assert_eq!(exit_code, 4);
+        assert_eq!(context["code"], "linked_artifact_note_conflict");
+        assert_eq!(context["details"]["conflicts"], json!(conflicts));
+        if (retry_root, retry_cwd) == (root, cwd) {
+            let args = context["recovery"]["suggested_retry_args"]
+                .as_array()
+                .ok_or("expected lossless retry arguments")?;
+            assert_eq!(
+                args[..6],
+                [
+                    "--pm-path",
+                    "sélection/.agents/pm",
+                    "files",
+                    "sample-one",
+                    "--artifact-cwd",
+                    "répertoire"
+                ]
+            );
+        } else {
+            assert!(context.get("recovery").is_none());
+            assert_eq!(
+                context["next_steps"],
+                json!([
+                    "Run the repair from the original directory with the same tracker selected. The tracker or invocation path cannot be encoded as UTF-8 retry arguments."
+                ])
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Relative and absolute omission scopes need manual guidance if they cannot be encoded.
+#[cfg(any(unix, windows))]
+#[test]
+fn collection_history_checks_non_utf8_restore_paths_in_memory() {
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt as _;
+    #[cfg(unix)]
+    let malformed = Path::new(std::ffi::OsStr::from_bytes(b"selected-\xff"));
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt as _;
+    #[cfg(windows)]
+    let malformed_path = PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]));
+    #[cfg(windows)]
+    let malformed = malformed_path.as_path();
+    let root = Path::new("sélection/.agents/pm");
+    for (pm_root, relative) in [(malformed, None), (root, Some(malformed))] {
+        assert_eq!(
+            collection_history_restore_group("files", "sample-one", pm_root, relative),
+            json!({"name":"files_history","restore_guidance":"Select the original tracker manually and list files for sample-one. The tracker scope cannot be encoded as UTF-8."})
+        );
+    }
+
+    let relative = Path::new("répertoire").join("tracker");
+    assert_eq!(
+        collection_history_restore_group("files", "sample-one", root, Some(&relative)),
+        json!({"name":"files_history","restore_with":format!("pm --pm-path {} files sample-one", crate::quote_command_arg("répertoire/tracker")),"restore_guidance":"Run this command from the original invocation directory."})
+    );
+    assert_eq!(
+        collection_history_restore_group("files", "sample-one", root, None),
+        json!({"name":"files_history","restore_with":format!("pm --pm-path {} files sample-one", crate::quote_command_arg("sélection/.agents/pm"))})
+    );
+}
+
 /// An SDK retry cannot substitute a different path for a non-UTF-8 tracker.
 #[cfg(target_os = "linux")]
 #[test]
