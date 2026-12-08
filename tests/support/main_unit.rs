@@ -1042,6 +1042,56 @@ fn cursor_recovery_arguments_preserve_public_flags() {
     assert!(output.get("next_steps").is_none());
 }
 
+/// Only a note conflict with an unencodable original tracker loses replay instructions.
+#[cfg(any(unix, windows))]
+#[test]
+fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStrExt as _;
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt as _;
+    use std::path::{Path, PathBuf};
+
+    #[cfg(unix)]
+    let malformed = PathBuf::from(std::ffi::OsStr::from_bytes(b"selected-\xff"));
+    #[cfg(windows)]
+    let malformed = PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]));
+    let args = ["files", "sample-one", "--json"].map(str::to_owned);
+    let mut context = serde_json::json!({
+        "code": "linked_artifact_note_conflict",
+        "next_steps": ["normal repair"],
+    });
+    let detail = "Linked artifact notes disagree.";
+    let normal = super::command_error_json(detail, &context, &args, 4);
+    assert!(normal["recovery"].is_object());
+    assert_eq!(
+        super::scoped_command_error_json(
+            detail,
+            &context,
+            &args,
+            4,
+            Path::new("selected-\u{fffd}")
+        ),
+        normal
+    );
+
+    let receipt = super::scoped_command_error_json(detail, &context, &args, 4, &malformed);
+    assert_eq!(receipt["code"], "linked_artifact_note_conflict");
+    assert!(receipt.get("recovery").is_none());
+    assert_eq!(
+        receipt["next_steps"],
+        serde_json::json!([
+            "Repeat the original request with the same tracker selected and choose --note-conflict append or replace. The tracker path cannot be encoded as UTF-8 retry arguments."
+        ])
+    );
+
+    context["code"] = serde_json::json!("invalid_argument_value");
+    assert_eq!(
+        super::scoped_command_error_json(detail, &context, &args, 2, &malformed),
+        super::command_error_json(detail, &context, &args, 2)
+    );
+}
+
 /// A non-UTF-8 argument is published lossily inside the normal cursor refusal.
 #[cfg(any(unix, windows))]
 #[test]
@@ -2090,6 +2140,30 @@ fn current_orientation_diagnostics_preserve_other_commands()
             );
         }
     }
+    Ok(())
+}
+
+/// An omitted context intent writes its receipt before returning the budget error.
+#[test]
+fn context_omission_writes_receipt_before_budget_error() -> Result<(), Box<dyn std::error::Error>> {
+    let payload = serde_json::json!({"context_intent":{"result_omitted":true}});
+    let mut output = Vec::new();
+    let mut diagnostics = Vec::new();
+    let result = super::write_context_to(
+        &mut output,
+        &mut diagnostics,
+        &pm_rust::ListOutput::from(payload.clone()),
+        true,
+    );
+    assert!(result.is_err_and(|error| matches!(
+        error.downcast_ref::<pm_rust::PmRustError>(),
+        Some(pm_rust::PmRustError::OutputBudgetExceeded)
+    )));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output)?,
+        payload
+    );
+    assert!(diagnostics.is_empty());
     Ok(())
 }
 

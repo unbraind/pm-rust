@@ -1,0 +1,32 @@
+id: pm-rust-macos-coverage-268
+title: macOS Deep release fails 100% coverage on non-UTF-8 path branches
+description: macOS cannot create the malformed tracker names used by Linux fixtures. Exercise recovery decisions with in-memory paths and preserve both the existing Linux behavior and the four 100% coverage thresholds.
+type: Issue
+status: open
+priority: 2
+tags[2]: coverage,"gh:unbraind/pm-rust#268"
+created_at: "2026-12-08T18:33:47.351Z"
+updated_at: "2026-12-08T19:52:32.067Z"
+author: codex-sol
+comments[7]{created_at,author,text}:
+  "2026-12-08T18:33:50.730Z",codex-sol,"Plan: reuse the pure SDK retry builder and extract pure formatting helpers for omission receipts and CLI note-conflict recovery. Add Unix and Windows in-memory malformed path inputs and valid Unicode controls without modifying existing Linux fixtures."
+  "2026-12-08T18:35:59.284Z",codex-sol,"Coverage map for the issue baseline: collections.rs 1076 and 1079–1080 are reached by sdk_note_conflict_checks_non_utf8_retry_paths_in_memory (invalid tracker and invalid invocation path, independently). collections.rs 1657 moved to collection_history_restore_group and is reached by collection_history_checks_non_utf8_restore_paths_in_memory (invalid relative and absolute scope). main.rs 1472–1475 moved to scoped_command_error_json and are reached by cli_note_conflict_checks_non_utf8_tracker_scope_in_memory. All three construct paths without filesystem access and retain valid Unicode controls. PR Quick runs the new tests on macOS and Windows, but the full macOS Deep coverage gate runs after merge."
+  "2026-12-08T18:38:57.986Z",codex-sol,"Focused Linux command passed 11/11 across the library, binary, and cli_dispatch targets. Both pre-existing Linux note-conflict tests that create malformed tracker names on disk passed unchanged. Harness lint and typecheck passed."
+  "2026-12-08T18:40:05.673Z",codex-sol,"Behavioral guard proof: with source files temporarily backed up, defaulting invalid SDK retry operands, making the omission tracker fallback lossy, and bypassing the CLI UTF-8 guard produced three expected assertion failures under cargo test --locked --all-features --lib --bin pm-rust --no-fail-fast checks_non_utf8. The original source was restored and the linked non_utf8 command then passed 11/11 through pm test --run --progress. This is a coverage-only refactor, so bypassing the guards tests the preserved behavior without claiming a difference on Linux from the base revision."
+  "2026-12-08T19:18:43.956Z",codex-sol,"The Linux coverage command reached the all-object identity audit, which correctly rejected an unrelated object present only in the shared local Git store. The object is not in this branch ancestry. Validation will resume from the existing LLVM profiles with the remaining test targets at the same build path, using a fresh independent Git object store for the unchanged audit. No shared objects, test source, thresholds or coverage scope are being changed."
+  "2026-12-08T19:50:32.216Z",codex-sol,"The full instrumented target set passed 1214 tests after the isolated identity retry. All three path decisions were fully covered. The combined report found one remaining context-writer region: the binary covers a successful omission receipt followed by OutputBudgetExceeded, whereas the test binary covers a failed diagnostic write, and neither instance had both. Added a unit test for an omitted context receipt so the same test binary exercises both existing outcomes. No context production code was changed."
+  "2026-12-08T19:52:30.081Z",codex-sol,"Final Linux full-depth LLVM coverage: 24797/24797 lines, 40892/40892 regions, 2605/2605 functions and 5702/5702 branches. The repository all-targets command started the suite; the exact raw profile union retained the passed targets, ran the remaining targets with an isolated Git store, and refreshed the binary unit target after the added context-writer test. Final passing target evidence is 1215 tests across all 35 targets, zero failed or ignored, with 80/80 binary unit tests in the final refresh. Inverting the context-omission check made the new test fail its typed error assertion; restoration passed both linked commands, 12/12 focused tests. Clippy, rustfmt, harness ESLint and TypeScript passed. macOS Quick executes the path tests on the PR; macOS Deep release coverage is not PR CI and remains an after-merge check."
+files[5]{path,scope}:
+  src/collections.rs,project
+  src/main.rs,project
+  tests/cli_dispatch.rs,project
+  tests/support/collections_unit.rs,project
+  tests/support/main_unit.rs,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test --locked --all-features --lib --bin pm-rust --test cli_dispatch non_utf8,project,codex-sol,"2026-12-08T18:35:56.141Z",local_mutation,fix/macos-coverage-non-utf8-268
+  cargo test --locked --all-features --bin pm-rust context_omission_writes_receipt_before_budget_error,project,codex-sol,"2026-12-08T19:50:30.848Z",local_mutation,fix/macos-coverage-non-utf8-268
+docs[1]{path,scope}:
+  docs/ci-tiers.md,project
+github_number: 268
+github_url: "https://github.com/unbraind/pm-rust/issues/268"
+body: ""

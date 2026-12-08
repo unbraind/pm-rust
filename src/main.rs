@@ -1,7 +1,7 @@
 //! `pm-rust` command-line interface.
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pm_rust::invocation::Invocation;
@@ -1396,7 +1396,7 @@ fn run_cli() -> ExitCode {
         .flatten()
         .and_then(|workspace| workspace.context_settings_warning());
     // Keep the parsed OS path for replay safety before diagnostics project argv lossily.
-    let tracker_scope_is_utf8 = cli.workspace.to_str().is_some();
+    let tracker_scope = cli.workspace.clone();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -1467,15 +1467,8 @@ fn run_cli() -> ExitCode {
             }) = error.downcast_ref::<pm_rust::PmRustError>()
             {
                 let args = published_read_arguments(std::env::args_os().skip(1));
-                let mut payload = command_error_json(detail, context, &args, *exit_code);
-                if !tracker_scope_is_utf8 && context["code"] == "linked_artifact_note_conflict" {
-                    payload
-                        .as_object_mut()
-                        .and_then(|fields| fields.shift_remove("recovery"));
-                    payload["next_steps"] = serde_json::json!([
-                        "Repeat the original request with the same tracker selected and choose --note-conflict append or replace. The tracker path cannot be encoded as UTF-8 retry arguments."
-                    ]);
-                }
+                let mut payload =
+                    scoped_command_error_json(detail, context, &args, *exit_code, &tracker_scope);
 
                 attach_settings_warning(&mut payload, settings_warning);
                 let mut stderr = std::io::stderr().lock();
@@ -1795,6 +1788,26 @@ fn write_command_refusal_to(
     } else {
         write_cursor_refusal_to(writer, &payload)
     }
+}
+
+/// Withholds note-conflict recovery when the original tracker path cannot be replayed.
+fn scoped_command_error_json(
+    detail: &str,
+    context: &serde_json::Value,
+    args: &[String],
+    exit_code: u8,
+    tracker_scope: &Path,
+) -> serde_json::Value {
+    let mut payload = command_error_json(detail, context, args, exit_code);
+    if tracker_scope.to_str().is_none() && context["code"] == "linked_artifact_note_conflict" {
+        payload
+            .as_object_mut()
+            .and_then(|fields| fields.shift_remove("recovery"));
+        payload["next_steps"] = serde_json::json!([
+            "Repeat the original request with the same tracker selected and choose --note-conflict append or replace. The tracker path cannot be encoded as UTF-8 retry arguments."
+        ]);
+    }
+    payload
 }
 
 /// Preserves ordinary command refusals and the published unhandled-error envelope.
