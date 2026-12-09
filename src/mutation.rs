@@ -1024,6 +1024,8 @@ fn rename_replacement(temporary: &Path, path: &Path) -> Result<(), PmRustError> 
 }
 
 /// Makes the new target name durable on platforms that sync parent directories.
+// Only Unix can fail here; other platforms keep the same signature so callers stay portable.
+#[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))]
 fn sync_replacement(path: &Path) -> Result<(), PmRustError> {
     #[cfg(unix)]
     {
