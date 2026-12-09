@@ -2248,30 +2248,56 @@ fn context_warning_rendering_preserves_refusal_metadata() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// A credential-shaped scope keeps the original unscoped takeover guidance.
+#[test]
+fn takeover_guidance_never_replays_a_credential_shaped_scope() {
+    let payload = serde_json::json!({
+        "code": "release_claim_ended_by_close",
+        "item_id": "sample-one",
+        "next_steps": ["Refresh ownership", "Use pm claim --force as the same author when approved."],
+    });
+    let args = [
+        "--pm-path",
+        "https://fixture:synthetic-secret@example.invalid",
+        "release",
+        "sample-one",
+    ]
+    .map(str::to_owned);
+    let result = super::complete_refusal(&payload, &args);
+    assert_eq!(result["next_steps"][1], payload["next_steps"][1]);
+    assert!(!result.to_string().contains("synthetic-secret"));
+    let safe = ["--pm-path", "fixture", "release", "sample-one"].map(str::to_owned);
+    assert!(
+        super::complete_refusal(&payload, &safe)["next_steps"][1]
+            .as_str()
+            .is_some_and(|step| step.contains("pm --pm-path fixture claim sample-one --force"))
+    );
+}
+
 /// Raw refusal diagnostics use the parser's top-level workspace spelling only.
 #[test]
 fn parser_refusal_workspace_selection_matches_native_scope()
 -> Result<(), Box<dyn std::error::Error>> {
     use clap::Parser as _;
-    use std::path::PathBuf;
+    use std::{ffi::OsString, path::PathBuf};
     for flag in ["--workspace", "--pm-path", "--path"] {
         for folder in ["fixture space", "context", "nested/tracker"] {
             for args in [
-                vec![flag.to_owned(), folder.to_owned()],
-                vec![format!("{flag}={folder}")],
+                vec![OsString::from(flag), OsString::from(folder)],
+                vec![OsString::from(format!("{flag}={folder}"))],
             ] {
                 let parsed = Cli::try_parse_from(
-                    std::iter::once("pm-rust".to_owned())
+                    std::iter::once(OsString::from("pm-rust"))
                         .chain(args.clone())
-                        .chain(["context".to_owned()]),
+                        .chain([OsString::from("context")]),
                 )?;
                 // proof-behavior
                 assert_eq!(super::native_workspace_path(&args), parsed.workspace);
                 let mut refused = args;
                 refused.extend([
-                    "context".to_owned(),
-                    "--output-cursor".to_owned(),
-                    "--workspace=unrelated".to_owned(),
+                    OsString::from("context"),
+                    OsString::from("--output-cursor"),
+                    OsString::from("--workspace=unrelated"),
                 ]);
                 // proof-behavior
                 assert_eq!(
@@ -2291,11 +2317,11 @@ fn parser_refusal_workspace_selection_matches_native_scope()
         vec!["--path"],
     ] {
         // proof-behavior
-        assert_eq!(super::native_workspace_path(args), PathBuf::from("."));
+        let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+        assert_eq!(super::native_workspace_path(&args), PathBuf::from("."));
     }
     #[cfg(any(unix, windows))]
     {
-        use std::ffi::OsString;
         #[cfg(unix)]
         use std::os::unix::ffi::OsStringExt as _;
         #[cfg(windows)]
@@ -2310,7 +2336,7 @@ fn parser_refusal_workspace_selection_matches_native_scope()
             inline.push(&path);
             for args in [vec![OsString::from(flag), path.clone()], vec![inline]] {
                 // proof-behavior
-                assert_eq!(super::native_workspace_path(args), PathBuf::from(&path));
+                assert_eq!(super::native_workspace_path(&args), PathBuf::from(&path));
             }
         }
     }

@@ -921,6 +921,16 @@ mod tests {
                 r"\\fixture\other\demo\entry.mjs",
                 false,
             ),
+            (
+                r"\\FIXTURE\Share\demo",
+                r"\\fixture\share\demo\entry.mjs",
+                true,
+            ),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\?\UNC\FIXTURE\Share\demo\entry.mjs",
+                true,
+            ),
             (r"\\?\UNC\fixture\share\demo", r"C:\demo\entry.mjs", false),
             (r"\\.\fixture\demo", r"\\.\fixture\demo\entry.mjs", true),
         ] {
@@ -944,6 +954,56 @@ mod tests {
         bytes.resize((1 << 20) + 1, b' ');
         std::fs::write(path, bytes).expect("write the oversized manifest");
         assert!(read_manifest(&package).is_err());
+    }
+
+    /// A directory is never a readable manifest or an optional JSON snapshot.
+    #[test]
+    fn directory_is_not_a_bounded_manifest() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let path = project.path().join("manifest.json");
+        assert!(read_manifest(project.path())?.is_none());
+        std::fs::create_dir(&path)?;
+        let file = crate::changes::open_directory_fixture(&path)?;
+        assert!(file.metadata()?.is_dir());
+        assert!(read_bounded(file, 64).is_none());
+        assert!(read_manifest(project.path()).is_err());
+        assert!(bounded_bytes(&path, 64, false).is_none());
+        std::fs::remove_dir(&path)?;
+        std::fs::write(&path, "{}")?;
+        assert_eq!(read_manifest(project.path())?, Some(json!({})));
+        assert_eq!(
+            bounded_bytes(&path, 64, false).as_deref(),
+            Some(b"{}".as_slice())
+        );
+        Ok(())
+    }
+
+    /// On Windows, an inaccessible existing manifest is not an absent declaration.
+    #[cfg(windows)]
+    #[test]
+    fn windows_manifest_open_failures_are_not_absence() -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let project = tempfile::tempdir()?;
+        let path = project.path().join("manifest.json");
+        std::fs::write(&path, "{}")?;
+        let exclusive = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)?;
+        assert!(std::fs::symlink_metadata(&path)?.is_file());
+        assert!(matches!(
+            read_manifest(project.path()),
+            Err(error) if error.raw_os_error() == Some(32)
+        ));
+        drop(exclusive);
+        assert_eq!(read_manifest(project.path())?, Some(json!({})));
+        let invalid = project.path().join("invalid\0name");
+        assert!(matches!(
+            read_manifest(&invalid),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+        Ok(())
     }
 
     /// The SDK refuses to certify a FIFO manifest without waiting for a writer.

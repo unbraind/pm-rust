@@ -1171,27 +1171,18 @@ fn json_requested(args: &[String]) -> bool {
 /// The parser-refusal path cannot read the parsed workspace option, so the
 /// same `--workspace`/`--pm-path`/`--path` spellings are scanned from the raw
 /// command line, defaulting to the current directory like the parser does.
-fn native_workspace_path<I, S>(args: I) -> PathBuf
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr>,
-{
-    let mut values = args.into_iter();
+fn native_workspace_path(args: &[std::ffi::OsString]) -> PathBuf {
+    let mut values = args.iter();
     let mut prefix = vec![std::ffi::OsString::from("pm-rust")];
     while let Some(raw) = values.next() {
-        let raw = raw.as_ref();
+        let raw = raw.as_os_str();
         let flags = ["--workspace", "--pm-path", "--path"];
         if flags.iter().any(|flag| raw == std::ffi::OsStr::new(flag)) {
             prefix.push(raw.to_owned());
             // Parser refusals reach this scanner only with a context command,
             // so a leading workspace flag always has a following argument.
             // Extend directly, retaining parser fallback for incomplete input.
-            prefix.extend(
-                values
-                    .by_ref()
-                    .take(1)
-                    .map(|value| value.as_ref().to_owned()),
-            );
+            prefix.extend(values.by_ref().take(1).cloned());
         } else if flags.iter().any(|flag| {
             raw.as_encoded_bytes()
                 .starts_with(format!("{flag}=").as_bytes())
@@ -1354,7 +1345,9 @@ fn run_cli() -> ExitCode {
                 // The published CLI reports stored settings diagnostics before
                 // refusing; only context commands load context settings.
                 let settings_warning = (args[0] == "context")
-                    .then(|| native_workspace_path(std::env::args_os().skip(1)))
+                    .then(|| {
+                        native_workspace_path(&std::env::args_os().skip(1).collect::<Vec<_>>())
+                    })
                     .and_then(|path| Workspace::discover(&path).ok())
                     .and_then(|workspace| workspace.context_settings_warning());
                 let mut stderr = std::io::stderr().lock();
@@ -2142,7 +2135,12 @@ where
         .into_iter()
         .map(|arg| arg.as_ref().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
-    let parsed = Invocation::parse(&raw);
+    normalize_published_arguments(&raw)
+}
+
+/// Shares recovery normalization across native argv and already-captured arguments.
+fn normalize_published_arguments(raw: &[String]) -> Vec<String> {
+    let parsed = Invocation::parse(raw);
     let mut excluded = vec![false; raw.len()];
     for option in &parsed.options {
         if option.name == "timestamp" || (option.bootstrap && option.name == "workspace") {

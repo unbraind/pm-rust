@@ -307,18 +307,22 @@ fn resolve_artifact_cwd_with_override(
         if component == Component::ParentDir {
             // A Windows verbatim join erases the parent component before traversal.
             #[cfg(windows)]
-            let parent = {
-                validate_artifact_directory(&normalized)?;
-                normalized.canonicalize().map(|mut directory| {
-                    directory.pop();
-                    directory
-                })
-            };
+            let parent = normalized.canonicalize();
             // Traversal from an existing symlink starts at its target directory.
             #[cfg(not(windows))]
             let parent = normalized.join("..").canonicalize();
             match parent {
-                Ok(parent) => normalized = parent,
+                Ok(parent) => {
+                    #[cfg(windows)]
+                    let parent = {
+                        // Canonicalization alone also accepts a regular file.
+                        validate_artifact_directory(&normalized)?;
+                        let mut directory = parent;
+                        directory.pop();
+                        directory
+                    };
+                    normalized = parent;
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     validate_artifact_directory(&normalized)?;
                     normalized.pop();

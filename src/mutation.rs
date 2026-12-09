@@ -4304,6 +4304,7 @@ pub(crate) fn mutate_session_state(
 /// Identifies a session snapshot that could not be published under its lease.
 pub(crate) const SESSION_PUBLICATION_CONFLICT: &str = "session_attribution_publication_conflict";
 /// Identifies an installed session snapshot whose parent directory could not be synced.
+#[cfg(unix)]
 pub(crate) const SESSION_DURABILITY_UNKNOWN: &str = "session_attribution_durability_unknown";
 
 /// Fences a prepared snapshot with the same gate used to replace stale session leases.
@@ -4358,7 +4359,9 @@ fn publish_session_state(
 
 /// Installs the session snapshot while the caller holds its publication gate.
 fn install_session_state(temporary: &Path, path: &Path) -> Result<(), PmRustError> {
-    rename_replacement(temporary, path).and_then(|()| {
+    rename_replacement(temporary, path)?;
+    #[cfg(unix)]
+    {
         sync_replacement(path).map_err(|error| {
             close_refusal(
                 format!("Session attribution was renamed, but its durability is unknown: {error}"),
@@ -4366,7 +4369,11 @@ fn install_session_state(temporary: &Path, path: &Path) -> Result<(), PmRustErro
                 serde_json::json!({"code":SESSION_DURABILITY_UNKNOWN}),
             )
         })
-    })
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(())
+    }
 }
 
 /// Journals, writes, and records one completed in-place mutation.

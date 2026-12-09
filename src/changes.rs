@@ -291,6 +291,19 @@ pub(crate) fn open_history_stream(
         .open(path)
 }
 
+/// Supplies a real directory handle for portable opened-stream validation tests.
+#[cfg(test)]
+pub(crate) fn open_directory_fixture(path: &std::path::Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        same_file::Handle::from_path(path)?.as_file().try_clone()
+    }
+    #[cfg(unix)]
+    {
+        fs::File::open(path)
+    }
+}
+
 /// Admits only a regular opened handle and captures its snapshot length.
 pub(crate) fn open_regular_history(
     path: &std::path::Path,

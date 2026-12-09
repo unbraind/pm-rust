@@ -1,0 +1,45 @@
+id: pm-rust-platform-coverage-273
+title: Restore full Windows and macOS Deep release coverage
+description: Hosted Deep release reaches the strict coverage gate but misses platform-dependent paths.
+type: Issue
+status: in_progress
+priority: 1
+tags[5]: ci,coverage,"gh:unbraind/pm-rust#273",macos,windows
+created_at: "2026-12-09T04:24:11.535Z"
+updated_at: "2026-12-09T04:32:39.988Z"
+deadline: "2026-12-10T18:00:00.000Z"
+assignee: codex-sol
+claim_principal: codex-sol
+author: codex-sol
+estimated_minutes: 360
+acceptance_criteria: "Real platform regression tests or cfg for unreachable code, and unchanged 100% Deep gates on Windows and macOS."
+comments[3]{created_at,author,text}:
+  "2026-12-09T04:24:15.898Z",codex-sol,"Baseline: main Deep run 48208082326. Confirm missing paths from the finished hosted jobs directly, then add behavior assertions and compile out only the Windows-inapplicable session parent-sync error path."
+  "2026-12-09T04:30:39.642Z",codex-sol,"Windows adds real directory handles for history and manifest refusals, exercises rooted and non-verbatim path traversal, and omits the Unix-only post-rename sync warning. Argument normalization on both hosted platforms uses one branch-bearing body while retaining OS-path bytes at the parser boundary. The release gate and workflow are unchanged."
+  "2026-12-09T04:32:39.987Z",codex-sol,"Review of Windows directory opens: the fixtures supply real directory handles directly to the production validators. The production opener retains its current access flags and symlink behavior. Pinned PM linked formatting passed with default schema context and no test-run artifact was written."
+files[12]{path,scope}:
+  src/changes.rs,project
+  src/collections.rs,project
+  src/main.rs,project
+  src/mutation.rs,project
+  src/mutation/claim_activity.rs,project
+  src/orientation_context/extension_health.rs,project
+  src/orientation.rs,project
+  src/ownership.rs,project
+  tests/support/claim_activity_differential.rs,project
+  tests/support/collections_unit.rs,project
+  tests/support/main_unit.rs,project
+  tests/support/orientation_unit.rs,project
+tests[7]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo +1.90.0 fmt --all -- --check,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+  cargo +1.90.0 test --locked -j 2 --lib sdk_invalid_collection_and_orphan_note_do_not_write,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+  cargo +1.90.0 test --locked -j 2 --lib claim_history,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+  cargo +1.90.0 test --locked -j 2 --lib context_history_reports_open_handle_faults,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+  cargo +1.90.0 test --locked -j 2 --lib directory_is_not_a_bounded_manifest,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+  cargo +1.90.0 test --locked -j 2 --lib session_parent_sync_failure_reports_visible_attribution_with_unknown_durability,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+  cargo +1.90.0 test --locked -j 2 --bin pm-rust,project,codex-sol,"2026-12-09T04:30:33.798Z",local_mutation,test/platform-coverage-273
+docs[1]{path,scope,note}:
+  "https://github.com/unbraind/pm-rust/actions/runs/48208082326",global,Baseline Deep run and coverage report
+github_number: 273
+github_url: "https://github.com/unbraind/pm-rust/issues/273"
+body: Use the finished Windows and macOS job logs from main Deep run 48208082326 as the coverage baseline.

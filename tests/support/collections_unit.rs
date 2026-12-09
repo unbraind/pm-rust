@@ -1729,6 +1729,104 @@ fn sdk_verbatim_parent_refuses_file_prefix_before_removal() -> TestResult {
     Ok(())
 }
 
+/// Invalid SDK edits refuse before changing either the item or its history.
+#[test]
+fn sdk_invalid_collection_and_orphan_note_do_not_write() -> TestResult {
+    let (directory, workspace) = tracker()?;
+    let item = workspace.pm_root().join("tasks/sample-one.toon");
+    let history = workspace.pm_root().join("history/sample-one.jsonl");
+    let before = (std::fs::read(&item)?, std::fs::read(&history)?);
+    let options = CollectionOptions {
+        author: "fixture".into(),
+        note: Some("never saved".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        workspace.collection("sample-one", "unknown", &options, directory.path()),
+        Err(PmRustError::InvalidMutationRequest { reason }) if reason == "collection must be files, docs or tests"
+    ));
+    assert!(matches!(
+        workspace.collection("sample-one", "files", &options, directory.path()),
+        Err(PmRustError::CommandRefusal { detail, exit_code: 2, .. }) if detail.starts_with("--note requires --add")
+    ));
+    assert_eq!((std::fs::read(item)?, std::fs::read(history)?), before);
+    Ok(())
+}
+
+/// Invalid Windows path names are refusals, not nonexistent traversable folders.
+#[cfg(windows)]
+#[test]
+fn sdk_windows_artifact_path_refuses_invalid_names() -> TestResult {
+    let (directory, workspace) = tracker()?;
+    let project = directory.path().canonicalize()?;
+    let invalid = project.join("invalid\0name");
+    assert!(matches!(
+        std::fs::symlink_metadata(&invalid),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput
+    ));
+    let invalid_parent = format!(r"{}\..", invalid.display());
+    let options = CollectionOptions {
+        author: "fixture".into(),
+        add: vec!["source.rs".into()],
+        ..Default::default()
+    };
+    let item = workspace.pm_root().join("tasks/sample-one.toon");
+    let history = workspace.pm_root().join("history/sample-one.jsonl");
+    let before = (std::fs::read(&item)?, std::fs::read(&history)?);
+    for base in [invalid.as_path(), Path::new(&invalid_parent)] {
+        assert!(matches!(
+            workspace.collection("sample-one", "files", &options, base),
+            Err(PmRustError::CommandRefusal { exit_code: 2, .. })
+        ));
+    }
+    let plain = invalid_parent.trim_start_matches(r"\\?\");
+    assert!(matches!(
+        workspace.collection("sample-one", "files", &options, Path::new(plain)),
+        Err(PmRustError::Io { path, .. }) if path == Path::new(plain)
+    ));
+    assert_eq!((std::fs::read(item)?, std::fs::read(history)?), before);
+    Ok(())
+}
+
+/// A rooted override keeps its drive, and a missing external path stays external.
+#[cfg(windows)]
+#[test]
+fn sdk_windows_artifact_root_and_external_suffix_keep_scope() -> TestResult {
+    let (directory, workspace) = tracker()?;
+    let project = directory.path().canonicalize()?;
+    std::fs::create_dir(project.join("sub"))?;
+    let rooted: PathBuf = project.join("sub").components().skip(1).collect();
+    assert!(rooted.has_root() && !rooted.is_absolute());
+    let receipt = workspace.collection_for_cli_with_artifact_cwd(
+        "sample-one",
+        "files",
+        &CollectionOptions {
+            author: "fixture".into(),
+            add: vec!["source.rs".into()],
+            ..Default::default()
+        },
+        &project,
+        Some(&rooted),
+    )?;
+    assert_eq!(receipt["files"][0]["path"], "sub/source.rs");
+
+    let external = tempfile::tempdir()?;
+    let missing = external.path().canonicalize()?.join(r"missing\sub");
+    assert_eq!(resolve_artifact_cwd(&missing, &project)?, missing);
+
+    let plain = project
+        .to_str()
+        .ok_or("Windows project path")?
+        .trim_start_matches(r"\\?\");
+    let (drive, tail) = plain.split_once(':').ok_or("Windows drive")?;
+    let before_first_directory = format!(r"{drive}:\..{tail}\sub");
+    assert_eq!(
+        resolve_artifact_cwd(Path::new(&before_first_directory), &project)?,
+        project.join("sub")
+    );
+    Ok(())
+}
+
 /// A non-verbatim Windows parent component cannot conceal a file and redirect a removal.
 #[cfg(windows)]
 #[test]
@@ -1765,8 +1863,8 @@ fn sdk_non_verbatim_parent_refuses_file_prefix_before_removal() -> TestResult {
     assert_eq!((std::fs::read(&item)?, std::fs::read(&history)?), before);
     // A traversal that never leaves the project still removes the project link
     // when every retained parent component resolves to a directory.
-    std::fs::create_dir_all(project.join("sub"))?;
-    let directory_parent = format!(r"{non_verbatim}\sub\..");
+    std::fs::create_dir_all(project.join(r"sub\deep"))?;
+    let directory_parent = format!(r"{non_verbatim}\sub\..\sub\deep\..\..");
     workspace.collection("sample-one", "files", &remove, Path::new(&directory_parent))?;
     assert!(
         !workspace

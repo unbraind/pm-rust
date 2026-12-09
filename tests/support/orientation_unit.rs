@@ -92,6 +92,20 @@ fn context_history_reports_open_handle_faults() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// Windows can reject a real non-file handle without using a Unix FIFO fixture.
+#[cfg(windows)]
+#[test]
+fn context_history_refuses_directory_handle() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let file = crate::changes::open_directory_fixture(directory.path())?;
+    assert!(file.metadata()?.is_dir());
+    assert!(matches!(
+        read_context_history_file(file),
+        Err(error) if error.to_string() == "history stream is not a regular file"
+    ));
+    Ok(())
+}
+
 /// Builds a complete item and isolated history genesis without replacing filesystem calls.
 fn genesis() -> Value {
     let metadata = json!({"id":"sample-one","title":"One","description":"","type":"Task","status":"open","priority":2,"tags":[],"created_at":"2026-08-22T10:00:00.000Z","updated_at":"2026-08-22T10:00:00.000Z"});
