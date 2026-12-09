@@ -2314,12 +2314,30 @@ fn takeover_guidance_never_replays_a_credential_shaped_scope() {
         Some(&payload["next_steps"][1])
     );
     assert!(!result.to_string().contains("synthetic-secret"));
-    let safe = ["--pm-path", "fixture", "release", "sample-one"].map(str::to_owned);
-    assert!(
-        super::complete_refusal(&payload, &safe)["next_steps"][1]
-            .as_str()
-            .is_some_and(|step| step.contains("pm --pm-path fixture claim sample-one --force"))
-    );
+    let safe = ["--pm-path", "fixture", "release", "sample-one"];
+    for (author, command) in [
+        (&[][..], "pm --pm-path fixture claim sample-one --force"),
+        (
+            &["--author=-alpha"][..],
+            "pm --pm-path fixture claim sample-one --force --author=-alpha",
+        ),
+        (
+            &["--author", "reviewer"][..],
+            "pm --pm-path fixture claim sample-one --force --author reviewer",
+        ),
+    ] {
+        let args: Vec<_> = safe
+            .into_iter()
+            .chain(author.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            super::complete_refusal(&payload, &args)["next_steps"][1],
+            format!(
+                "Take the item first with a coordinated {command} only when that takeover is approved."
+            )
+        );
+    }
 }
 
 /// Raw refusal diagnostics use the parser's top-level workspace spelling only.

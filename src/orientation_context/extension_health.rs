@@ -1003,20 +1003,24 @@ mod tests {
                 .expect("inspect exclusive manifest metadata")
                 .is_file()
         );
-        assert!(matches!(
-            read_manifest(project.path()),
-            Err(error) if error.raw_os_error() == Some(32)
-        ));
+        assert_eq!(
+            read_manifest(project.path())
+                .expect_err("exclusive handle prevents opening the manifest")
+                .raw_os_error(),
+            Some(32)
+        );
         drop(exclusive);
         assert_eq!(
             read_manifest(project.path()).expect("read manifest"),
             Some(json!({}))
         );
         let invalid = project.path().join("invalid\0name");
-        assert!(matches!(
-            read_manifest(&invalid),
-            Err(error) if error.kind() == io::ErrorKind::InvalidInput
-        ));
+        assert_eq!(
+            read_manifest(&invalid)
+                .expect_err("invalid name is not an absent manifest")
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     /// The SDK refuses to certify a FIFO manifest without waiting for a writer.
