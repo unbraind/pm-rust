@@ -2,11 +2,13 @@ id: pm-rust-macos-coverage-268
 title: macOS Deep release fails 100% coverage on non-UTF-8 path branches
 description: macOS cannot create the malformed tracker names used by Linux fixtures. Exercise recovery decisions with in-memory paths and preserve both the existing Linux behavior and the four 100% coverage thresholds.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: coverage,"gh:unbraind/pm-rust#268"
 created_at: "2026-12-08T18:33:47.351Z"
-updated_at: "2026-12-08T19:52:32.067Z"
+updated_at: "2026-12-09T12:55:03.787Z"
+closed_at: "2026-12-08T21:28:07Z"
+completed_at: "2026-12-08T21:28:07Z"
 author: codex-sol
 comments[7]{created_at,author,text}:
   "2026-12-08T18:33:50.730Z",codex-sol,"Plan: reuse the pure SDK retry builder and extract pure formatting helpers for omission receipts and CLI note-conflict recovery. Add Unix and Windows in-memory malformed path inputs and valid Unicode controls without modifying existing Linux fixtures."
@@ -27,6 +29,14 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   cargo test --locked --all-features --bin pm-rust context_omission_writes_receipt_before_budget_error,project,codex-sol,"2026-12-08T19:50:30.848Z",local_mutation,fix/macos-coverage-non-utf8-268
 docs[1]{path,scope}:
   docs/ci-tiers.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-08T21:28:07Z; closing PR https://github.com/unbraind/pm-rust/pull/270 (\"Restore macOS coverage for non-UTF-8 recovery\")"
+github_closed_at: "2026-12-08T21:28:07Z"
+github_created_at: "2026-12-08T18:29:50Z"
+github_link_only: false
 github_number: 268
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-08T21:28:07Z"
 github_url: "https://github.com/unbraind/pm-rust/issues/268"
 body: ""
