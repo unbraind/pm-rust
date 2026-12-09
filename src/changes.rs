@@ -291,19 +291,6 @@ pub(crate) fn open_history_stream(
         .open(path)
 }
 
-/// Supplies a real directory handle for portable opened-stream validation tests.
-#[cfg(test)]
-pub(crate) fn open_directory_fixture(path: &std::path::Path) -> io::Result<fs::File> {
-    #[cfg(windows)]
-    {
-        same_file::Handle::from_path(path)?.as_file().try_clone()
-    }
-    #[cfg(unix)]
-    {
-        fs::File::open(path)
-    }
-}
-
 /// Admits only a regular opened handle and captures its snapshot length.
 pub(crate) fn open_regular_history(
     path: &std::path::Path,
@@ -704,7 +691,7 @@ impl<A: NativeAdapter> ChangeReader<A> {
 
 /// Reuses the existing thread-local OS-failure seam for owned-file admission tests.
 #[cfg(test)]
-pub(crate) use tests::{IO_FAILURE, inject_io};
+pub(crate) use tests::{IO_FAILURE, inject_io, open_directory_fixture};
 
 #[cfg(test)]
 #[path = "../tests/support/changes_unit.rs"]

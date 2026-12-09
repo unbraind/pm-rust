@@ -2248,6 +2248,48 @@ fn context_warning_rendering_preserves_refusal_metadata() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// A rejected foreign close receives ownership guidance and writes no history.
+#[test]
+fn foreign_close_publishes_ownership_guidance() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join(".agents/pm");
+    fs::create_dir_all(&root)?;
+    fs::write(
+        root.join("settings.json"),
+        r#"{"item_format":"toon","governance":{"preset":"custom","ownership_enforcement":"strict"}}"#,
+    )?;
+    let workspace = Workspace::discover(directory.path())?;
+    workspace.create(serde_json::from_value(serde_json::json!({
+        "id":"sample-one","title":"Claimed task","type":"Task","author":"owner"
+    }))?)?;
+    workspace.claim(&serde_json::from_value(serde_json::json!({
+        "id":"sample-one","author":"owner","force":false,"if_available":false
+    }))?)?;
+    let item = root.join("tasks/sample-one.toon");
+    let history = root.join("history/sample-one.jsonl");
+    let before = (fs::read(&item)?, fs::read(&history)?);
+    let request = serde_json::from_value(serde_json::json!({
+        "id":"sample-one","reason":"Done","author":"reviewer"
+    }))?;
+    let Err(pm_rust::PmRustError::OwnershipRefusal { detail, context }) = workspace.close(request)
+    else {
+        return Err("expected a foreign close refusal".into());
+    };
+
+    let args = ["close", "sample-one", "Done", "--author=reviewer", "--json"].map(str::to_owned);
+    let receipt = super::ownership_error_json(&detail, &context, &args);
+    assert_eq!(receipt["code"], "ownership_conflict");
+    assert_eq!(receipt["exit_code"], 4);
+    assert_eq!(receipt["title"], "Ownership conflict");
+    assert_eq!(receipt["examples"][0], "pm claim pm-a1b2");
+    let guidance = receipt["required"].as_str().ok_or("ownership guidance")?;
+    assert!(guidance.starts_with("Run as the assigned owner"));
+    assert!(guidance.contains("--force only for an approved override"));
+    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
+    assert_eq!((fs::read(item)?, fs::read(history)?), before);
+    Ok(())
+}
+
 /// A credential-shaped scope keeps the original unscoped takeover guidance.
 #[test]
 fn takeover_guidance_never_replays_a_credential_shaped_scope() {
@@ -2285,25 +2327,25 @@ fn takeover_guidance_never_replays_a_credential_shaped_scope() {
 fn parser_refusal_workspace_selection_matches_native_scope()
 -> Result<(), Box<dyn std::error::Error>> {
     use clap::Parser as _;
-    use std::{ffi::OsString, path::PathBuf};
+    use std::path::PathBuf;
     for flag in ["--workspace", "--pm-path", "--path"] {
         for folder in ["fixture space", "context", "nested/tracker"] {
             for args in [
-                vec![OsString::from(flag), OsString::from(folder)],
-                vec![OsString::from(format!("{flag}={folder}"))],
+                vec![flag.to_owned(), folder.to_owned()],
+                vec![format!("{flag}={folder}")],
             ] {
                 let parsed = Cli::try_parse_from(
-                    std::iter::once(OsString::from("pm-rust"))
+                    std::iter::once("pm-rust".to_owned())
                         .chain(args.clone())
-                        .chain([OsString::from("context")]),
+                        .chain(["context".to_owned()]),
                 )?;
                 // proof-behavior
                 assert_eq!(super::native_workspace_path(&args), parsed.workspace);
                 let mut refused = args;
                 refused.extend([
-                    OsString::from("context"),
-                    OsString::from("--output-cursor"),
-                    OsString::from("--workspace=unrelated"),
+                    "context".to_owned(),
+                    "--output-cursor".to_owned(),
+                    "--workspace=unrelated".to_owned(),
                 ]);
                 // proof-behavior
                 assert_eq!(
@@ -2323,11 +2365,11 @@ fn parser_refusal_workspace_selection_matches_native_scope()
         vec!["--path"],
     ] {
         // proof-behavior
-        let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
-        assert_eq!(super::native_workspace_path(&args), PathBuf::from("."));
+        assert_eq!(super::native_workspace_path(args), PathBuf::from("."));
     }
     #[cfg(any(unix, windows))]
     {
+        use std::ffi::OsString;
         #[cfg(unix)]
         use std::os::unix::ffi::OsStringExt as _;
         #[cfg(windows)]
@@ -2342,7 +2384,7 @@ fn parser_refusal_workspace_selection_matches_native_scope()
             inline.push(&path);
             for args in [vec![OsString::from(flag), path.clone()], vec![inline]] {
                 // proof-behavior
-                assert_eq!(super::native_workspace_path(&args), PathBuf::from(&path));
+                assert_eq!(super::native_workspace_path(args), PathBuf::from(&path));
             }
         }
     }

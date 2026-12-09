@@ -6,21 +6,22 @@ status: in_progress
 priority: 1
 tags[5]: ci,coverage,"gh:unbraind/pm-rust#273",macos,windows
 created_at: "2026-12-09T04:24:11.535Z"
-updated_at: "2026-12-09T04:43:12.515Z"
+updated_at: "2026-12-09T05:14:05.633Z"
 deadline: "2026-12-10T18:00:00.000Z"
 assignee: codex-sol
 claim_principal: codex-sol
 author: codex-sol
 estimated_minutes: 360
 acceptance_criteria: "Real platform regression tests or cfg for unreachable code, and unchanged 100% Deep gates on Windows and macOS."
-comments[6]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-09T04:24:15.898Z",codex-sol,"Baseline: main Deep run 48208082326. Confirm missing paths from the finished hosted jobs directly, then add behavior assertions and compile out only the Windows-inapplicable session parent-sync error path."
   "2026-12-09T04:30:39.642Z",codex-sol,"Windows adds real directory handles for history and manifest refusals, exercises rooted and non-verbatim path traversal, and omits the Unix-only post-rename sync warning. Argument normalization on both hosted platforms uses one branch-bearing body while retaining OS-path bytes at the parser boundary. The release gate and workflow are unchanged."
   "2026-12-09T04:32:39.987Z",codex-sol,"Review of Windows directory opens: the fixtures supply real directory handles directly to the production validators. The production opener retains its current access flags and symlink behavior. Pinned PM linked formatting passed with default schema context and no test-run artifact was written."
   "2026-12-09T04:36:42.638Z",codex-sol,Deep dispatch 1 (48229393432) was canceled before coverage after the local CLI suite found a test assertion indexing the redaction advisory as though it were takeover guidance. The corrected assertion checks the preserved guidance after the advisory. CLI unit tests now pass 81/81.
   "2026-12-09T04:39:13.743Z",codex-sol,"Local evidence at 702fbbe: seven linked commands passed via pm test --run --progress, including eight focused library tests and 81 CLI tests. Linux and Windows-target all-targets Clippy, macOS target check, fmt and changelog check passed. Behavioral mutation proof produced eight expected test failures by disabling the SDK key refusal, rejecting valid context history instead of directory handles, accepting non-file claim/manifest handles, suppressing post-rename sync failure, or bypassing workspace equals-spelling, timestamp stripping, and credential-sensitive takeover guidance. Restored source then passed all eight assertions. Evidence files were restored byte-for-byte before further git operations."
   "2026-12-09T04:43:12.514Z",codex-sol,"Quick Windows shard 1 on 702fbbe passed 647 tests and found one fixture error: std::path::absolute rejects the NUL path before traversal. The corrected test keeps a relative parent suffix outside absolutization, separately asserts the invalid metadata refusal and absolute error, and checks a missing child below a regular file. The other new Windows handle, manifest and path tests passed. Windows target Clippy and fmt pass with the revised fixture."
-files[12]{path,scope}:
+  "2026-12-09T05:14:05.633Z",codex-sol,"Deep 2: macOS reached coverage and missed 12 lines and 18 regions. Nine regions and all missed lines belong to apply_ownership_guidance in main.rs. Matching all 58 macOS incomplete main function records to local coverage mappings isolates that single group: the test copy ran partial lock guidance but not strict ownership denial, and the CLI copy missed partial lock variants. A real foreign-close test now drives ownership guidance in the test copy without changing CLI code. The other nine regions were the Unix rename propagation and eight fallible fixture setup operations. The exact Linux Quick result also missed nine regions at unchanged 100% lines/functions/branches. Restored the original Unix rename expression and kept fixture setup in the established test style. Windows Deep 2 stopped on the earlier fixture before coverage; Windows Quick passed that fixture on dc910ae. Canceled only the remaining queued Linux jobs from Deep 2 after both hosted reports were saved so the next dispatch can start."
+files[13]{path,scope}:
   src/changes.rs,project
   src/collections.rs,project
   src/main.rs,project
@@ -29,6 +30,7 @@ files[12]{path,scope}:
   src/orientation_context/extension_health.rs,project
   src/orientation.rs,project
   src/ownership.rs,project
+  tests/support/changes_unit.rs,project
   tests/support/claim_activity_differential.rs,project
   tests/support/collections_unit.rs,project
   tests/support/main_unit.rs,project

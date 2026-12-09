@@ -4359,20 +4359,23 @@ fn publish_session_state(
 
 /// Installs the session snapshot while the caller holds its publication gate.
 fn install_session_state(temporary: &Path, path: &Path) -> Result<(), PmRustError> {
-    rename_replacement(temporary, path)?;
     #[cfg(unix)]
     {
-        sync_replacement(path).map_err(|error| {
-            close_refusal(
-                format!("Session attribution was renamed, but its durability is unknown: {error}"),
-                4,
-                serde_json::json!({"code":SESSION_DURABILITY_UNKNOWN}),
-            )
+        rename_replacement(temporary, path).and_then(|()| {
+            sync_replacement(path).map_err(|error| {
+                close_refusal(
+                    format!(
+                        "Session attribution was renamed, but its durability is unknown: {error}"
+                    ),
+                    4,
+                    serde_json::json!({"code":SESSION_DURABILITY_UNKNOWN}),
+                )
+            })
         })
     }
     #[cfg(not(unix))]
     {
-        Ok(())
+        rename_replacement(temporary, path)
     }
 }
 

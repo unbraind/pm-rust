@@ -673,6 +673,18 @@ thread_local! {
     static BOUNDARY: Cell<(u8, u8)> = const { Cell::new((0, 0)) };
 }
 
+/// Supplies a real directory handle for portable opened-stream validation tests.
+pub(crate) fn open_directory_fixture(path: &std::path::Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        same_file::Handle::from_path(path)?.as_file().try_clone()
+    }
+    #[cfg(unix)]
+    {
+        fs::File::open(path)
+    }
+}
+
 /// Preserves real I/O by default; tests can inject an otherwise rare OS failure.
 pub(crate) fn inject_io<T>(result: io::Result<T>, stage: u8) -> io::Result<T> {
     if IO_FAILURE.with(|setting| setting.get() == stage) {
