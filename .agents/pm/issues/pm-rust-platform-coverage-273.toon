@@ -2,16 +2,20 @@ id: pm-rust-platform-coverage-273
 title: Restore full Windows and macOS Deep release coverage
 description: Hosted Deep release reaches the strict coverage gate but misses platform-dependent paths.
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[5]: ci,coverage,"gh:unbraind/pm-rust#273",macos,windows
 created_at: "2026-12-09T04:24:11.535Z"
-updated_at: "2026-12-09T07:57:26.582Z"
+updated_at: "2026-12-09T12:55:05.265Z"
 deadline: "2026-12-10T18:00:00.000Z"
+closed_at: "2026-12-09T11:10:36Z"
+completed_at: "2026-12-09T11:10:36Z"
 author: codex-sol
 estimated_minutes: 360
 acceptance_criteria: "Real platform regression tests or cfg for unreachable code, and unchanged 100% Deep gates on Windows and macOS."
-comments[13]{created_at,author,text}:
+comments[15]{created_at,author,text}:
+  "2026-12-09T04:03:46Z",unbraind,"Context from the same run: after #272, `Deep native latency ubuntu-latest` ran on a GitHub-hosted runner and passed with `get` 4/50 ms, `list` 44/150 ms and `context` 96/250 ms (p95/budget). Latency is no longer a blocker. Only the Windows and macOS coverage gaps above remain, plus the Linux jobs waiting for a local runner.\n\n<!-- pm-github:comment:7539911508 -->"
+  "2026-12-09T04:05:09Z","coderabbitai[bot]","<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated issue plan by CodeRabbit -->\n<details>\n<summary>🔗 Related PRs</summary>\n<dl>\n<dd>\n<br>\n\nunbraind/pm-rust#165 - Match pm-cli 2026.11.11 refusals and atomic lifecycle admission natively [closed]\n</dd>\n</dl>\n</details>\n\n---\n<details>\n<summary>📝 Issue Planner</summary>\n<dl>\n<dd>\n<br>\n\n<sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n\n- [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n</dd>\n</dl>\n</details>\n\n\n---\n<details>\n<summary> 🧪 Issue enrichment is currently in open beta.</summary>\n<dl>\n<dd>\n<br>\n\n\nYou can configure auto-planning by selecting labels in the issue_enrichment configuration.\n\nTo disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n```yaml\nissue_enrichment:\n  auto_enrich:\n    enabled: false\n```\n</dd>\n</dl>\n</details>\n\n💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n<!-- pm-github:comment:7539935943 -->"
   "2026-12-09T04:24:15.898Z",codex-sol,"Baseline: main Deep run 48208082326. Confirm missing paths from the finished hosted jobs directly, then add behavior assertions and compile out only the Windows-inapplicable session parent-sync error path."
   "2026-12-09T04:30:39.642Z",codex-sol,"Windows adds real directory handles for history and manifest refusals, exercises rooted and non-verbatim path traversal, and omits the Unix-only post-rename sync warning. Argument normalization on both hosted platforms uses one branch-bearing body while retaining OS-path bytes at the parser boundary. The release gate and workflow are unchanged."
   "2026-12-09T04:32:39.987Z",codex-sol,"Review of Windows directory opens: the fixtures supply real directory handles directly to the production validators. The production opener retains its current access flags and symlink behavior. Pinned PM linked formatting passed with default schema context and no test-run artifact was written."
@@ -56,6 +60,14 @@ docs[7]{path,scope,note}:
   "https://github.com/unbraind/pm-rust/actions/runs/48243409451/job/148095822969",global,Final macOS full coverage receipt
   "https://github.com/unbraind/pm-rust/actions/runs/48243409451/job/148095823002",global,Final Windows uncovered-region receipt
   "https://github.com/unbraind/pm-rust/actions/runs/48243416609/job/148100486681",global,Final candidate Linux full coverage receipt
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T11:10:36Z; closing PR https://github.com/unbraind/pm-rust/pull/275 (\"Restore full Windows and macOS Deep release coverage\")"
+github_closed_at: "2026-12-09T11:10:36Z"
+github_created_at: "2026-12-09T04:02:36Z"
+github_link_only: false
 github_number: 273
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T11:10:36Z"
 github_url: "https://github.com/unbraind/pm-rust/issues/273"
 body: Use the finished Windows and macOS job logs from main Deep run 48208082326 as the coverage baseline.

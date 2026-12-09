@@ -32,6 +32,12 @@
 
 ### Bug Fixes
 
+- Restore full Windows and macOS Deep release coverage ([pm-rust-platform-coverage-273](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-platform-coverage-273.toon)) _type:Issue; status:closed; P1_
+- Windows Deep release gate stops at Clippy on Windows-only collection tests ([pm-rust-github-209f88df620c-269](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-269.toon)) _type:Issue; status:closed; P2_
+- macOS Deep release fails 100% coverage on non-UTF-8 path branches ([pm-rust-macos-coverage-268](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-macos-coverage-268.toon)) _type:Issue; status:closed; P2_
+- macOS release gate: disconnected-consumer query-cost check returned success ([pm-rust-github-209f88df620c-143](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-143.toon)) _type:Issue; status:closed; P2_
+- Harden proof-harness process signalling against PID reuse and widen context parity coverage ([pm-rust-github-209f88df620c-161](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-161.toon)) _type:Issue; status:closed; P2_
+- Update serde_json to restore the production Rust audit ([pm-rust-serde-json-audit-264](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-serde-json-audit-264.toon)) _type:Issue; status:closed; P1_
 - Fix native context resolution, manifest docs, and recovery regressions ([pm-rust-native-context-255](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-native-context-255.toon)) _type:Issue; status:closed; P2_
 - Native context parity: oversized manifests, empty-scope extension policy, lexical entry containment, PowerShell --%, retry example replacement ([pm-rust-github-209f88df620c-251](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-251.toon)) _type:Issue; status:closed; P2_
 - Daily gated issue sync is failing ([pm-rust-github-209f88df620c-247](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-247.toon)) _type:Issue; status:closed; P2_
