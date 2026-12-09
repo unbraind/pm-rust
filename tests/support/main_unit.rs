@@ -2264,7 +2264,13 @@ fn takeover_guidance_never_replays_a_credential_shaped_scope() {
     ]
     .map(str::to_owned);
     let result = super::complete_refusal(&payload, &args);
-    assert_eq!(result["next_steps"][1], payload["next_steps"][1]);
+    // Redaction adds its own advisory before the producer's steps.
+    assert_eq!(
+        result["next_steps"]
+            .as_array()
+            .and_then(|steps| steps.last()),
+        Some(&payload["next_steps"][1])
+    );
     assert!(!result.to_string().contains("synthetic-secret"));
     let safe = ["--pm-path", "fixture", "release", "sample-one"].map(str::to_owned);
     assert!(

@@ -6,17 +6,18 @@ status: in_progress
 priority: 1
 tags[5]: ci,coverage,"gh:unbraind/pm-rust#273",macos,windows
 created_at: "2026-12-09T04:24:11.535Z"
-updated_at: "2026-12-09T04:32:39.988Z"
+updated_at: "2026-12-09T04:36:42.638Z"
 deadline: "2026-12-10T18:00:00.000Z"
 assignee: codex-sol
 claim_principal: codex-sol
 author: codex-sol
 estimated_minutes: 360
 acceptance_criteria: "Real platform regression tests or cfg for unreachable code, and unchanged 100% Deep gates on Windows and macOS."
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-09T04:24:15.898Z",codex-sol,"Baseline: main Deep run 48208082326. Confirm missing paths from the finished hosted jobs directly, then add behavior assertions and compile out only the Windows-inapplicable session parent-sync error path."
   "2026-12-09T04:30:39.642Z",codex-sol,"Windows adds real directory handles for history and manifest refusals, exercises rooted and non-verbatim path traversal, and omits the Unix-only post-rename sync warning. Argument normalization on both hosted platforms uses one branch-bearing body while retaining OS-path bytes at the parser boundary. The release gate and workflow are unchanged."
   "2026-12-09T04:32:39.987Z",codex-sol,"Review of Windows directory opens: the fixtures supply real directory handles directly to the production validators. The production opener retains its current access flags and symlink behavior. Pinned PM linked formatting passed with default schema context and no test-run artifact was written."
+  "2026-12-09T04:36:42.638Z",codex-sol,Deep dispatch 1 (48229393432) was canceled before coverage after the local CLI suite found a test assertion indexing the redaction advisory as though it were takeover guidance. The corrected assertion checks the preserved guidance after the advisory. CLI unit tests now pass 81/81.
 files[12]{path,scope}:
   src/changes.rs,project
   src/collections.rs,project
