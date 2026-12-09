@@ -1,0 +1,23 @@
+id: pm-rust-esmw
+title: Deep native latency gate fails on the shared self-hosted pool
+description: "Deep native latency ubuntu-latest has failed on every main Deep run since 2026-12-07 (list p95 144-222 ms vs 150, context 349-444 ms vs 250). Since 2026-11-17 the job routes to the shared self-hosted pm-local pool, where release builds of the same run compile beside it. On GitHub-hosted ubuntu-latest (11-05 to 11-15) the same gate measured list about 50 ms and context about 100 ms. The only commits between the last pass and the first failure were dependency bumps, so this is runner contention, not a code regression."
+type: Issue
+status: open
+priority: 1
+tags[3]: ci,latency,runners
+created_at: "2026-12-09T01:04:30.099Z"
+updated_at: "2026-12-09T01:04:30.099Z"
+deadline: "2026-12-11T01:04:30.099Z"
+assignee: claude-orchestrator
+author: claude-orchestrator
+estimated_minutes: 30
+acceptance_criteria: ci-deep.yml latency job runs-on is matrix.os; the harness guard fails on the old routing and passes on the new; the next main Deep run passes Deep native latency ubuntu-latest on a GitHub-hosted runner.
+comments[1]{created_at,author,text}:
+  "2026-12-09T01:04:30.099Z",claude-orchestrator,"Evidence: hosted runs 11-05..11-15 list about 50/150 ms, context about 100/250 ms; pm-local runs 12-07..12-09 list 144-222, context 349-444; failing run 48130815132 measured on pop-os beside a release build."
+files[3]{path,scope}:
+  .github/workflows/ci-deep.yml,project
+  .github/workflows/ci.yml,project
+  scripts/harness.test.mts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern='Deep latency budgets' scripts/harness.test.mts,project,300,claude-orchestrator,"2026-12-09T01:04:30.099Z",local_mutation,ci/latency-on-hosted-runners
+body: "Fix: the latency job always runs on GitHub-hosted runners (runs-on: matrix.os, free for this public repo); release and suite jobs keep the pm-local routing. A harness test pins the routing and runs in the PR documentation-contracts step."

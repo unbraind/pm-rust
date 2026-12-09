@@ -589,6 +589,18 @@ test('hot-path historical order is labeled reconstruction and preserves the orig
   assert.match(docs, /not independent observation of the historical launch order/);
 });
 
+test('Deep latency budgets are measured only on GitHub-hosted runners', () => {
+  // Wall-clock p95 budgets on the shared self-hosted pool measured release builds, not pm-rust.
+  const workflow = readFileSync(new URL('../.github/workflows/ci-deep.yml', import.meta.url), 'utf8');
+  const start = workflow.indexOf('\n  latency:\n');
+  assert.notEqual(start, -1);
+  const rest = workflow.slice(start + 1);
+  const next = rest.slice(1).search(/\n  [A-Za-z0-9_-]+:\n/);
+  const job = next === -1 ? rest : rest.slice(0, next + 1);
+  assert.equal(job.match(/^ {4}runs-on: (.+)$/mu)?.[1], '${{ matrix.os }}');
+  assert.match(job, /node scripts\/latency-gate\.mts/);
+});
+
 test('hot-path runner wording describes the actual GitHub-hosted runner', () => {
   const docs = readFileSync(new URL('../docs/NATIVE_HOT_PATHS.md', import.meta.url), 'utf8');
   const workflow = readFileSync(new URL('../.github/workflows/native-bench.yml', import.meta.url), 'utf8');

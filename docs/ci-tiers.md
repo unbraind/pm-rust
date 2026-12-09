@@ -54,7 +54,7 @@ the coverage merge job explicitly requires and executes them.
 | npm release aggregate | Components in parallel on hosted Linux | One full Linux npm gate on local/fallback runner |
 | Bun release aggregate | Shared native gate covered by npm/components | One full Linux Bun gate on local/fallback runner |
 | macOS/Windows complete release aggregates | Platform build/tests remain above | One full npm gate per hosted OS |
-| Native authoritative-open and 3,000-item latency budgets | Deep only | Linux local/fallback; macOS/Windows hosted |
+| Native authoritative-open and 3,000-item latency budgets | Deep only | GitHub-hosted on all three platforms |
 | CodeQL Rust analysis and explicit build | Separate matching-path workflow | Matching main pushes, weekly Wednesday 04:17 UTC, dispatch |
 
 There is no published npm/Bun package acceptance contract in this crate's private
@@ -108,8 +108,10 @@ the release schedule. Concurrency is per ref with `cancel-in-progress: false`;
 every job has a 120-minute timeout. Required PR names are never reused.
 Each of Linux npm, Linux Bun, macOS npm and Windows npm runs exactly one full
 release gate. A separate Linux job retains the full Cargo suite. Native latency
-runs on all three platforms. Linux uses `[self-hosted, pm-local]`, falling back
-to `ubuntu-latest` only when `PM_LOCAL_DEEP=off`; macOS and Windows stay hosted.
+runs on all three platforms, always on GitHub-hosted runners, and
+`PM_LOCAL_DEEP` does not affect it. Its p95 budgets are wall-clock measurements,
+and the shared `pm-local` pool runs release builds beside it, which tripled
+Linux `list` and `context` p95 there.
 
 Self-hosted Rust uses persistent runner tool storage. Under one host `flock`,
 bootstrap installs rustup only if absent, stable 1.90.0 with clippy/rustfmt,
