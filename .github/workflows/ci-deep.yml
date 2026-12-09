@@ -129,7 +129,9 @@ jobs:
         PM_RUST_REQUIRE_PUBLISHED_CLI: '1'
   latency:
     name: Deep native latency ${{ matrix.os }}
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && (vars.PM_LOCAL_DEEP != 'off' && fromJSON('["self-hosted","pm-local"]') || 'ubuntu-latest') || matrix.os }}
+    # Always GitHub-hosted: the p95 budgets are wall-clock measurements, and the shared
+    # pm-local pool runs release builds beside this job (list/context p95 tripled there).
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false

@@ -90,7 +90,7 @@ jobs:
         node scripts/ci-identity.mts
     - name: Documentation and public evidence contracts
       run: |-
-        node --test --test-name-pattern='README|orientation documentation|reproduction identity|reports reject empty|historical order|runner wording|documented latency|clock disclosure|review receipt|TOON output parses|retained replay guidance' scripts/harness.test.mts scripts/crash-harness.test.mts scripts/crash-review.test.mts
+        node --test --test-name-pattern='README|orientation documentation|reproduction identity|reports reject empty|historical order|runner wording|documented latency|clock disclosure|review receipt|TOON output parses|retained replay guidance|Deep latency budgets' scripts/harness.test.mts scripts/crash-harness.test.mts scripts/crash-review.test.mts
         node scripts/crash-history-prefix.mts
         node scripts/crash-evidence-commits.mts
         node --test scripts/crash-ci-contract.test.mts
