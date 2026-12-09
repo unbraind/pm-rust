@@ -170,9 +170,13 @@ pub(crate) fn context_records(workspace: &Workspace, id: &str) -> Result<Vec<Val
 
 /// Reads a regular context history stream without blocking on a FIFO.
 fn read_context_history(path: &std::path::Path) -> std::io::Result<String> {
+    read_context_history_file(crate::changes::open_history_stream(path, true)?)
+}
+
+/// Accepts only a regular history handle before decoding its bytes.
+fn read_context_history_file(mut file: fs::File) -> std::io::Result<String> {
     use std::io::Read as _;
 
-    let mut file = crate::changes::open_history_stream(path, true)?;
     let metadata = file.metadata();
     #[cfg(test)]
     let metadata = crate::changes::inject_io(metadata, 1);

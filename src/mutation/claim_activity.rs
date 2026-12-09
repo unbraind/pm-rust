@@ -318,11 +318,16 @@ fn compaction_activity(entry: &Value) -> CompactionActivity<'_> {
 fn read_history(path: &Path, valid: fn(&Value) -> bool) -> Option<Vec<Value>> {
     // Published history follows links to regular files. Check the opened handle
     // so a concurrent replacement with a FIFO cannot block the item lock holder.
-    let mut file = match crate::changes::open_history_stream(path, true) {
+    let file = match crate::changes::open_history_stream(path, true) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Some(Vec::new()),
         Err(_) => return None,
     };
+    read_history_file(file, valid)
+}
+
+/// Validates the opened history handle before assessing its contents.
+fn read_history_file(mut file: std::fs::File, valid: fn(&Value) -> bool) -> Option<Vec<Value>> {
     let metadata = file.metadata();
     #[cfg(test)]
     let metadata = crate::changes::inject_io(metadata, 1);

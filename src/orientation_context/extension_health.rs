@@ -921,6 +921,16 @@ mod tests {
                 r"\\fixture\other\demo\entry.mjs",
                 false,
             ),
+            (
+                r"\\FIXTURE\Share\demo",
+                r"\\fixture\share\demo\entry.mjs",
+                true,
+            ),
+            (
+                r"\\?\UNC\fixture\share\demo",
+                r"\\?\UNC\FIXTURE\Share\demo\entry.mjs",
+                true,
+            ),
             (r"\\?\UNC\fixture\share\demo", r"C:\demo\entry.mjs", false),
             (r"\\.\fixture\demo", r"\\.\fixture\demo\entry.mjs", true),
         ] {
@@ -944,6 +954,73 @@ mod tests {
         bytes.resize((1 << 20) + 1, b' ');
         std::fs::write(path, bytes).expect("write the oversized manifest");
         assert!(read_manifest(&package).is_err());
+    }
+
+    /// A directory is never a readable manifest or an optional JSON snapshot.
+    #[test]
+    fn directory_is_not_a_bounded_manifest() {
+        let project = tempfile::tempdir().expect("create project");
+        let path = project.path().join("manifest.json");
+        assert!(
+            read_manifest(project.path())
+                .expect("read manifest")
+                .is_none()
+        );
+        std::fs::create_dir(&path).expect("create directory in place of manifest");
+        let file = crate::changes::open_directory_fixture(&path).expect("open directory fixture");
+        assert!(file.metadata().expect("read directory metadata").is_dir());
+        assert!(read_bounded(file, 64).is_none());
+        assert!(read_manifest(project.path()).is_err());
+        assert!(bounded_bytes(&path, 64, false).is_none());
+        std::fs::remove_dir(&path).expect("remove directory fixture");
+        std::fs::write(&path, "{}").expect("write fixture manifest");
+        assert_eq!(
+            read_manifest(project.path()).expect("read manifest"),
+            Some(json!({}))
+        );
+        assert_eq!(
+            bounded_bytes(&path, 64, false).as_deref(),
+            Some(b"{}".as_slice())
+        );
+    }
+
+    /// On Windows, an inaccessible existing manifest is not an absent declaration.
+    #[cfg(windows)]
+    #[test]
+    fn windows_manifest_open_failures_are_not_absence() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let project = tempfile::tempdir().expect("create project");
+        let path = project.path().join("manifest.json");
+        std::fs::write(&path, "{}").expect("write fixture manifest");
+        let exclusive = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("open exclusive handle");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .expect("inspect exclusive manifest metadata")
+                .is_file()
+        );
+        assert_eq!(
+            read_manifest(project.path())
+                .expect_err("exclusive handle prevents opening the manifest")
+                .raw_os_error(),
+            Some(32)
+        );
+        drop(exclusive);
+        assert_eq!(
+            read_manifest(project.path()).expect("read manifest"),
+            Some(json!({}))
+        );
+        let invalid = project.path().join("invalid\0name");
+        assert_eq!(
+            read_manifest(&invalid)
+                .expect_err("invalid name is not an absent manifest")
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     /// The SDK refuses to certify a FIFO manifest without waiting for a writer.

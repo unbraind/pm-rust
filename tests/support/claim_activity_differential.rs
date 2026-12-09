@@ -903,6 +903,20 @@ fn stored_claim_edge_cases_match_published() -> TestResult {
     verify_published(directory.path(), &inputs, &native)
 }
 
+/// A directory in place of a stream is unjudgeable, not an empty history.
+#[test]
+fn claim_history_refuses_directory_streams() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let stream = directory.path().join("stream.jsonl");
+    assert_eq!(super::read_history(&stream, |_| true), Some(Vec::new()));
+    fs::create_dir(&stream)?;
+    let file = crate::changes::open_directory_fixture(&stream)?;
+    assert!(file.metadata()?.is_dir());
+    assert_eq!(super::read_history_file(file, |_| true), None);
+    assert_eq!(super::read_history(&stream, |_| true), None);
+    Ok(())
+}
+
 /// History symlinks to regular files remain readable, and FIFOs fail promptly.
 #[cfg(unix)]
 #[test]

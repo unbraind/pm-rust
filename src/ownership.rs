@@ -705,6 +705,7 @@ pub(crate) fn append_attribution_warning(
             "unrecorded",
             "was not updated (lock_conflict). Once the lock clears, check the session's active-item attribution against current ownership and reconcile it if needed. If pm health reports a stale lock, remove it with pm gc --scope locks.".to_owned(),
         ),
+        #[cfg(unix)]
         crate::mutation::SESSION_DURABILITY_UNKNOWN => (
             "durability_unknown",
             format!(

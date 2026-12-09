@@ -49,6 +49,11 @@ fn review154_lossless_retry_and_argument_roles() {
         super::orientation_diagnostic_text(&malformed, "diagnostic\ttext".into()),
         "diagnostic text"
     );
+    // Terminal escape and bell characters are shown escaped, never emitted raw.
+    assert_eq!(
+        super::orientation_diagnostic_text(&malformed, "escape\u{1b}[31m bell\u{7}".into()),
+        r"escape\x1b[31m bell\x07"
+    );
     let rejected = pm_rust::render_pm_command(["context", "--token-budget", "\u{85}1000"]);
     let numeric = serde_json::json!({"recovery":{"normalized_args":["context"],"attempted_command":rejected}});
     assert_eq!(
@@ -2246,6 +2251,98 @@ fn context_warning_rendering_preserves_refusal_metadata() -> Result<(), Box<dyn 
         }
     }
     Ok(())
+}
+
+/// A rejected foreign close receives ownership guidance and writes no history.
+#[test]
+fn foreign_close_publishes_ownership_guidance() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join(".agents/pm");
+    fs::create_dir_all(&root)?;
+    fs::write(
+        root.join("settings.json"),
+        r#"{"item_format":"toon","governance":{"preset":"custom","ownership_enforcement":"strict"}}"#,
+    )?;
+    let workspace = Workspace::discover(directory.path())?;
+    workspace.create(serde_json::from_value(serde_json::json!({
+        "id":"sample-one","title":"Claimed task","type":"Task","author":"owner"
+    }))?)?;
+    workspace.claim(&serde_json::from_value(serde_json::json!({
+        "id":"sample-one","author":"owner","force":false,"if_available":false
+    }))?)?;
+    let item = root.join("tasks/sample-one.toon");
+    let history = root.join("history/sample-one.jsonl");
+    let before = (fs::read(&item)?, fs::read(&history)?);
+    let request = serde_json::from_value(serde_json::json!({
+        "id":"sample-one","reason":"Done","author":"reviewer"
+    }))?;
+    let Err(pm_rust::PmRustError::OwnershipRefusal { detail, context }) = workspace.close(request)
+    else {
+        return Err("expected a foreign close refusal".into());
+    };
+
+    let args = ["close", "sample-one", "Done", "--author=reviewer", "--json"].map(str::to_owned);
+    let receipt = super::ownership_error_json(&detail, &context, &args);
+    assert_eq!(receipt["code"], "ownership_conflict");
+    assert_eq!(receipt["exit_code"], 4);
+    assert_eq!(receipt["title"], "Ownership conflict");
+    assert_eq!(receipt["examples"][0], "pm claim pm-a1b2");
+    let guidance = receipt["required"].as_str().ok_or("ownership guidance")?;
+    assert!(guidance.starts_with("Run as the assigned owner"));
+    assert!(guidance.contains("--force only for an approved override"));
+    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
+    assert_eq!((fs::read(item)?, fs::read(history)?), before);
+    Ok(())
+}
+
+/// A credential-shaped scope keeps the original unscoped takeover guidance.
+#[test]
+fn takeover_guidance_never_replays_a_credential_shaped_scope() {
+    let payload = serde_json::json!({
+        "code": "release_claim_ended_by_close",
+        "item_id": "sample-one",
+        "next_steps": ["Refresh ownership", "Use pm claim --force as the same author when approved."],
+    });
+    let args = [
+        "--pm-path",
+        "https://fixture:synthetic-secret@example.invalid",
+        "release",
+        "sample-one",
+    ]
+    .map(str::to_owned);
+    let result = super::complete_refusal(&payload, &args);
+    // Redaction adds its own advisory before the producer's steps.
+    assert_eq!(
+        result["next_steps"]
+            .as_array()
+            .and_then(|steps| steps.last()),
+        Some(&payload["next_steps"][1])
+    );
+    assert!(!result.to_string().contains("synthetic-secret"));
+    let safe = ["--pm-path", "fixture", "release", "sample-one"];
+    for (author, command) in [
+        (&[][..], "pm --pm-path fixture claim sample-one --force"),
+        (
+            &["--author=-alpha"][..],
+            "pm --pm-path fixture claim sample-one --force --author=-alpha",
+        ),
+        (
+            &["--author", "reviewer"][..],
+            "pm --pm-path fixture claim sample-one --force --author reviewer",
+        ),
+    ] {
+        let args: Vec<_> = safe
+            .into_iter()
+            .chain(author.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            super::complete_refusal(&payload, &args)["next_steps"][1],
+            format!(
+                "Take the item first with a coordinated {command} only when that takeover is approved."
+            )
+        );
+    }
 }
 
 /// Raw refusal diagnostics use the parser's top-level workspace spelling only.
