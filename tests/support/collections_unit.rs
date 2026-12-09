@@ -1757,7 +1757,7 @@ fn sdk_non_verbatim_parent_refuses_file_prefix_before_removal() -> TestResult {
         .to_string_lossy()
         .trim_start_matches(r"\\?\")
         .to_string();
-    let file_parent = format!(r"{}\base.txt\..", non_verbatim);
+    let file_parent = format!(r"{non_verbatim}\base.txt\..");
     assert!(matches!(
         workspace.collection("sample-one", "files", &remove, Path::new(&file_parent)),
         Err(PmRustError::CommandRefusal { exit_code: 2, .. })
@@ -1766,7 +1766,7 @@ fn sdk_non_verbatim_parent_refuses_file_prefix_before_removal() -> TestResult {
     // A traversal that never leaves the project still removes the project link
     // when every retained parent component resolves to a directory.
     std::fs::create_dir_all(project.join("sub"))?;
-    let directory_parent = format!(r"{}\sub\..", non_verbatim);
+    let directory_parent = format!(r"{non_verbatim}\sub\..");
     workspace.collection("sample-one", "files", &remove, Path::new(&directory_parent))?;
     assert!(
         !workspace
