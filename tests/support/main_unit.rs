@@ -49,6 +49,11 @@ fn review154_lossless_retry_and_argument_roles() {
         super::orientation_diagnostic_text(&malformed, "diagnostic\ttext".into()),
         "diagnostic text"
     );
+    // Terminal escape and bell characters are shown escaped, never emitted raw.
+    assert_eq!(
+        super::orientation_diagnostic_text(&malformed, "escape\u{1b}[31m bell\u{7}".into()),
+        r"escape\x1b[31m bell\x07"
+    );
     let rejected = pm_rust::render_pm_command(["context", "--token-budget", "\u{85}1000"]);
     let numeric = serde_json::json!({"recovery":{"normalized_args":["context"],"attempted_command":rejected}});
     assert_eq!(
