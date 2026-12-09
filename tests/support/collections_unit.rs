@@ -1764,7 +1764,10 @@ fn sdk_windows_artifact_path_refuses_invalid_names() -> TestResult {
         std::fs::symlink_metadata(&invalid),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput
     ));
-    let invalid_parent = format!(r"{}\..", invalid.display());
+    assert!(matches!(
+        validate_artifact_directory(&invalid),
+        Err(PmRustError::CommandRefusal { detail, exit_code: 2, .. }) if detail == "--artifact-cwd must name a directory"
+    ));
     let options = CollectionOptions {
         author: "fixture".into(),
         add: vec!["source.rs".into()],
@@ -1773,12 +1776,26 @@ fn sdk_windows_artifact_path_refuses_invalid_names() -> TestResult {
     let item = workspace.pm_root().join("tasks/sample-one.toon");
     let history = workspace.pm_root().join("history/sample-one.jsonl");
     let before = (std::fs::read(&item)?, std::fs::read(&history)?);
-    for base in [invalid.as_path(), Path::new(&invalid_parent)] {
-        assert!(matches!(
-            workspace.collection("sample-one", "files", &options, base),
-            Err(PmRustError::CommandRefusal { exit_code: 2, .. })
-        ));
+    std::fs::write(project.join("base.txt"), "not a directory")?;
+    // The parent-bearing relative override keeps the invalid suffix out of
+    // std::path::absolute, so we reach the opened directory traversal checks.
+    for suffix in ["invalid\0name/..", "base.txt/missing/.."] {
+        let result = workspace.collection_for_cli_with_artifact_cwd(
+            "sample-one",
+            "files",
+            &options,
+            &project,
+            Some(Path::new(suffix)),
+        );
+        assert!(
+            matches!(
+                result,
+                Err(PmRustError::CommandRefusal { exit_code: 2, .. })
+            ),
+            "{suffix:?}: {result:?}"
+        );
     }
+    let invalid_parent = format!(r"{}\..", invalid.display());
     let plain = invalid_parent.trim_start_matches(r"\\?\");
     assert!(matches!(
         workspace.collection("sample-one", "files", &options, Path::new(plain)),
