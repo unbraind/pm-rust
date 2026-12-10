@@ -1,0 +1,18 @@
+id: pm-rust-unreleased-sweep-changelog
+title: Separate Unreleased notes from the untagged crate version in the changelog
+description: The tracker-only 12-10 pilot found that the pinned renderer puts genuinely unreleased closures into the existing crate-version section. The optional no-pending-release flag renames that section and fails the current CI check. Align generation and verification in a separate change before retrying those closures.
+type: Task
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-10T21:38:48.216Z"
+updated_at: "2026-12-10T21:38:48.216Z"
+author: codex-agent
+estimated_minutes: 60
+acceptance_criteria: The generator and PR check agree on a distinct Unreleased section for pending changes.; The five 12-10 pilot closures can be recorded without changing bytes outside Unreleased.
+files[2]{path,scope}:
+  justfile,project
+  scripts/changelog.mts,project
+docs[1]{path,scope}:
+  CHANGELOG.md,project
+body: ""
