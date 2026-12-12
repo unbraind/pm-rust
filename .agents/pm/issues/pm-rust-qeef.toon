@@ -1,0 +1,25 @@
+id: pm-rust-qeef
+title: "Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships"
+description: "Scheduled CI Deep has failed since 2026-11-29 (streak >= 5). The Windows jobs 'Deep native latency windows-latest' and 'Deep release windows-latest npm' stop in rust-setup at 'Install just': taiki-e/install-action@cfdb7ed4 (2026-11-08) runs unzip, and the windows-latest image no longer provides it (actions/runner-images#15504): 'main.sh: line 219: unzip: command not found'. The release and native-bench workflows pin ba5e746c (2026-12-06), which predates the fix too."
+type: Issue
+pm_format_version: 4
+status: open
+priority: 1
+tags[3]: ci,github-actions,windows
+created_at: "2026-12-12T13:53:33.768Z"
+updated_at: "2026-12-12T14:16:17.767Z"
+assignee: orchestrator
+author: orchestrator
+acceptance_criteria: Every taiki-e/install-action reference pins 6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 (v2.91.0); the next Windows CI Deep run passes the tool installation steps.
+deferred_fields[2]{field,reason}:
+  deadline,Short CI pin change; verified by the next CI Deep run
+  estimated_minutes,Short CI pin change; verified by the next CI Deep run
+expected_result: "The Windows latency job (default quality and coverage inputs) installs just and reaches its tests; the Windows release job installs just, cargo-audit and cargo-llvm-cov and reaches its tests."
+actual_result: "Windows CI Deep jobs exit 1 in Install just with 'unzip: command not found'."
+comments[1]{created_at,author,text}:
+  "2026-12-12T14:16:17.763Z",orchestrator,"author=orchestrator,text=Proof on branch run 48982256470 (CI Deep dispatched on ci/install-action-2-91-windows-unzip): 'Deep native latency windows-latest' installed just with install-action v2.91.0 and completed success; the release job was still running at 14:16Z."
+files[3]{path,scope,note}:
+  .github/actions/rust-setup/action.yml,project,install-action pinned to v2.91.0
+  .github/workflows/native-bench.yml,project,install-action pinned to v2.91.0
+  .github/workflows/release.yml,project,install-action pinned to v2.91.0
+body: "taiki-e/install-action 2.90.19 (#2080, 2026-12-10) extracts with 7z on Windows when unzip is unavailable. All five pins move to v2.91.0 (6b1983e8) by full SHA: three in .github/actions/rust-setup/action.yml, one each in native-bench.yml and release.yml."
