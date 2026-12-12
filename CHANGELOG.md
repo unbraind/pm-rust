@@ -32,6 +32,7 @@
 
 ### Bug Fixes
 
+- Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships ([pm-rust-qeef](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-qeef.toon)) _type:Issue; status:closed; P1_
 - Restore full Windows and macOS Deep release coverage ([pm-rust-platform-coverage-273](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-platform-coverage-273.toon)) _type:Issue; status:closed; P1_
 - Windows Deep release gate stops at Clippy on Windows-only collection tests ([pm-rust-github-209f88df620c-269](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-269.toon)) _type:Issue; status:closed; P2_
 - macOS Deep release fails 100% coverage on non-UTF-8 path branches ([pm-rust-macos-coverage-268](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-macos-coverage-268.toon)) _type:Issue; status:closed; P2_
