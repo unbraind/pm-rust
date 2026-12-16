@@ -16,7 +16,7 @@ permissions:
   actions: write
 jobs:
   gated-closeout:
-    uses: unbraind/pm-github/.github/workflows/pm-github-closeout.yml@064f46901a7e6b9d7b8eba6f8cb7cb4eae2ec9d6 # pm-github 2026.12.11
+    uses: unbraind/pm-github/.github/workflows/pm-github-closeout.yml@10c74dacadee3d609785cdb344511939427535d3 # pm-github 2026.12.12
     with:
       npm-project-dir: "tests/oracle" # pm-rust keeps its pinned pm CLI oracle here; the tracker stays at the repository root.
       post-closeout-script: "changelog:full"
