@@ -5288,6 +5288,9 @@ fn check_withheld_recovery(
     if output.status.code() != Some(case.exit) || !output.stdout.is_empty() {
         return Err(format!("unexpected status {}: {text}", output.status).into());
     }
+    if text.contains("scope_bound_step_offsets") {
+        return Err(format!("internal producer field in {}: {text}", case.name).into());
+    }
     let structured = json
         || matches!(
             case.name,
