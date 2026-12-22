@@ -185,12 +185,13 @@ pub fn replay_command<S: AsRef<str>>(binary: &str, args: &[S]) -> Option<String>
     replay_for_shell(binary, args, Dialect::current())
 }
 
-/// Cmd folds line breaks even inside quotes. Keep those values in argv only.
+/// A shell may fold control bytes, and printing their escapes changes the argument.
+/// Keep these values exclusively in argv for both structured and human recovery.
 fn replay_for_shell<S: AsRef<str>>(binary: &str, args: &[S], shell: Dialect) -> Option<String> {
     let mut command = binary.to_owned();
     for arg in args {
         let value = arg.as_ref();
-        if value.contains('\0') || (shell == Dialect::Cmd && value.contains(['\r', '\n'])) {
+        if value.chars().any(char::is_control) {
             return None;
         }
         command.push(' ');

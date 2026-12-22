@@ -3635,7 +3635,12 @@ fn round15_scoped_advice_shell_round_trip() -> Result<(), Box<dyn std::error::Er
         let scope = ["--pm-path".to_owned(), (*value).to_owned()];
         let base = pm_rust::render_pm_command(["get", value]);
         let scoped = super::scope_recovery_command(&base, &scope).ok_or("scope")?;
-        corpus::assert_shell_args(&scoped, &["pm", "--pm-path", value, "get", value])?;
+        if value.chars().any(char::is_control) {
+            assert!(!scoped.starts_with("pm "));
+            assert!(!scoped.contains(value));
+        } else {
+            corpus::assert_shell_args(&scoped, &["pm", "--pm-path", value, "get", value])?;
+        }
         let error = super::validate_claim_target(Some(value), true, false, false);
         let Err(pm_rust::PmRustError::CommandRefusal { context, .. }) = error else {
             return Err("claim refusal".into());
@@ -3973,5 +3978,33 @@ fn repeated_context_recovery_follows_the_sdk_refusal() -> Result<(), Box<dyn std
             "pm contracts --command context --flags-only --json"
         ])
     );
+    Ok(())
+}
+
+/// Scoped examples and fallback commands cannot silently drop or escape a tracker path.
+#[test]
+fn close_scoped_recovery_examples_require_exact_scope() -> Result<(), Box<dyn std::error::Error>> {
+    for path in ["some tracker", "line\nbreak"] {
+        let raw = ["--pm-path", path, "close", "sample-one"].map(str::to_owned);
+        let mut duplicate = serde_json::json!({"code":"duplicate_target_missing",
+            "examples":["pm close sample-one --duplicate-of sample-two"]});
+        super::preserve_refusal_scope(&mut duplicate, &raw);
+        let mut strict = serde_json::json!({"code":"close_validation_missing_fields",
+            "recovery":{"next_best_command":"pm update sample-one --resolution value"}});
+        super::preserve_refusal_scope(&mut strict, &raw);
+        if path.contains('\n') {
+            assert_eq!(duplicate["examples"], serde_json::json!([]));
+            assert!(strict["recovery"].get("next_best_command").is_none());
+        } else {
+            for (field, verb) in [
+                (&duplicate["examples"][0], "close"),
+                (&strict["recovery"]["next_best_command"], "update"),
+            ] {
+                let args =
+                    pm_rust::parse_command_args(field.as_str().ok_or("command")?).ok_or("argv")?;
+                assert_eq!(args[..4], ["pm", "--pm-path", path, verb]);
+            }
+        }
+    }
     Ok(())
 }

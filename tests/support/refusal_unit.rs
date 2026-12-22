@@ -26,10 +26,20 @@ fn stored_holder_recovery_preserves_only_clean_replays() {
         (
             json!({"suggested_retry":"pm claim sample --force","replay_ready":true}),
             vec![],
-            false,
+            true,
         ),
         (
             json!({"suggested_retry_args":["claim","sample","--force"],"replay_ready":true}),
+            vec![],
+            true,
+        ),
+        (
+            json!({"suggested_retry":"pm claim sample --message synthetic-secret","replay_ready":true}),
+            vec![],
+            false,
+        ),
+        (
+            json!({"suggested_retry_args":["claim","sample","--message","synthetic-secret"],"replay_ready":true}),
             vec![],
             false,
         ),
@@ -46,7 +56,7 @@ fn stored_holder_recovery_preserves_only_clean_replays() {
         assert_eq!(payload["claimed_by"], "https://[redacted]@example.invalid");
         assert!(!payload.to_string().contains("synthetic-secret"));
         if allowed {
-            assert_eq!(payload["recovery"], clean);
+            assert_eq!(payload["recovery"], recovery);
             assert!(payload.get("examples").is_none());
             assert!(
                 !payload["next_steps"]

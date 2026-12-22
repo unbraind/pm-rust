@@ -119,14 +119,25 @@ replaying any journal and again against the update's before-image. A stale
 guard returns `item_revision_conflict` (exit 4). The single-item interface
 also accepts `<id>=<item_hash>` for that same item.
 
-Close recovery deliberately differs from 2026.12.20 in two display cases.
-Cmd replaces line breaks with spaces, so native recovery omits any command
-that would change an argument. Use the exact argument array for replay.
-In human output the published CLI strips ANSI sequences and can print
-embedded line breaks. Native diagnostics show control characters as visible
-escapes such as `\x1b` and `\n`. JSON arguments retain their original text.
-When credential redaction changes evidence, both native interfaces omit
-the retry command and its argument array.
+The printed `pm get` commands require the published pm CLI. Use
+`pm get <id> --fields item_hash --json` in the same tracker. Native
+`pm-rust get` accepts neither flag and cannot yet return `item_hash`.
+The [native revision read](../.agents/pm/tasks/pm-rust-native-get-item-hash.toon)
+is tracked separately.
+
+An initially stale guard leaves pending journals alone. If recovery completes
+an earlier write and advances the revision, the second check reports that
+write and declines the requested update. Update receipts count each changed
+field once, including a replacement of multiple tags, and exclude the
+automatic `updated_at` change.
+
+Native recovery omits shell commands when control characters would change
+during display or replay. Use `--json` and read `recovery.normalized_args`
+for the attempt or `recovery.suggested_retry_args` for the retry. If the
+tracker path cannot be represented in UTF-8, select the original tracker
+manually. Native recovery withholds scoped commands and arguments in that
+case. Redaction drops a retry and its arguments together if it changes
+either one. Masking only a stored note leaves clean repair choices available.
 
 Native context accepts multiple section choices as repeated `--section` flags.
 The published CLI also accepts several space-separated choices under a single

@@ -6767,17 +6767,21 @@ fn round15_duplicate_examples_shell_round_trip() -> Result<(), Box<dyn std::erro
         else {
             return Err("missing duplicate refusal".into());
         };
-        corpus::assert_shell_args(
-            context["examples"][0].as_str().ok_or("example")?,
-            &[
-                "pm",
-                "close",
-                value,
-                &format!("Duplicate of {target}"),
-                "--duplicate-of",
-                &target,
-            ],
-        )?;
+        if value.chars().any(char::is_control) {
+            assert_eq!(context["examples"], serde_json::json!([]));
+        } else {
+            corpus::assert_shell_args(
+                context["examples"][0].as_str().ok_or("example")?,
+                &[
+                    "pm",
+                    "close",
+                    value,
+                    &format!("Duplicate of {target}"),
+                    "--duplicate-of",
+                    &target,
+                ],
+            )?;
+        }
         let mut document = baseline.clone();
         document
             .metadata
@@ -6789,17 +6793,21 @@ fn round15_duplicate_examples_shell_round_trip() -> Result<(), Box<dyn std::erro
         else {
             return Err("chained duplicate refusal".into());
         };
-        corpus::assert_shell_args(
-            context["examples"][0].as_str().ok_or("example")?,
-            &[
-                "pm",
-                "close",
-                "sample-caller",
-                &format!("Duplicate of {value}"),
-                "--duplicate-of",
-                value,
-            ],
-        )?;
+        if value.chars().any(char::is_control) {
+            assert_eq!(context["examples"], serde_json::json!([]));
+        } else {
+            corpus::assert_shell_args(
+                context["examples"][0].as_str().ok_or("example")?,
+                &[
+                    "pm",
+                    "close",
+                    "sample-caller",
+                    &format!("Duplicate of {value}"),
+                    "--duplicate-of",
+                    value,
+                ],
+            )?;
+        }
     }
     Ok(())
 }
@@ -7891,5 +7899,55 @@ fn update_guard_precedes_journal_recovery_under_lock() -> Result<(), Box<dyn std
         serde_json::json!(["resolution"])
     );
     assert_eq!(snapshot()?, before);
+    Ok(())
+}
+
+/// Recovery advances the live item after a valid first guard, without applying the new update.
+#[test]
+fn update_guard_reports_completed_journal_recovery() -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, pm_root) = root(&mutation_settings(0))?;
+    let workspace = crate::Workspace::discover(directory.path())?;
+    let initial = workspace.create(request())?;
+    let journal = pending_cross_operation_journal(&pm_root, "comment")?;
+    let update = serde_json::from_value(serde_json::json!({
+        "id":"sample-unit", "author":"unit-agent", "timestamp":TS, "title":"Rejected title"
+    }))?;
+    let options = UpdateOptions {
+        expect_hash: Some(initial.after_hash.clone()),
+        ..UpdateOptions::default()
+    };
+    let Err(PmRustError::CommandRefusal {
+        exit_code: 4,
+        detail,
+        context,
+    }) = workspace.update_with_options(update, &options)
+    else {
+        return Err("expected a conflict after recovery".into());
+    };
+    assert!(!journal.exists());
+    let stored = workspace.get("sample-unit")?;
+    assert_eq!(stored.metadata.title, initial.item.metadata.title);
+    assert_eq!(
+        stored.metadata.extra["comments"][0]["text"],
+        "Recovered comment"
+    );
+    assert_eq!(
+        fs::read_to_string(pm_root.join("history/sample-unit.jsonl"))?
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(context["code"], "item_revision_conflict");
+    assert_eq!(context["expected_revision"], initial.after_hash);
+    assert_eq!(
+        context["current_revision"],
+        history::document_hash(&OrderedDocument::from_document(&stored))
+    );
+    assert!(
+        detail.contains("Recovery completed an earlier write"),
+        "{detail}"
+    );
+    assert!(detail.contains("requested update was not applied"));
+    assert!(!detail.contains("Nothing was written"));
     Ok(())
 }

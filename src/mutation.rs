@@ -2570,7 +2570,12 @@ pub(crate) fn update_item_with_options(
     // A stale caller must not even replay an outstanding journal. Recovery
     // can advance the document, so also check the actual update before-image.
     if let Some(hash) = &expected {
-        revision::check(pm_root, &locate_item(pm_root, &request.id)?.1, hash)?;
+        revision::check(
+            pm_root,
+            &locate_item(pm_root, &request.id)?.1,
+            hash,
+            revision::Phase::BeforeRecovery,
+        )?;
     }
     let (item_path, history_path, before_document) = recover_fenced_item(
         pm_root,
@@ -2582,7 +2587,12 @@ pub(crate) fn update_item_with_options(
     #[cfg(test)]
     tests::after_item_read();
     if let Some(hash) = &expected {
-        revision::check(pm_root, &before_document, hash)?;
+        revision::check(
+            pm_root,
+            &before_document,
+            hash,
+            revision::Phase::AfterRecovery,
+        )?;
     }
     // The stored document must be read under the lock so no writer ever
     // applies changes to stale bytes.
@@ -2763,38 +2773,13 @@ fn released_claim_by_other(document: &ItemDocument, transition_principal: &str) 
     }))
 }
 
-/// Builds the same evidence recovery tokens using the actual disposable tracker root.
-fn close_recovery(
+/// Keep the missing fields even if the SDK cannot encode the tracker path.
+fn close_evidence_guidance(
     display_root: &Path,
     document: &ItemDocument,
     terminal_retry: Option<&CloseFields>,
+    follow_up: bool,
 ) -> Option<Value> {
-    let (flags, command, args) = close_evidence_tokens(display_root, document, terminal_retry)?;
-    let mut recovery = serde_json::json!({"missing":flags});
-    if let Some(command) = command {
-        recovery["suggested_retry"] = command.into();
-    }
-    recovery["suggested_retry_args"] = args.into();
-    Some(recovery)
-}
-
-/// Builds the successful warn-close follow-up the published CLI returns instead of failure recovery.
-fn close_follow_up(display_root: &Path, document: &ItemDocument) -> Option<Value> {
-    let (flags, command, args) = close_evidence_tokens(display_root, document, None)?;
-    let mut follow_up = serde_json::json!({"kind":"complete_close_evidence","missing":flags});
-    if let Some(command) = command {
-        follow_up["suggested_command"] = command.into();
-    }
-    follow_up["suggested_command_args"] = args.into();
-    Some(follow_up)
-}
-
-/// Collects missing close-evidence flags and the completing update invocation.
-fn close_evidence_tokens(
-    display_root: &Path,
-    document: &ItemDocument,
-    terminal_retry: Option<&CloseFields>,
-) -> Option<(Vec<String>, Option<String>, Vec<String>)> {
     let missing = missing_close_fields(document);
     if missing.is_empty() {
         return None;
@@ -2803,12 +2788,19 @@ fn close_evidence_tokens(
         .iter()
         .map(|key| format!("--{}", key.replace('_', "-")))
         .collect();
-    let mut args = vec![
-        "--pm-path".to_owned(),
-        display_root.to_string_lossy().into_owned(),
-        "update".to_owned(),
-        document.metadata.id.clone(),
-    ];
+    let (mut guidance, key) = if follow_up {
+        (
+            serde_json::json!({"kind":"complete_close_evidence","missing":flags}),
+            "suggested_command",
+        )
+    } else {
+        (serde_json::json!({"missing":flags}), "suggested_retry")
+    };
+    let Some(path) = display_root.to_str() else {
+        return Some(guidance);
+    };
+    let mut args = crate::pm_path_args(path);
+    args.extend(["update".to_owned(), document.metadata.id.clone()]);
     for (field, flag) in missing.into_iter().zip(&flags) {
         let value = terminal_retry
             .and_then(|fields| match field {
@@ -2830,8 +2822,11 @@ fn close_evidence_tokens(
         let hash = history::document_hash(&history::OrderedDocument::from_document(document));
         args.extend(["--expect-hash".to_owned(), hash]);
     }
-    let command = crate::replay_command("pm", &args);
-    Some((flags, command, args))
+    if let Some(command) = crate::replay_command("pm", &args) {
+        guidance[key] = command.into();
+    }
+    guidance[format!("{key}_args")] = args.into();
+    Some(guidance)
 }
 
 /// Rejects impossible ISO calendar dates with the oracle's field-specific guidance.
@@ -3128,7 +3123,9 @@ pub(crate) fn close_item(
         && !request.fields.force
     {
         let mut context = serde_json::json!({});
-        if let Some(recovery) = close_recovery(display_root, &before, Some(&request.fields)) {
+        if let Some(recovery) =
+            close_evidence_guidance(display_root, &before, Some(&request.fields), false)
+        {
             context["recovery"] = recovery;
         }
         return Err(close_refusal(
@@ -3224,7 +3221,8 @@ pub(crate) fn close_item(
             .map(|key| format!("{key} (--{})", key.replace('_', "-")))
             .collect();
         if mode == "strict" {
-            let recovery = close_recovery(display_root, &document, None).unwrap_or_default();
+            let recovery =
+                close_evidence_guidance(display_root, &document, None, false).unwrap_or_default();
             return Err(close_refusal(
                 format!(
                     "Cannot close item {}: missing {}. Populate fields or use --validate-close warn.",
@@ -3351,7 +3349,7 @@ pub(crate) fn close_item(
     }
     document.metadata.updated_at.clone_from(&timestamp);
     let recovery = if mode == "warn" {
-        close_follow_up(display_root, &document)
+        close_evidence_guidance(display_root, &document, None, true)
     } else {
         None
     };
@@ -3373,10 +3371,12 @@ pub(crate) fn close_item(
         "close_time"
     };
     let mut completion = serde_json::json!({"timestamp":document.metadata.extra["completed_at"],"source":completion_source});
-    if completion_source == "close_time" {
+    if completion_source == "close_time"
+        && let Some(path) = display_root.to_str()
+    {
         let args = [
             "--pm-path",
-            display_root.to_str().unwrap_or_default(),
+            path,
             "update",
             &request.id,
             "--completed-at",
@@ -4630,8 +4630,10 @@ fn commit_mutation_with_context(
                 entry
                     .patch
                     .iter()
-                    .filter(|change| change.path != "/metadata/updated_at")
-                    .count()
+                    .filter_map(|change| revision::patch_field(&change.path))
+                    .filter(|field| *field != "updated_at")
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
             } else {
                 0
             },

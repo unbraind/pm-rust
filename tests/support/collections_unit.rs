@@ -2241,3 +2241,43 @@ fn project_alias_removal_preserves_internal_directory_symlinks() -> TestResult {
     }
     Ok(())
 }
+
+/// Credentials in the stored note must not suppress either clean repair choice.
+#[test]
+fn clean_note_retry_survives_stored_note_redaction() -> TestResult {
+    let (directory, workspace) = tracker()?;
+    let root = directory.path();
+    let mut options = CollectionOptions {
+        author: "fixture".into(),
+        add: vec!["path=source.rs,note=https://stored:synthetic-marker@example.invalid".into()],
+        ..Default::default()
+    };
+    workspace.collection("sample-one", "files", &options, root)?;
+    options.add = vec!["path=source.rs,note=incoming".into()];
+    for result in [
+        workspace.collection("sample-one", "files", &options, root),
+        workspace.collection_for_cli("sample-one", "files", &options, root),
+    ] {
+        let Err(PmRustError::CommandRefusal {
+            detail, context, ..
+        }) = result
+        else {
+            return Err("expected a note conflict".into());
+        };
+        assert!(!detail.contains("synthetic-marker"));
+        assert!(!context.to_string().contains("synthetic-marker"));
+        let commands = note_repair_commands(&context)?;
+        assert_eq!(
+            context["recovery"]["suggested_retry_args"],
+            json!(commands[0][1..])
+        );
+        assert_eq!(
+            context["recovery"]["suggested_retry"],
+            context["next_steps"][0]
+        );
+        for args in commands {
+            assert!(args.contains(&options.add[0]));
+        }
+    }
+    Ok(())
+}

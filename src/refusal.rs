@@ -769,6 +769,24 @@ impl Credentials {
         }
     }
 
+    /// Treat the command and its argument array as one retry. A projected
+    /// holder, stored note or diagnostic alone does not invalidate either.
+    fn project_refusal(&self, payload: &mut Value) {
+        let keys = ["suggested_retry", "suggested_retry_args"];
+        let before = keys.map(|key| payload["recovery"].get(key).cloned());
+        self.value(payload, false, false, true);
+        if let Some(recovery) = payload.get_mut("recovery").and_then(Value::as_object_mut)
+            && keys
+                .into_iter()
+                .zip(&before)
+                .any(|(key, value)| recovery.get(key) != value.as_ref())
+        {
+            for key in keys {
+                recovery.shift_remove(key);
+            }
+        }
+    }
+
     /// Projects executable advice without changing its verb or option names.
     fn next_steps(&self, steps: &mut [Value]) {
         for step in steps {
@@ -781,7 +799,10 @@ impl Credentials {
                 self.arguments(&mut values, &fixed);
                 let projected = || values.iter().filter_map(Value::as_str);
                 if !projected().eq(args.iter().map(String::as_str)) {
-                    *step = Value::String(crate::command_line::render_command(binary, projected()));
+                    *step = Value::String(
+                        crate::replay_command(binary, &projected().collect::<Vec<_>>())
+                            .unwrap_or_else(|| RESTORE.to_owned()),
+                    );
                 }
             } else {
                 self.value(step, false, false, false);
@@ -886,9 +907,10 @@ pub fn diagnostic(text: &str, raw: &[String]) -> String {
 }
 
 /// Bind revision recovery to the same tracker and output mode as the failed write.
-pub fn revision_guidance(payload: &mut Value, scope: &[String], json: bool) {
+pub fn revision_guidance(payload: &mut Value, scope: Option<&[String]>, json: bool) {
     let id = payload["item_id"].as_str().unwrap_or_default();
     let command = |args: &[&str]| {
+        let scope = scope?;
         let mut tokens: Vec<_> = scope.iter().map(String::as_str).collect();
         tokens.extend_from_slice(args);
         if json {
@@ -919,14 +941,6 @@ pub fn revision_guidance(payload: &mut Value, scope: &[String], json: bool) {
     );
 }
 
-/// Redacted arguments cannot be used to replay the original write.
-fn remove_retry(payload: &mut Value) {
-    if let Some(recovery) = payload.get_mut("recovery").and_then(Value::as_object_mut) {
-        recovery.shift_remove("suggested_retry");
-        recovery.shift_remove("suggested_retry_args");
-    }
-}
-
 /// Projects the public SDK fields before constructing a structured refusal.
 pub(crate) fn sdk_fields(
     detail: String,
@@ -948,8 +962,7 @@ pub(crate) fn sdk_fields(
             enrolled.extend(spans);
         }
     });
-    credentials.value(&mut context, false, false, true);
-    remove_retry(&mut context);
+    credentials.project_refusal(&mut context);
     (credentials.text(&detail, false), context)
 }
 
@@ -983,20 +996,21 @@ fn collect_credential_sources(
 }
 
 /// Renders recovery arguments with the executable of the original attempt.
-fn render_attempted_command(attempt: Option<&str>, args: &[Value]) -> String {
+fn render_attempted_command(attempt: Option<&str>, args: &[Value]) -> Option<String> {
     let binary = if attempt.is_some_and(|command| command.starts_with("pm-rust ")) {
         "pm-rust"
     } else {
         "pm"
     };
-    crate::command_line::render_command(binary, args.iter().filter_map(Value::as_str))
+    let values = args.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?;
+    crate::replay_command(binary, &values)
 }
 
 /// Identifies a command that duplicates the structured recovery arguments.
 fn rendered_attempt(recovery: &Value) -> Option<&str> {
     let command = recovery["attempted_command"].as_str()?;
     let args = recovery["normalized_args"].as_array()?;
-    (render_attempted_command(Some(command), args) == command).then_some(command)
+    (render_attempted_command(Some(command), args)? == command).then_some(command)
 }
 
 /// Reports whether replaying these command-line arguments requires restoring URL credentials.
@@ -1030,7 +1044,7 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
             }
         }
     }
-    credentials.value(payload, false, false, true);
+    credentials.project_refusal(payload);
     if !payload.is_object() {
         return;
     }
@@ -1042,27 +1056,29 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
                 original["recovery"]["attempted_command"].as_str(),
                 values,
             );
-            payload["recovery"]["attempted_command"] = Value::String(command.clone());
+            if let Some(text) = &command {
+                payload["recovery"]["attempted_command"] = Value::String(text.clone());
+            } else if let Some(recovery) = payload["recovery"].as_object_mut() {
+                recovery.shift_remove("attempted_command");
+            }
             if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
-                for (before, after) in original["examples"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .zip(examples)
-                {
-                    if before == &original["recovery"]["attempted_command"] {
-                        *after = Value::String(command.clone());
+                for index in (0..examples.len()).rev() {
+                    if original["examples"][index] == original["recovery"]["attempted_command"] {
+                        if let Some(text) = &command {
+                            examples[index] = Value::String(text.clone());
+                        } else {
+                            examples.remove(index);
+                        }
                     }
                 }
             }
         }
-        // A stored holder can be redacted without making a clean invocation unreplayable.
-        if original["code"] == "already_claimed_by"
-            && stored_holder
-                .and_then(crate::ownership::identity_userinfo)
-                .is_some()
-            && original["recovery"].get("suggested_retry").is_none()
-            && original["recovery"].get("suggested_retry_args").is_none()
+        // Do not tell a caller to restore credentials that appeared only in
+        // stored data. Neither the attempted command nor its repair changed.
+        let stored_holder_redacted = stored_holder
+            .and_then(crate::ownership::identity_userinfo)
+            .is_some();
+        if (stored_holder_redacted || original["recovery"]["suggested_retry_args"].is_array())
             && original["recovery"] == payload["recovery"]
             && original["examples"] == payload["examples"]
             && original["next_steps"] == payload["next_steps"]
@@ -1070,7 +1086,6 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
         {
             return;
         }
-        remove_retry(payload);
         let mut steps = vec![Value::String(RESTORE.to_owned())];
         steps.extend(
             payload["next_steps"]
@@ -1136,10 +1151,7 @@ mod tests {
                 assert_eq!(payload["detail"], expected);
                 assert_eq!(payload["claimed_by"], expected);
                 assert_eq!(payload["recovery"]["normalized_args"][1], expected);
-                assert_eq!(
-                    payload["recovery"].get("suggested_retry").is_none(),
-                    input != expected
-                );
+                assert_eq!(payload["recovery"]["suggested_retry"], "pm --help");
             }
         }
         let mut independent = json!({
@@ -1348,8 +1360,12 @@ mod tests {
                     assert_eq!(payload["details"]["title"], expected);
                     assert_eq!(payload["recovery"]["normalized_args"][2], expected);
                     assert_eq!(
-                        payload["recovery"].get("suggested_retry").is_none(),
-                        private
+                        payload["recovery"]["suggested_retry"],
+                        "pm claim sample-own"
+                    );
+                    assert_eq!(
+                        payload["recovery"]["suggested_retry_args"],
+                        json!(["claim", "sample-own"])
                     );
                 }
             }
@@ -1526,7 +1542,7 @@ mod tests {
             for prefix in ["secret", "secret/part"] {
                 let password = format!("{prefix}{separator}value://tail");
                 let input = format!("https://user:{password}@host.invalid");
-                let mut value = json!({"title":input,"detail":input,"details":{input.clone():password},"examples":[input],"recovery":{"normalized_args":["--message",input],"suggested_retry":"unsafe"}});
+                let mut value = json!({"title":input,"detail":input,"details":{input.clone():password},"examples":[input],"recovery":{"normalized_args":["--message",input],"suggested_retry":input}});
                 redact(&mut value, std::slice::from_ref(&input));
                 let expected = "https://[redacted]@host.invalid";
                 assert_eq!(value["title"], expected);
@@ -1592,7 +1608,7 @@ mod tests {
     /// Registered fragments redact nested producer keys, collisions and escaped echoes.
     #[test]
     fn credential_projection_preserves_schema_and_withholds_retry() {
-        let mut payload = json!({"code":"https://fixture:test-password@example.invalid","detail":"TEST-PASSWORD","details":{"https://fixture:test-password@example.invalid":"test-password","https://other:another-public-value@example.invalid":"another-public-value"},"recovery":{"normalized_args":["--message=https://fixture:test-password@example.invalid"],"suggested_retry":"unsafe","suggested_retry_args":["unsafe"],"diagnostic_class":"test-password"}});
+        let mut payload = json!({"code":"https://fixture:test-password@example.invalid","detail":"TEST-PASSWORD","details":{"https://fixture:test-password@example.invalid":"test-password","https://other:another-public-value@example.invalid":"another-public-value"},"recovery":{"normalized_args":["--message=https://fixture:test-password@example.invalid"],"suggested_retry":"pm claim sample","suggested_retry_args":["claim","sample","test-password"],"diagnostic_class":"test-password"}});
         redact(
             &mut payload,
             &["https://fixture:test-password@example.invalid".to_owned()],
@@ -1656,7 +1672,14 @@ mod tests {
                 payload["detail"],
                 "Item is assigned to https://[redacted]@example.invalid. Retry."
             );
-            assert!(payload["recovery"].get("suggested_retry").is_none());
+            assert_eq!(
+                payload["recovery"]["suggested_retry"],
+                "pm claim sample --force"
+            );
+            assert_eq!(
+                payload["recovery"]["suggested_retry_args"],
+                json!(["claim", "sample", "--force"])
+            );
         }
     }
 
@@ -1744,7 +1767,7 @@ mod tests {
             assert_eq!(payload["examples"][0], expected);
             assert_eq!(payload["recovery"]["normalized_args"][3], expected);
             assert_eq!(payload["details"][expected], expected);
-            assert!(payload["recovery"].get("suggested_retry").is_none());
+            assert_eq!(payload["recovery"]["suggested_retry"], "pm claim sample");
             assert_eq!(redact_token(input), expected);
         }
         let raw = vec![
@@ -1855,7 +1878,7 @@ mod tests {
         );
         assert!(!payload.to_string().contains("long-lived-secret"));
         assert_eq!(payload["next_steps"][1], "Inspect [redacted]");
-        assert!(payload["recovery"].get("suggested_retry").is_none());
+        assert_eq!(payload["recovery"]["suggested_retry"], "pm next");
     }
 
     /// The public projection preserves JSON shapes and masks nested values.
@@ -1934,8 +1957,11 @@ mod tests {
                     .unwrap_or_default()
                     .contains("--author beta")
             );
-            assert!(payload["recovery"].get("suggested_retry").is_none());
-            assert!(payload["recovery"].get("suggested_retry_args").is_none());
+            assert_eq!(payload["recovery"]["suggested_retry"], "pm claim sample");
+            assert_eq!(
+                payload["recovery"]["suggested_retry_args"],
+                json!(["claim", "sample"])
+            );
             assert!(!payload.to_string().contains("synthetic-secret"));
         }
     }

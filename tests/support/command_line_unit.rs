@@ -146,6 +146,9 @@ fn shell_dialect_literal_arguments() {
             "--",
             "=left",
             "line\r\nbreak",
+            "a\tb",
+            "a\x1bb",
+            "a\u{85}b",
             "tail\\",
             "two words",
             "a%b",
@@ -258,12 +261,15 @@ fn replay_for_shell_withholds_only_unrepresentable_commands() {
             "line\rbreak",
             "line\nbreak",
             "line\r\nbreak",
+            "a\tb",
+            "a\x1bb",
+            "a\u{85}b",
             "single line",
             "100%",
         ] {
             let args = ["update", "sample-close", "--resolution", text];
             let command = replay_for_shell("pm", &args, shell);
-            if shell == Dialect::Cmd && text.contains(['\r', '\n']) {
+            if text.chars().any(char::is_control) {
                 assert!(command.is_none());
             } else {
                 assert_eq!(

@@ -1102,19 +1102,22 @@ fn note_conflict_refusal(
         context["details"] = json!({"conflicts":conflicts});
         return refusal(detail, 4, context);
     }
-    let append_command = crate::command_line::render_command(binary, &append);
     let replace = note_retry_args(base_args, options, "replace", native);
-    let replace_command = crate::command_line::render_command(binary, &replace);
-    let next_steps = json!([append_command, replace_command]);
-    context["next_steps"] = next_steps.clone();
-    context["recovery"] = json!({"suggested_retry":append_command,"suggested_retry_args":append});
+    let mut recovery = json!({});
+    context["next_steps"] = if let (Some(first), Some(second)) = (
+        crate::replay_command(binary, &append),
+        crate::replay_command(binary, &replace),
+    ) {
+        recovery["suggested_retry"] = json!(first);
+        json!([first, second])
+    } else {
+        json!([])
+    };
+    recovery["suggested_retry_args"] = append.into();
+    context["recovery"] = recovery;
     context["details"] = json!({"conflicts":conflicts});
     let (detail, mut context) = crate::refusal::sdk_fields(detail, context, None);
-    if (
-        &context["next_steps"],
-        &context["recovery"]["suggested_retry_args"],
-    ) != (&next_steps, &json!(append))
-    {
+    if context["recovery"].get("suggested_retry_args").is_none() {
         // Projected commands no longer carry the original request.
         context
             .as_object_mut()
@@ -1123,12 +1126,8 @@ fn note_conflict_refusal(
             context["next_steps"] = json!([
                 "Repeat the original request from the original directory with the same tracker selected. Supply the original note or other redacted values again and choose --note-conflict append or replace."
             ]);
-        } else {
-            context["next_steps"] = json!([
-                crate::refusal::RESTORE,
-                context["next_steps"][0],
-                context["next_steps"][1]
-            ]);
+        } else if let Some(steps) = context["next_steps"].as_array_mut() {
+            steps.insert(0, json!(crate::refusal::RESTORE));
         }
     }
     PmRustError::CommandRefusal {

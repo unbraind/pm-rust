@@ -58,6 +58,15 @@ pub(super) fn parse(id: &str, raw: &str, prefix: &str) -> Result<String, PmRustE
     expected.ok_or_else(|| invalid(raw, "the value is empty"))
 }
 
+/// Map a history pointer to its public field, regardless of nested array or object edits.
+pub(super) fn patch_field(pointer: &str) -> Option<&str> {
+    let path = pointer.strip_prefix('/')?;
+    path.strip_prefix("metadata/")
+        .unwrap_or(path)
+        .split('/')
+        .next()
+}
+
 /// Include the last ten changes following the most recent occurrence of the hash.
 fn changes_since(entries: &[Value], expected: &str) -> Value {
     let start = entries.iter().enumerate().rev().find_map(|(index, entry)| {
@@ -76,13 +85,7 @@ fn changes_since(entries: &[Value], expected: &str) -> Value {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|patch| {
-                    let path = patch["path"].as_str()?.strip_prefix('/')?;
-                    path.strip_prefix("metadata/")
-                        .unwrap_or(path)
-                        .split('/')
-                        .next()
-                })
+                .filter_map(|patch| patch_field(patch["path"].as_str()?))
                 .collect();
             fields.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
             fields.dedup();
@@ -92,11 +95,19 @@ fn changes_since(entries: &[Value], expected: &str) -> Value {
     json!({"expected_revision_recorded":start.is_some(),"changes_since":rows,"changes_since_omitted":omitted})
 }
 
+/// Only journal recovery can advance the document between the two locked checks.
+#[derive(Clone, Copy)]
+pub(super) enum Phase {
+    BeforeRecovery,
+    AfterRecovery,
+}
+
 /// Compare a locked document, enriching conflicts only when its history is readable.
 pub(super) fn check(
     root: &Path,
     document: &ItemDocument,
     expected: &str,
+    phase: Phase,
 ) -> Result<(), PmRustError> {
     let current = history::document_hash(&OrderedDocument::from_document(document));
     if current == expected {
@@ -110,7 +121,7 @@ pub(super) fn check(
     });
     crate::refusal::revision_guidance(
         &mut context,
-        &crate::pm_path_args(&root.to_string_lossy()),
+        root.to_str().map(crate::pm_path_args).as_deref(),
         true,
     );
     if let Ok(workspace) = crate::Workspace::discover(root)
@@ -118,9 +129,15 @@ pub(super) fn check(
     {
         context["details"] = changes_since(&entries, expected);
     }
+    let outcome = match phase {
+        Phase::BeforeRecovery => "Nothing was written to this item.",
+        Phase::AfterRecovery => {
+            "Recovery completed an earlier write to this item. The requested update was not applied."
+        }
+    };
     Err(refusal(
         format!(
-            "Item {id} is no longer at the expected revision {}; refusing to write over a revision this decision did not see. Nothing was written to this item.",
+            "Item {id} is no longer at the expected revision {}; refusing to write over a revision this decision did not see. {outcome}",
             &expected[..12]
         ),
         4,

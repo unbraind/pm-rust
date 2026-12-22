@@ -754,3 +754,49 @@ fn terminal_retry_update_matches_oracle_before_and_after_edit() -> TestResult {
     }
     Ok(())
 }
+
+/// Multiple array edits count as a single changed field in the published update receipt.
+#[test]
+fn update_count_matches_oracle_for_replaced_tags() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("Update field count") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = write_driver(scratch.path(), &published)?;
+    let tracker = tempfile::tempdir()?;
+    let root = tracker.path();
+    for args in [
+        &["init", "sample-", "--defaults"][..],
+        &[
+            "create",
+            "--id",
+            "sample-close",
+            "--title",
+            "Fixture",
+            "--type",
+            "Issue",
+            "--tags",
+            "first,second",
+            "--author",
+            "alpha",
+        ],
+    ] {
+        assert!(oracle(&driver, root, args)?.status.success());
+    }
+    for changes in [
+        &["--tags", "third,fourth"][..],
+        &[
+            "--tags",
+            "one,two,three",
+            "--body",
+            "Body",
+            "--title",
+            "Edited",
+        ],
+    ] {
+        let mut args = vec!["update", "sample-close", "--author", "alpha", "--json"];
+        args.extend_from_slice(changes);
+        compare_update(&driver, root, &args, 0)?;
+    }
+    Ok(())
+}
