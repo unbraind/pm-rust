@@ -1061,14 +1061,16 @@ fn context_static_extension_contract() -> TestResult {
         &args,
     );
     manifest["priority"] = json!(2);
-    manifest["pm_min_version"] = json!("2026.8.1");
     manifest["capabilities"] = json!(["commands", "schema"]);
-    fs::write(path.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
-    compare(
-        &oracle(&driver, root.path(), &args)?,
-        &native(root.path(), &args)?,
-        &args,
-    );
+    for minimum in ["2026.12.6", pm_rust::COMPATIBLE_PM_VERSION, "2026.8.1"] {
+        manifest["pm_min_version"] = json!(minimum);
+        fs::write(path.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
+        compare(
+            &oracle(&driver, root.path(), &args)?,
+            &native(root.path(), &args)?,
+            &args,
+        );
+    }
     // A project copy shadows global; a matching offline observation applies
     // only to its own installed revision and never triggers a network check.
     let project = root.path().join(".agents/pm");
