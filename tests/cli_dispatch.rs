@@ -3733,7 +3733,13 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                 &["deps", "sample-cli", "--format", rejected],
                 &["item", "deps", "sample-cli", "--format", rejected],
             ] {
-                for shell in ["posix", "cmd"] {
+                for (shell, expected_text) in [
+                    (
+                        "posix",
+                        concat!(r"bad\x1bname\x07with\rcontrols", "\ncontinued"),
+                    ),
+                    ("cmd", r"bad\x1bname\x07with controls continued"),
+                ] {
                     let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                         .args(&prefix)
                         .env("PM_COMMAND_SHELL", shell)
@@ -3747,17 +3753,10 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                         !diagnostic.contains(['\x1b', '\x07', '\r']),
                         "{diagnostic:?}"
                     );
-                    let attempted = diagnostic
-                        .lines()
-                        .find(|line| line.starts_with("  attempted_command: pm "))
+                    let (_, attempted) = diagnostic
+                        .split_once("  attempted_command: pm ")
                         .ok_or("attempted command record")?;
-                    assert!(
-                        attempted.contains(r"bad\x1bname\x07with\rcontrols continued"),
-                        "{attempted:?}"
-                    );
-                    assert!(!attempted.chars().any(char::is_control), "{attempted:?}");
-                    let option = invocation[invocation.len() - 2];
-                    assert!(diagnostic.contains(option), "{diagnostic:?}");
+                    assert!(attempted.contains(expected_text), "{attempted:?}");
                 }
                 let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                     .args(&prefix)
@@ -4238,7 +4237,7 @@ fn list_shared_budget_preserves_the_cli_replay_prefix() -> Result<(), Box<dyn st
     Ok(())
 }
 
-/// Cmd records original line endings and withholds commands that would fold them.
+/// Cmd records the attempt with folded line endings and withholds such a command as advice.
 #[test]
 fn close_cmd_records_attempt_and_omits_lossy_retry() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = workspace()?;
@@ -4289,7 +4288,7 @@ fn close_cmd_records_attempt_and_omits_lossy_retry() -> Result<(), Box<dyn std::
             recovery["attempted_command"]
                 .as_str()
                 .ok_or("attempted command")?
-                .contains(evidence)
+                .contains("first second")
         );
         assert!(recovery.get("suggested_retry").is_none());
         let human = String::from_utf8(run().output()?.stderr)?;
@@ -4339,7 +4338,10 @@ fn close_human_escapes_controls_only_for_display() -> Result<(), Box<dyn std::er
         assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
         let text = String::from_utf8(output.stderr)?;
         assert!(!text.chars().any(|ch| ch.is_control() && ch != '\n'));
-        assert!(text.contains(r"left\x1b[31m\x07 middle end"), "{text}");
+        assert!(
+            text.contains(concat!(r"left\x1b[31m\x07", "\nmiddle end")),
+            "{text}"
+        );
         assert!(!text.contains("Run: pm close"));
         assert!(text.contains("attempted_command:"));
         assert!(!text.contains("suggested_retry:"));

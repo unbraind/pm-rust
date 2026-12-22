@@ -132,8 +132,8 @@ field once, including a replacement of multiple tags, and exclude the
 automatic `updated_at` change.
 
 Native refusals record the attempt in `recovery.attempted_command`. The
-readable diagnostic cleans control characters for terminal display. JSON keeps
-the original values, with the argument boundaries in `recovery.normalized_args`.
+readable diagnostic keeps line breaks and cleans other control characters for
+terminal display. The exact values are in `recovery.normalized_args`.
 Recovery advice is shown as a shell command only when it can be reproduced
 exactly. Otherwise, use `recovery.suggested_retry_args` in JSON when available
 or follow the manual steps for the same tracker. If the tracker path cannot

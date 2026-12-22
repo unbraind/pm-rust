@@ -38,9 +38,10 @@ fn review154_lossless_retry_and_argument_roles() {
                 pm_rust::quote_command_arg("tracker\twith\r\ncharacters")
             );
             let payload = serde_json::json!({"recovery":{"normalized_args":["context"],"attempted_command":scoped}});
+            // The attempt is a report, so its path gets the published cleanup.
             assert_eq!(
                 super::orientation_diagnostic_text(&payload, scoped.clone()),
-                scoped
+                scoped.replace('\t', " ").replace("\r\n", "\n")
             );
         }
     }
@@ -59,7 +60,7 @@ fn review154_lossless_retry_and_argument_roles() {
     assert_eq!(
         super::orientation_diagnostic_text(&numeric, rejected.clone()),
         rejected.replace('\u{85}', " "),
-        "review154: only explicit path values retain diagnostic control characters"
+        "review154: an attempted command keeps no control character except line breaks"
     );
     let raw = ["context", "--activity-limit", "--path", "--json"].map(str::to_owned);
     assert_eq!(

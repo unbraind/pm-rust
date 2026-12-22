@@ -3222,7 +3222,6 @@ fn orientation_diagnostic_text(payload: &serde_json::Value, text: String) -> Str
             &mut sanitized,
             c,
             text.as_bytes().get(index + 1) == Some(&b'\n'),
-            true,
         );
     }
     sanitized
@@ -3233,19 +3232,19 @@ fn display_attempted_command(record: &str) -> String {
     let mut display = String::with_capacity(record.len());
     let mut chars = record.chars().peekable();
     while let Some(ch) = chars.next() {
-        push_diagnostic_char(&mut display, ch, chars.peek() == Some(&'\n'), false);
+        push_diagnostic_char(&mut display, ch, chars.peek() == Some(&'\n'));
     }
     display
 }
 
-/// Preserves structural line breaks in prose and keeps command records on one line.
-fn push_diagnostic_char(output: &mut String, ch: char, before_line_feed: bool, multiline: bool) {
+/// Keeps line breaks, as the published CLI does, and replaces other terminal controls.
+fn push_diagnostic_char(output: &mut String, ch: char, before_line_feed: bool) {
     match ch {
         '\r' if before_line_feed => {}
         '\r' => output.push_str(r"\r"),
         '\x1b' => output.push_str(r"\x1b"),
         '\x07' => output.push_str(r"\x07"),
-        ch if ch.is_control() && !(multiline && ch == '\n') => output.push(' '),
+        ch if ch.is_control() && ch != '\n' => output.push(' '),
         ch => output.push(ch),
     }
 }

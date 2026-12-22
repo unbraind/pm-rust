@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-22T12:04:41.895Z"
-updated_at: "2026-12-22T16:09:15.499Z"
+updated_at: "2026-12-22T16:39:37.598Z"
 closed_at: "2026-12-22T13:53:35.478Z"
 completed_at: "2026-12-22T13:53:35.478Z"
 author: pi-glm
@@ -15,7 +15,7 @@ acceptance_criteria: "Every oracle pin names the same published version and carg
 resolution: "Oracle pins moved to pm-cli 2026.12.20 and native close receipts, continuation pages, output-limit recovery and extension version checks aligned with it."
 expected_result: Every oracle pin names the same version and the parity tests pass.
 actual_result: The complete parity run gave 272 passes and 25 failures; all 25 passed in targeted reruns after the fixes. The complete run was not repeated locally and is left to the pull request checks. fmt and clippy pass.
-comments[34]{created_at,author,text}:
+comments[35]{created_at,author,text}:
   "2026-12-22T12:04:49.509Z",pi-glm,"Read ops/agent-queue/_rules-2026-10-13.md and the 2026.12.5 refresh (#250, d2beaa6). npm view @unbrained/pm-cli version reports 2026.12.20 (published 2026-12-20T17:32Z, more than one day old); 2026.12.15 from Dependabot #298 is older. Target: 2026.12.20. Main pins tests/oracle, tests/bench-oracle and the crash harness to 2026.12.5; COMPATIBLE_PM_VERSION is src/lib.rs:78."
   "2026-12-22T12:06:36.214Z",pi-glm,"Read the published release notes 2026.12.6 through 2026.12.20. Candidates for the native slice: GH-1824 offline update evidence, GH-1838/1850/1853 close and create recovery guidance, GH-1851 close of a foreign claim, GH-1855 flag-typo recovery bundle, GH-1854 context has_more, GH-1847 credential redaction, GH-1827..1829 SDK transaction dispositions. Re-pinned both package manifests and lockfiles (npm install --package-lock-only, zero vulnerabilities), src/lib.rs, extension_health.rs doc, crash-harness.mts, README, COMPATIBILITY.md and NATIVE_HOT_PATHS.md to 2026.12.20. Now running the parity suites."
   "2026-12-22T12:38:34.282Z",pi-glm,"Close parity against 2026.12.20: a close that clears another principal's claim now emits claim_released and released_claim, including with --force; strict ownership still refuses unless --force. An already-terminal close refusal appends --expect-hash of the observed item revision to the evidence update. close_differential: 11 passed. Unit tests close_reports_foreign_claims_and_binds_terminal_retries and closure_ownership_and_predecessor_storage passed."
@@ -50,6 +50,7 @@ comments[34]{created_at,author,text}:
   "2026-12-22T15:51:16.654Z",codex-sol,"Round 3 now separates attempted-command records from executable advice. The reported context control-whitespace failure reproduced against the required published CLI, then passed with the record renderer. The matrix exercised human and JSON requests for all seven refusal classes, including ambiguous delimited close evidence, on ordinary, newline and non-UTF-8 tracker paths."
   "2026-12-22T15:58:58.189Z",codex-sol,"The complete cli_dispatch file passed through the linked PM test (83 cases). Sixteen ordinary-path stderr, stdout and status comparisons against 148a832 passed on shared fixtures, including both delimited-close encodings. Changelog check passed. The full published-CLI orientation run is still in progress. Follow-up focused checks also exercise manual recovery for scoped partial-step commands and the revision guard in repeat-close advice."
   "2026-12-22T16:09:15.499Z",codex-sol,"Round 3 verification: formatting, all-targets Clippy with warnings denied, changelog, and the final full cli_dispatch run passed. The linked cli_dispatch run also passed. Final focused results were 129 library tests, 28 binary tests, 20 dispatch tests and the published control-whitespace oracle test. The complete orientation_differential file ran with the pinned CLI required: 58 passed and one harness self-spawn returned ENOENT after Cargo replaced its running test executable during a later build. The sole failed harness test passed on an isolated rerun. Sixteen ordinary-path comparisons against 148a832 passed on the final binary. The existing conditional wording for ordinary delimited close retains the published bytes and its available update command. PR #301 remains open for review and CI."
+  "2026-12-22T16:39:37.597Z",claude-orchestrator,"Orchestrator review of round 3: the attempted command folded line breaks and one unit test still expected tabs in a tracker path. The published CLI keeps line breaks and cleans the other controls, for values and for tracker paths. Native now renders the attempt in that form without a separate quoting mode. context_control_whitespace_matches_current_oracle compares both cases with the published CLI in text and JSON. Complete runs: 671 library, 83 binary and 83 dispatch tests pass; orientation_differential 58 of 59 pass, and the remaining test, whose new case had the wrong argument order, passes after the correction."
 files[38]{path,scope}:
   docs/COMPATIBILITY.md,project
   docs/NATIVE_HOT_PATHS.md,project

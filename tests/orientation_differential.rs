@@ -3590,12 +3590,33 @@ fn context_control_whitespace_matches_current_oracle() -> TestResult {
         ("--activity-limit", "\u{feff}1", 0),
         ("--activity-limit", "\u{0085}1", 2),
         ("--section", "\u{0085}activity", 2),
+        ("--activity-limit", "one\ttwo\r\nthree\nfour", 2),
     ] {
         for encoding in [&[][..], &["--json"]] {
             let mut args = vec!["context", flag, value];
             args.extend(encoding);
             let expected = oracle(&driver, root.path(), &args)?;
             assert_eq!(expected.status.code(), Some(code));
+            compare(&expected, &native(root.path(), &args)?, &args);
+        }
+    }
+    // Windows file names cannot hold these characters.
+    if cfg!(unix) {
+        let tracker = "tracker\twith\r\ncharacters";
+        assert!(
+            oracle(
+                &driver,
+                root.path(),
+                &["--pm-path", tracker, "init", "sample-", "--defaults"]
+            )?
+            .status
+            .success()
+        );
+        for encoding in [&[][..], &["--json"]] {
+            let mut args = vec!["--pm-path", tracker, "context", "--activity-limit", "x"];
+            args.extend(encoding);
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert_eq!(expected.status.code(), Some(2));
             compare(&expected, &native(root.path(), &args)?, &args);
         }
     }
