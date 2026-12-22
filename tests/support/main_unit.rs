@@ -1084,17 +1084,64 @@ fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
         let receipt = super::complete_scoped_refusal(&normal, &args, Some(scope));
         assert_eq!(receipt["code"], "linked_artifact_note_conflict");
         if scope == malformed {
-            assert!(receipt.get("recovery").is_none());
             assert_eq!(
-                receipt["next_steps"],
-                serde_json::json!([
-                    "Repeat files on the same tracker from the original directory with the original --add inputs and choose --note-conflict append or replace (the tracker path cannot be encoded as UTF-8 retry arguments)."
-                ])
+                receipt["recovery"],
+                serde_json::json!({"provided_fields":["--json"]})
             );
+            assert_eq!(receipt["next_steps"], serde_json::json!(["normal repair"]));
         } else {
             assert_eq!(receipt, normal);
         }
     }
+}
+
+/// Scope loss filters nested commands while retaining new facts and plain instructions.
+#[test]
+fn unscoped_recovery_preserves_facts_and_manual_steps() {
+    let mut payload = serde_json::json!({
+        "recovery": {
+            "attempted_command": "pm update item-a",
+            "normalized_args": ["update", "item-a"],
+            "provided_fields": ["--token-budget"],
+            "new_evidence": {"command": "external inspection", "argv": ["inspection"],
+                "summary": "pm records this fact in the workspace.",
+                "rows": [null, 4, {"future_flag": false}]},
+            "fallback_candidates": [{"command": "pm-rust deps item-a", "reason": "Inspect counts."}],
+        },
+        "examples": ["pm get item-a", "An item ID such as item-a"],
+        "next_steps": ["Run \"pm history item-a\" to inspect the write.", "Run recovery.suggested_retry when available.", "Run pm next for a different item.", "Keep the original flags."],
+    });
+    super::remove_unscoped_recovery(&mut payload);
+    assert_eq!(
+        payload,
+        serde_json::json!({
+            "recovery": {
+                "provided_fields": ["--token-budget"],
+                "new_evidence": {"summary": "pm records this fact in the workspace.",
+                    "rows": [null, 4, {"future_flag": false}]},
+                "fallback_candidates": [{"reason": "Inspect counts."}],
+            },
+            "examples": ["An item ID such as item-a"],
+            "next_steps": ["Keep the original flags."],
+        })
+    );
+}
+
+/// A generic close refusal may still carry evidence that only a later step failed.
+#[test]
+fn unscoped_partial_close_fallback_respects_completed_work() {
+    let source = serde_json::json!({
+        "code": "command_failed", "exit_code": 4,
+        "why": "close completed for item-a before the following step failed. No rollback was performed.",
+        "next_steps": ["pm get item-a"],
+    });
+    let args = ["close", "item-a", "--release-assignment"].map(str::to_owned);
+    let mut payload = source.clone();
+    super::remove_unscoped_recovery(&mut payload);
+    assert_eq!(
+        super::manual_unscoped_recovery(&payload, &source, &args),
+        "Inspect the persisted state on the same tracker before retrying only the failed step with its original flags."
+    );
 }
 
 /// A non-UTF-8 argument is published lossily inside the normal cursor refusal.

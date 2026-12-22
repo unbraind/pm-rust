@@ -1716,13 +1716,20 @@ fn complete_scoped_refusal(
         bind_recovery_examples(&mut payload);
     }
     if payload["code"] == "item_revision_conflict" {
-        refusal::revision_guidance(
-            &mut payload,
-            (!scope_lost).then_some(invocation_scope(raw)).as_deref(),
-            json_requested(raw),
-        );
+        if !scope_lost {
+            refusal::revision_guidance(
+                &mut payload,
+                Some(&invocation_scope(raw)),
+                json_requested(raw),
+            );
+        } else if !has_manual_recovery_step(&payload) {
+            refusal::revision_guidance(&mut payload, None, json_requested(raw));
+        }
     }
-    if payload["code"] == "release_claim_ended_by_close" && payload["next_steps"].get(1).is_some() {
+    if !scope_lost
+        && payload["code"] == "release_claim_ended_by_close"
+        && payload["next_steps"].get(1).is_some()
+    {
         // The pause ownership refusal supplies its storage ID together with
         // the holder and takeover guidance.
         let id = payload["item_id"].as_str().unwrap_or_default();
@@ -1742,7 +1749,7 @@ fn complete_scoped_refusal(
                 args.extend(["--author".to_owned(), author.to_owned()]);
             }
         }
-        let command = (!scope_lost && !refusal::invocation_carries_credentials(&args))
+        let command = (!refusal::invocation_carries_credentials(&args))
             .then(|| render_recovery(&args))
             .flatten();
         payload["next_steps"][1] = command.map_or_else(
@@ -1753,7 +1760,22 @@ fn complete_scoped_refusal(
         );
     }
     refusal::redact(&mut payload, raw);
-    complete_withheld_recovery(&mut payload, source, raw, scope_lost);
+    if scope_lost {
+        if !has_manual_recovery_step(&payload) {
+            let step = manual_unscoped_recovery(&payload, source, raw);
+            let step = serde_json::json!(format!(
+                "{} (the tracker path cannot be encoded as UTF-8 retry arguments).",
+                step.trim_end_matches('.')
+            ));
+            if let Some(steps) = payload["next_steps"].as_array_mut() {
+                steps.push(step);
+            } else {
+                payload["next_steps"] = serde_json::json!([step]);
+            }
+        }
+    } else {
+        complete_withheld_recovery(&mut payload, source, raw);
+    }
     if payload["title"]
         .as_str()
         .is_some_and(|title| title.chars().count() > 120)
@@ -1779,7 +1801,6 @@ fn complete_withheld_recovery(
     payload: &mut serde_json::Value,
     source: &serde_json::Value,
     raw: &[String],
-    scope_lost: bool,
 ) {
     let invocation = Invocation::parse(raw);
     let command = invocation.command.map(|index| raw[index].as_str());
@@ -1802,13 +1823,6 @@ fn complete_withheld_recovery(
             (has_retry || !text.contains("recovery.suggested_retry"))
                 && (has_update || !text.contains("recovery.next_best_command"))
         });
-    } else if scope_lost
-        && !matches!(
-            code,
-            "item_revision_conflict" | "release_claim_ended_by_close"
-        )
-    {
-        steps.clear();
     }
 
     let advice = if (close_fallback
@@ -1818,16 +1832,15 @@ fn complete_withheld_recovery(
         && recovery["suggested_retry_args"].is_array()
     {
         Some(EXACT_RETRY_STEP.to_owned())
-    } else if (close_fallback || repeat_close && (scope_lost || retry_withheld)) && !has_retry {
+    } else if (close_fallback || repeat_close && retry_withheld) && !has_retry {
         Some(manual_close_recovery(recovery, strict_close))
     } else if matches!(
         code,
         "duplicate_target_missing" | "duplicate_target_is_duplicate"
-    ) && (scope_lost || payload["examples"].as_array().is_some_and(Vec::is_empty))
+    ) && payload["examples"].as_array().is_some_and(Vec::is_empty)
     {
         Some("Locate the canonical item on the same tracker, then repeat close with --duplicate-of set to its ID.".to_owned())
-    } else if scope_lost && steps.is_empty()
-        || code == "lock_conflict" && retry_withheld
+    } else if code == "lock_conflict" && retry_withheld
         || code == "linked_artifact_note_conflict"
             && steps.iter().all(|step| step == refusal::RESTORE)
     {
@@ -1839,16 +1852,47 @@ fn complete_withheld_recovery(
     if let Some(advice) = advice {
         steps.insert(0, advice.into());
     }
-    if scope_lost && let Some(step @ serde_json::Value::String(_)) = steps.first_mut() {
-        let text = step.as_str().unwrap_or_default();
-        *step = format!(
-            "{} (the tracker path cannot be encoded as UTF-8 retry arguments).",
-            text.trim_end_matches('.')
-        )
-        .into();
-    }
-    if close_fallback || scope_lost || !steps.is_empty() {
+    if close_fallback || !steps.is_empty() {
         payload["next_steps"] = steps.into();
+    }
+}
+
+/// An empty line or a credential advisory alone cannot address a refusal.
+fn has_manual_recovery_step(payload: &serde_json::Value) -> bool {
+    payload["next_steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .any(|step| !step.trim().is_empty() && step != refusal::RESTORE)
+}
+
+/// Supplies manual guidance only after the producer's steps have been exhausted.
+fn manual_unscoped_recovery(
+    payload: &serde_json::Value,
+    source: &serde_json::Value,
+    raw: &[String],
+) -> String {
+    let invocation = Invocation::parse(raw);
+    let command = invocation.command.map(|index| raw[index].as_str());
+    let recovery = &payload["recovery"];
+    if completed_recovery_step(source).is_some() || no_rollback(source) {
+        return manual_recovery(source, raw, &invocation);
+    }
+    if let Some(bounds) = recovery["token_budget"].as_object() {
+        return bounds.get("feasible_tokens").and_then(serde_json::Value::as_u64).map_or_else(
+            || "Run deps with --format tree and --summary on the same tracker to inspect the relationship counts.".to_owned(),
+            |budget| format!("Repeat the deps context query on the same tracker with --token-budget {budget}."),
+        );
+    }
+    if terminal_close_refusal(payload, command) {
+        return manual_close_recovery(recovery, false);
+    }
+    match payload["code"].as_str() {
+        Some("close_validation_missing_fields") => manual_close_recovery(recovery, true),
+        Some("duplicate_target_missing" | "duplicate_target_is_duplicate") =>
+            "Locate the canonical item on the same tracker, then repeat close with --duplicate-of set to its ID.".to_owned(),
+        _ => manual_recovery(source, raw, &invocation),
     }
 }
 
@@ -1874,6 +1918,22 @@ fn manual_close_recovery(recovery: &serde_json::Value, strict: bool) -> String {
     }
 }
 
+/// Reads completion from both the structured receipt and the partial-failure explanation.
+fn completed_recovery_step(source: &serde_json::Value) -> Option<&str> {
+    source["recovery"]["completed_step"].as_str().or_else(|| {
+        source["why"]
+            .as_str()?
+            .split_once(" completed for ")
+            .map(|(step, _)| step)
+    })
+}
+
+fn no_rollback(source: &serde_json::Value) -> bool {
+    source["why"]
+        .as_str()
+        .is_some_and(|why| why.contains("No rollback was performed."))
+}
+
 /// Keeps instructions tied to the actual operation and any completed mutation.
 fn manual_recovery(
     source: &serde_json::Value,
@@ -1883,6 +1943,7 @@ fn manual_recovery(
     let command = invocation
         .command
         .map_or("the original operation", |index| raw[index].as_str());
+    let completed = completed_recovery_step(source);
     match source["code"].as_str() {
         Some("linked_artifact_note_conflict") => {
             let operation = invocation.command
@@ -1890,17 +1951,19 @@ fn manual_recovery(
                 .map_or("files", String::as_str);
             refusal::note_conflict_repair(operation)
         }
-        Some("lock_conflict") if source["examples"][0] == "pm release --help" => {
+        Some("lock_conflict") if matches!(completed, Some("close" | "update")) => {
             "Wait for lock release, verify current ownership, then retry release with the original identity and applicable flags on the same tracker if the original assignment still holds.".to_owned()
         }
-        Some("lock_conflict") if source["recovery"]["completed_step"] == "claim" => {
+        Some("lock_conflict") if completed == Some("claim") => {
             "Wait for lock release, verify the original claim still holds, then finish the status transition with update --status on the same tracker.".to_owned()
         }
+        _ if completed.is_some() || no_rollback(source) =>
+            "Inspect the persisted state on the same tracker before retrying only the failed step with its original flags.".to_owned(),
         Some("lock_conflict") => format!(
             "Wait for lock release, then repeat {} on the same tracker.",
             recovery_operation(raw, invocation)
         ),
-        _ => format!("Repeat {command} with the original flags on the same tracker after resolving the refusal."),
+        _ => format!("Resolve the refusal on the same tracker before retrying {command} with corrected inputs."),
     }
 }
 
@@ -2112,24 +2175,83 @@ fn write_command_refusal_to(
     }
 }
 
-/// Keep outcome and timing metadata when the tracker cannot be encoded as argv.
-fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
-    if let Some(fields) = payload.as_object_mut() {
-        fields.shift_remove("examples");
-        if let Some(recovery) = fields
-            .get_mut("recovery")
-            .and_then(serde_json::Value::as_object_mut)
+/// Detects invocations in advice, including embedded commands and links to command fields.
+fn contains_recovery_command(text: &str) -> bool {
+    static CLI: std::sync::OnceLock<clap::Command> = std::sync::OnceLock::new();
+    if matches!(text.trim(), "pm" | "pm-rust") {
+        return true;
+    }
+    let mut words = text
+        .split(|ch: char| ch.is_whitespace() || "\"'`([{,:".contains(ch))
+        .filter(|word| !word.is_empty())
+        .peekable();
+    while let Some(word) = words.next() {
+        if matches!(word, "pm" | "pm-rust")
+            && words.peek().is_some_and(|verb| {
+                let cli = CLI.get_or_init(<Cli as clap::CommandFactory>::command);
+                verb.starts_with('-')
+                    || matches!(
+                        *verb,
+                        "<command>"
+                            | "config"
+                            | "contracts"
+                            | "gc"
+                            | "health"
+                            | "history-repair"
+                            | "item"
+                            | "next"
+                            | "restore"
+                            | "search/list"
+                    )
+                    || cli.find_subcommand(verb).is_some()
+            })
         {
-            recovery.retain(|key, _| {
-                matches!(
-                    key.as_str(),
-                    "completed_step" | "retry_after_ms" | "missing"
-                )
-            });
-            if recovery.is_empty() {
-                fields.shift_remove("recovery");
+            return true;
+        }
+        if let Some(field) = word.strip_prefix("recovery.") {
+            let field = field.trim_end_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_');
+            if field == "suggested_retry" || field.ends_with("_command") || field.ends_with("_args")
+            {
+                return true;
             }
         }
+    }
+    false
+}
+
+/// Drops replay values recursively while keeping independent facts and their original order.
+fn retain_unscoped_value(key: &str, value: &mut serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => {
+            !(key == "command"
+                || key.ends_with("_command")
+                || key == "suggested_retry"
+                || contains_recovery_command(text))
+        }
+        serde_json::Value::Array(values) => {
+            if key == "argv" || key.ends_with("_args") {
+                return false;
+            }
+            let was_empty = values.is_empty();
+            values.retain_mut(|value| retain_unscoped_value("", value));
+            was_empty || !values.is_empty()
+        }
+        serde_json::Value::Object(fields) => {
+            let was_empty = fields.is_empty();
+            fields.retain(|key, value| retain_unscoped_value(key, value));
+            was_empty || !fields.is_empty()
+        }
+        _ => true,
+    }
+}
+
+/// Removes scoped commands and argv without losing the producer's facts or manual steps.
+fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
+    if let Some(fields) = payload.as_object_mut() {
+        fields.retain(|key, value| {
+            !matches!(key.as_str(), "recovery" | "examples" | "next_steps")
+                || retain_unscoped_value(key, value)
+        });
     }
 }
 
@@ -3513,27 +3635,28 @@ fn append_budget_recovery(parts: &mut Vec<String>, recovery: &serde_json::Value)
         .as_u64()
         .map_or_else(|| "not established".to_owned(), |value| value.to_string());
     parts.push(format!("\nRecovery bundle:\n  requested_token_budget: {}\n  feasible_token_budget: {feasible}\n  minimum_token_budget: {minimum}", bounds["requested_tokens"]));
-    parts.push(format!(
-        "  suggested_retry: {}",
-        recovery["suggested_retry"].as_str().unwrap_or_default()
-    ));
-    parts.push("  suggested_flags: --token-budget".to_owned());
-    parts.push(format!(
-        "  next_best_command: {}",
-        recovery["next_best_command"].as_str().unwrap_or_default()
-    ));
-    parts.push("  fallback_candidates:".to_owned());
-    for candidate in recovery["fallback_candidates"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    // The representable-scope renderer keeps the published empty shell field
+    // when an exact retry argv survives. A scope loss removes both.
+    if recovery["suggested_retry_args"].is_array() || recovery["suggested_retry"].is_string() {
         parts.push(format!(
-            "    - {}: {} ({})",
-            candidate["source"].as_str().unwrap_or_default(),
-            candidate["command"].as_str().unwrap_or_default(),
-            candidate["reason"].as_str().unwrap_or_default()
+            "  suggested_retry: {}",
+            recovery["suggested_retry"].as_str().unwrap_or_default()
         ));
+    }
+    parts.push("  suggested_flags: --token-budget".to_owned());
+    if let Some(command) = recovery["next_best_command"].as_str() {
+        parts.push(format!("  next_best_command: {command}"));
+    }
+    if let Some(candidates) = recovery["fallback_candidates"].as_array() {
+        parts.push("  fallback_candidates:".to_owned());
+        for candidate in candidates {
+            let source = candidate["source"].as_str().unwrap_or_default();
+            let reason = candidate["reason"].as_str().unwrap_or_default();
+            parts.push(candidate["command"].as_str().map_or_else(
+                || format!("    - {source} ({reason})"),
+                |command| format!("    - {source}: {command} ({reason})"),
+            ));
+        }
     }
 }
 

@@ -598,10 +598,6 @@ fn close_dispatch_closes_once_and_refuses_repeats() -> Result<(), Box<dyn std::e
 )]
 fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    use rustix::fs::Mode;
-    use std::io::Write as _;
-    use std::process::Stdio;
-
     let caller = workspace()?;
     let selected = workspace()?;
     seed_item(&caller)?;
@@ -610,14 +606,8 @@ fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
     let scope = root.to_str().ok_or("selected tracker path")?;
     let item = root.join("tasks/sample-cli.toon");
     let history = root.join("history/sample-cli.jsonl");
-    let resumed = serde_json::json!({
-        "version":1, "id":"sample-cli", "item_type":"Task",
-        "item_bytes":fs::read_to_string(&item)?, "history_bytes":fs::read_to_string(&history)?,
-    });
-    // Close reads this already-committed create journal under the item lock.
-    let journal = root.join("runtime/transactions/create-sample-cli.json");
-    rustix::fs::mkfifoat(rustix::fs::CWD, &journal, Mode::RUSR | Mode::WUSR)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
         .current_dir(caller.path())
         .env("PM_LOCK_WAIT_MS", "0")
         .args([
@@ -629,36 +619,8 @@ fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
             "--author=cli-agent",
             "--release-assignment",
             "--json",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let interposed = (|| -> Result<fs::File, Box<dyn std::error::Error>> {
-        let mut journal_writer = wait_for_fifo_reader(&mut child, &journal)?;
-        // Pause release when its resolved identity reads session attribution,
-        // after close has published and dropped its gate.
-        let session = root.join("runtime/session.json");
-        rustix::fs::mkfifoat(rustix::fs::CWD, &session, Mode::RUSR | Mode::WUSR)?;
-        journal_writer.write_all(resumed.to_string().as_bytes())?;
-        drop(journal_writer);
-        let mut attribution = wait_for_fifo_reader(&mut child, &session)?;
-        if !fs::read_to_string(&item)?.contains("status: closed") {
-            return Err("release reached session attribution before close committed".into());
-        }
-        let gate = fs::File::options()
-            .read(true)
-            .write(true)
-            .open(root.join("locks/sample-cli.lock.gate-lease"))?;
-        gate.try_lock()?;
-        attribution.write_all(b"{}")?;
-        Ok(gate)
-    })();
-    if interposed.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    let _gate = interposed?;
-    let output = wait_for_child_output(child, "close with contended release")?;
+        ]);
+    let output = interpose_close_release(&mut command, &root, false)?;
     assert_eq!(
         output.status.code(),
         Some(4),
@@ -726,6 +688,65 @@ fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
         }
     }
     Ok(())
+}
+
+/// Pauses close at recovery, then interposes a lock after close commits.
+#[cfg(target_os = "linux")]
+fn interpose_close_release(
+    command: &mut Command,
+    root: &std::path::Path,
+    stale: bool,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    use rustix::fs::Mode;
+    use std::{io::Write as _, process::Stdio};
+    let item = root.join("tasks/sample-cli.toon");
+    let history = root.join("history/sample-cli.jsonl");
+    let resumed = serde_json::json!({
+        "version":1, "id":"sample-cli", "item_type":"Task",
+        "item_bytes":fs::read_to_string(&item)?, "history_bytes":fs::read_to_string(&history)?,
+    });
+    // Close reads this already-committed create journal under the item lock.
+    let journal = root.join("runtime/transactions/create-sample-cli.json");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &journal, Mode::RUSR | Mode::WUSR)?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let interposed = (|| -> Result<Option<fs::File>, Box<dyn std::error::Error>> {
+        let mut journal_writer = wait_for_fifo_reader(&mut child, &journal)?;
+        // Pause release when its resolved identity reads session attribution,
+        // after close has published and dropped its gate.
+        let session = root.join("runtime/session.json");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &session, Mode::RUSR | Mode::WUSR)?;
+        journal_writer.write_all(resumed.to_string().as_bytes())?;
+        drop(journal_writer);
+        let mut attribution = wait_for_fifo_reader(&mut child, &session)?;
+        if !fs::read_to_string(&item)?.contains("status: closed") {
+            return Err("release reached session attribution before close committed".into());
+        }
+        let gate = if stale {
+            fs::write(
+                root.join("locks/sample-cli.lock"),
+                r#"{"created_at":"2000-01-01T00:00:00Z","ttl_seconds":1,"id":"sample-cli","pid":0,"owner":"fixture"}"#,
+            )?;
+            None
+        } else {
+            let gate = fs::File::options()
+                .read(true)
+                .write(true)
+                .open(root.join("locks/sample-cli.lock.gate-lease"))?;
+            gate.try_lock()?;
+            Some(gate)
+        };
+        attribution.write_all(b"{}")?;
+        Ok(gate)
+    })();
+    if interposed.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _gate = interposed?;
+    wait_for_child_output(child, "close with contended release")
 }
 
 /// Bounded writer acquisition for a known child filesystem read.
@@ -930,9 +951,6 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
 #[test]
 fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    use rustix::fs::{CWD, Mode, mkfifoat};
-    use std::{io::Write as _, process::Stdio};
-
     let caller = workspace()?;
     let tracker = workspace()?;
     seed_item(&tracker)?;
@@ -942,6 +960,46 @@ fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn 
     )?;
     let root = tracker.path().join(".agents/pm");
     let scope = root.to_str().ok_or("selected tracker path")?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
+        .current_dir(caller.path())
+        .env("PM_LOCK_WAIT_MS", "0")
+        .args([
+            "--pm-path",
+            scope,
+            "start-task",
+            "sample-cli",
+            "--force",
+            "--author=cli-agent",
+            "--json",
+        ]);
+    let output = interpose_claim_status(&mut command, &root)?;
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(receipt["code"], "lock_conflict");
+    assert_eq!(receipt["recovery"]["completed_step"], "claim");
+    assert_partial_inspection_scope(&receipt, scope)?;
+    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
+    assert!(receipt["recovery"].get("suggested_retry").is_none());
+    let stored = fs::read_to_string(root.join("tasks/sample-cli.toon"))?;
+    assert!(stored.contains("status: open") && stored.contains("assignee: cli-agent"));
+    Ok(())
+}
+
+/// Interposes a gate after the forced claim and before its status update.
+#[cfg(target_os = "linux")]
+fn interpose_claim_status(
+    command: &mut Command,
+    root: &std::path::Path,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{io::Write as _, process::Stdio};
     let first = root.join("runtime/session.json");
     let second = root.join("runtime/start-session.json");
     fs::remove_file(&first)?;
@@ -954,18 +1012,7 @@ fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn 
         .write(true)
         .open(root.join("locks/session-state.lock.gate-lease"))?;
     session_gate.try_lock()?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
-        .current_dir(caller.path())
-        .env("PM_LOCK_WAIT_MS", "0")
-        .args([
-            "--pm-path",
-            scope,
-            "start-task",
-            "sample-cli",
-            "--force",
-            "--author=cli-agent",
-            "--json",
-        ])
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -988,23 +1035,7 @@ fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn 
         let _ = child.wait();
     }
     let _item_gate = interposed?;
-    let output = wait_for_child_output(child, "start with contended status update")?;
-    assert_eq!(
-        output.status.code(),
-        Some(4),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.stdout.is_empty());
-    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(receipt["code"], "lock_conflict");
-    assert_eq!(receipt["recovery"]["completed_step"], "claim");
-    assert_partial_inspection_scope(&receipt, scope)?;
-    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
-    assert!(receipt["recovery"].get("suggested_retry").is_none());
-    let stored = fs::read_to_string(root.join("tasks/sample-cli.toon"))?;
-    assert!(stored.contains("status: open") && stored.contains("assignee: cli-agent"));
-    Ok(())
+    wait_for_child_output(child, "start with contended status update")
 }
 
 /// A future release timestamp refuses before close changes the item or its history.
@@ -1089,11 +1120,11 @@ fn non_utf8_workspace_argument_refuses_a_bad_cursor_without_panic()
     assert_eq!(payload["code"], "invalid_query_cursor");
     assert_eq!(payload["exit_code"], 2);
     assert_eq!(payload["refusal"]["exit_code"], 2);
-    assert!(payload.get("recovery").is_none());
-    assert!(
-        payload["next_steps"][0]
-            .as_str()
-            .is_some_and(|step| step.contains("the same tracker"))
+    assert!(payload["recovery"].get("attempted_command").is_none());
+    assert!(payload["recovery"].get("normalized_args").is_none());
+    assert_eq!(
+        payload["next_steps"],
+        serde_json::json!(["Repeat the original query without --after to obtain a fresh cursor."])
     );
     Ok(())
 }
@@ -3012,11 +3043,15 @@ fn note_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dyn st
         assert_eq!(output.status.code(), Some(4));
         let error: serde_json::Value = serde_json::from_slice(&output.stderr)?;
         assert_eq!(error["code"], "linked_artifact_note_conflict");
-        assert!(error.get("recovery").is_none(), "{error}");
+        assert!(
+            error["recovery"].get("attempted_command").is_none(),
+            "{error}"
+        );
+        assert!(error["recovery"].get("suggested_retry_args").is_none());
         assert!(
             error["next_steps"][0]
                 .as_str()
-                .is_some_and(|step| step.contains("UTF-8"))
+                .is_some_and(|step| step.contains("the same tracker"))
         );
         assert_eq!(
             error["next_steps"]
@@ -4403,13 +4438,15 @@ fn revision_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dy
         assert_eq!(output.status.code(), Some(4));
         let text = String::from_utf8(output.stderr)?;
         assert!(!text.contains('\u{fffd}'), "{text}");
-        assert!(text.contains("UTF-8"), "{text}");
+        assert!(text.contains("--fields item_hash"), "{text}");
         assert!(!text.contains("pm get") && !text.contains("pm history"));
         if json {
             let receipt: serde_json::Value = serde_json::from_str(&text)?;
             assert_eq!(receipt["code"], "item_revision_conflict");
             assert!(receipt["current_revision"].is_string());
-            assert!(receipt.get("recovery").is_none());
+            assert_eq!(receipt["recovery"]["provided_fields"][0], "--title");
+            assert!(receipt["recovery"].get("attempted_command").is_none());
+            assert!(receipt["recovery"].get("normalized_args").is_none());
         }
     }
     Ok(())
@@ -4716,6 +4753,54 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
         manual: &["update", "--title"],
         has_retry: true,
     },
+    WithheldRecoveryCase {
+        name: "token budget",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--token-budget",
+            "100",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "rejected cursor",
+        code: "invalid_query_cursor",
+        exit: 2,
+        args: &["list", "--after", "invalid-cursor"],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
+        name: "close committed before stale release lock",
+        code: "stale_lock_requires_override",
+        exit: 4,
+        args: &[
+            "close",
+            "sample-cli",
+            "Done",
+            "--validate-close",
+            "off",
+            "--release-assignment",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
+        name: "claim committed before status lock",
+        code: "lock_conflict",
+        exit: 4,
+        args: &["start-task", "sample-cli", "--force"],
+        manual: &[],
+        has_retry: false,
+    },
 ];
 
 fn check_withheld_recovery(
@@ -4728,8 +4813,11 @@ fn check_withheld_recovery(
     if output.status.code() != Some(case.exit) || !output.stdout.is_empty() {
         return Err(format!("unexpected status {}: {text}", output.status).into());
     }
-    let structured =
-        json || case.code == "lock_conflict" || case.code == "duplicate_target_missing";
+    let structured = json
+        || matches!(
+            case.name,
+            "lock conflict" | "duplicate target" | "close committed before stale release lock"
+        );
     let receipt: serde_json::Value = if structured {
         serde_json::from_str(&text)?
     } else {
@@ -4780,6 +4868,18 @@ fn check_withheld_recovery(
             return Err(format!("dangling {reference}: {text}").into());
         }
     }
+    if scope.to_str().is_none()
+        && (case.manual.is_empty()
+            || matches!(
+                case.code,
+                "close_validation_missing_fields" | "release_claim_ended_by_close"
+            ))
+    {
+        return check_unscoped_facts(case, &receipt, &steps, &text);
+    }
+    if case.manual.is_empty() {
+        return Ok(());
+    }
     if case.has_retry
         && let Some(scope) = scope.to_str()
     {
@@ -4797,6 +4897,70 @@ fn check_withheld_recovery(
         step.contains("the same tracker") && case.manual.iter().all(|word| step.contains(word))
     }) {
         return Err(format!("missing manual repair: {text}").into());
+    }
+    Ok(())
+}
+
+fn check_unscoped_facts(
+    case: &WithheldRecoveryCase,
+    receipt: &serde_json::Value,
+    steps: &str,
+    text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let recovery = &receipt["recovery"];
+    let keeps_evidence = match case.name {
+        "close evidence" | "delimited close evidence" => {
+            steps.trim_start_matches("  - ")
+                == "Use --validate-close warn only when governance permits an evidenced exception."
+                && case.manual.iter().all(|word| text.contains(word))
+        }
+        "release after close" => {
+            steps.trim_start_matches("  - ") == "Ask other-agent to release or hand off sample-cli."
+        }
+        "token budget" if receipt.is_null() => {
+            text.contains("requested_token_budget: 100")
+                && text.contains("feasible_token_budget:")
+                && text.contains(
+                    "relationship_summary (Inspect bounded counts separately from context rows.)",
+                )
+                && steps.contains("--token-budget")
+                && !text.contains("suggested_retry:")
+                && !text.contains("next_best_command:")
+        }
+        "token budget" => {
+            recovery["token_budget"]["requested_tokens"] == 100
+                && recovery["token_budget"]["feasible_tokens"].is_u64()
+                && recovery["fallback_candidates"][0]["source"] == "relationship_summary"
+                && recovery["fallback_candidates"][0]["reason"].is_string()
+                && recovery["fallback_candidates"][0].get("command").is_none()
+        }
+        "rejected cursor" => steps.lines().any(|step| {
+            step.trim_start_matches("  - ")
+                == "Repeat the original query without --after to obtain a fresh cursor."
+        }),
+        "close committed before stale release lock" => {
+            steps.contains("before retrying only release with the original identity")
+                && !steps.contains("repeat close")
+                && !steps.contains("Repeat close")
+        }
+        "claim committed before status lock" => {
+            steps.lines().any(|step| {
+                step.trim_start_matches("  - ")
+                    == "Inspect the persisted state before retrying the failed step."
+            }) && (receipt.is_null()
+                || recovery["completed_step"] == "claim" && recovery["retry_after_ms"] == 250)
+        }
+        _ => false,
+    };
+    if !keeps_evidence
+        || text.contains("attempted_command:")
+        || text.contains("pm get sample-cli")
+        || recovery.get("suggested_retry").is_some()
+        || recovery.get("suggested_retry_args").is_some()
+        || recovery.get("next_best_command").is_some()
+        || recovery.get("attempted_command").is_some()
+    {
+        return Err(format!("lost producer facts or retained an unsafe command: {text}").into());
     }
     Ok(())
 }
@@ -4844,9 +5008,15 @@ fn run_scoped_refusal(
         }
         _ => {}
     }
+    if case.name == "claim committed before status lock" {
+        expect_ok(
+            &fixture,
+            &["claim", "sample-cli", "--author=previous-holder"],
+        )?;
+    }
     let selected = parent.path().join(scope);
     fs::rename(fixture.keep(), &selected)?;
-    let _gate = if case.code == "lock_conflict" {
+    let _gate = if case.name == "lock conflict" {
         let gate = fs::File::options()
             .read(true)
             .write(true)
@@ -4863,10 +5033,26 @@ fn run_scoped_refusal(
         .env("PM_LOCK_WAIT_MS", "0")
         .arg("--pm-path")
         .arg(scope)
-        .arg(case.args[0])
-        .arg("--author=cli-agent");
+        .arg(case.args[0]);
+    if !matches!(case.args[0], "deps" | "list") {
+        command.arg("--author=cli-agent");
+    }
     if json {
         command.arg("--json");
     }
-    Ok(command.args(&case.args[1..]).output()?)
+    command.args(&case.args[1..]);
+    #[cfg(target_os = "linux")]
+    {
+        let root = selected.join(".agents/pm");
+        match case.name {
+            "close committed before stale release lock" => {
+                return interpose_close_release(&mut command, &root, true);
+            }
+            "claim committed before status lock" => {
+                return interpose_claim_status(&mut command, &root);
+            }
+            _ => {}
+        }
+    }
+    Ok(command.output()?)
 }
