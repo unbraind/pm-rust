@@ -3732,13 +3732,7 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                 &["deps", "sample-cli", "--format", rejected],
                 &["item", "deps", "sample-cli", "--format", rejected],
             ] {
-                for (shell, expected_text) in [
-                    (
-                        "posix",
-                        concat!(r"bad\x1bname\x07with\rcontrols", "\ncontinued"),
-                    ),
-                    ("cmd", r"bad\x1bname\x07with controls continued"),
-                ] {
+                for shell in ["posix", "cmd"] {
                     let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                         .args(&prefix)
                         .env("PM_COMMAND_SHELL", shell)
@@ -3752,7 +3746,13 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                         !diagnostic.contains(['\x1b', '\x07', '\r']),
                         "{diagnostic:?}"
                     );
-                    assert!(diagnostic.contains(expected_text), "{diagnostic:?}");
+                    // No shell text carries this value exactly, so none is offered.
+                    assert!(!diagnostic.contains("attempted_command"), "{diagnostic:?}");
+                    assert!(diagnostic.contains(
+                        "Use --json for the exact arguments in recovery.normalized_args."
+                    ));
+                    let option = invocation[invocation.len() - 2];
+                    assert!(diagnostic.contains(option), "{diagnostic:?}");
                 }
                 let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                     .args(&prefix)
