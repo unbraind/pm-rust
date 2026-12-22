@@ -160,12 +160,17 @@ fn history_filename(id: &str) -> Result<(), PmRustError> {
 
 /// Reads raw JSONL without changing or auto-creating a stream.
 pub(crate) fn records(workspace: &Workspace, id: &str) -> Result<Vec<Value>, PmRustError> {
-    read_records(workspace, id, false)
+    records_at(workspace.pm_root(), id)
+}
+
+/// Reads a named stream directly from the selected tracker root.
+pub(crate) fn records_at(root: &std::path::Path, id: &str) -> Result<Vec<Value>, PmRustError> {
+    read_records(root, id, false)
 }
 
 /// Reads context evidence with the published UTF-8 replacement semantics.
 pub(crate) fn context_records(workspace: &Workspace, id: &str) -> Result<Vec<Value>, PmRustError> {
-    read_records(workspace, id, true)
+    read_records(workspace.pm_root(), id, true)
 }
 
 /// Reads a regular context history stream without blocking on a FIFO.
@@ -194,14 +199,11 @@ fn read_context_history_file(mut file: fs::File) -> std::io::Result<String> {
 }
 
 /// Shares JSONL validation between strict history and lossy context evidence.
-fn read_records(workspace: &Workspace, id: &str, lossy: bool) -> Result<Vec<Value>, PmRustError> {
+fn read_records(root: &std::path::Path, id: &str, lossy: bool) -> Result<Vec<Value>, PmRustError> {
     history_filename(id)?;
     #[cfg(test)]
     crate::orientation_context::tests::HISTORY_READS.with(|count| count.set(count.get() + 1));
-    let path = workspace
-        .pm_root()
-        .join("history")
-        .join(format!("{id}.jsonl"));
+    let path = root.join("history").join(format!("{id}.jsonl"));
     let read = if lossy {
         read_context_history(&path)
     } else {

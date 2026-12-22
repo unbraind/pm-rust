@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-22T12:04:41.895Z"
-updated_at: "2026-12-22T17:10:30.607Z"
+updated_at: "2026-12-22T18:37:10.553Z"
 closed_at: "2026-12-22T13:53:35.478Z"
 completed_at: "2026-12-22T13:53:35.478Z"
 author: pi-glm
@@ -15,7 +15,7 @@ acceptance_criteria: "Every oracle pin names the same published version and carg
 resolution: "Oracle pins moved to pm-cli 2026.12.20 and native close receipts, continuation pages, output-limit recovery and extension version checks aligned with it."
 expected_result: Every oracle pin names the same version and the parity tests pass.
 actual_result: The complete parity run gave 272 passes and 25 failures; all 25 passed in targeted reruns after the fixes. The complete run was not repeated locally and is left to the pull request checks. fmt and clippy pass.
-comments[39]{created_at,author,text}:
+comments[44]{created_at,author,text}:
   "2026-12-22T12:04:49.509Z",pi-glm,"Read ops/agent-queue/_rules-2026-10-13.md and the 2026.12.5 refresh (#250, d2beaa6). npm view @unbrained/pm-cli version reports 2026.12.20 (published 2026-12-20T17:32Z, more than one day old); 2026.12.15 from Dependabot #298 is older. Target: 2026.12.20. Main pins tests/oracle, tests/bench-oracle and the crash harness to 2026.12.5; COMPATIBLE_PM_VERSION is src/lib.rs:78."
   "2026-12-22T12:06:36.214Z",pi-glm,"Read the published release notes 2026.12.6 through 2026.12.20. Candidates for the native slice: GH-1824 offline update evidence, GH-1838/1850/1853 close and create recovery guidance, GH-1851 close of a foreign claim, GH-1855 flag-typo recovery bundle, GH-1854 context has_more, GH-1847 credential redaction, GH-1827..1829 SDK transaction dispositions. Re-pinned both package manifests and lockfiles (npm install --package-lock-only, zero vulnerabilities), src/lib.rs, extension_health.rs doc, crash-harness.mts, README, COMPATIBILITY.md and NATIVE_HOT_PATHS.md to 2026.12.20. Now running the parity suites."
   "2026-12-22T12:38:34.282Z",pi-glm,"Close parity against 2026.12.20: a close that clears another principal's claim now emits claim_released and released_claim, including with --force; strict ownership still refuses unless --force. An already-terminal close refusal appends --expect-hash of the observed item revision to the evidence update. close_differential: 11 passed. Unit tests close_reports_foreign_claims_and_binds_terminal_retries and closure_ownership_and_predecessor_storage passed."
@@ -55,10 +55,18 @@ comments[39]{created_at,author,text}:
   "2026-12-22T16:48:08.439Z",codex-sol,"Tests-only run reproduced all four non-UTF-8 failures in both requested formats. Budget bounds vanished, cursor advice retained the rejected cursor, close advised replay after it committed, and claim replaced the existing persisted-state step."
   "2026-12-22T16:57:12.212Z",codex-sol,"Round 4 producer audit: packet budgets retain bounds, flags, and fallback facts. Cursor reset prose, partial release and status guidance, strict-close warnings, post-close holder handoff, revision reads, linked-note guidance, canonical duplicate selection, item suggestions, identity corrections, option and legal-domain hints, history repair, stale-lease advice, ownership options, and blocker inspection prose survive when they contain no command. Command-only steps from the packet, claim selection, lifecycle, history, search, duplicate lookup, and blocker producers are withheld. A fallback is supplied only when no usable step remains, and completed-work receipts select failed-step recovery. Shared fixtures matched all 48 ordinary and newline stdout, stderr, and status values against d77b983."
   "2026-12-22T17:10:30.606Z",codex-sol,"Round 4 complete. The initial in-checkout scratch run disrupted Git-discovery fixtures. With default scratch, the linked units and dispatch passed, and the exhaustive library run passed all 671 tests. The final binary and dispatch rerun passed all 85 and 83 tests. Formatting, all-targets Clippy with warnings denied, changelog, and the final 48 ordinary and newline comparisons against d77b983 passed. The attempted-command renderer is unchanged. PR #301 remains open."
-files[38]{path,scope}:
+  "2026-12-22T17:13:36.623Z",codex-sol,Round 5 begins on afddfc4. The requested pinned-nightly coverage subset is running in a separate scratch target. I will compare its zero counters against changed lines in origin/main and use the same gap report in Quick CI and release-check.
+  "2026-12-22T17:57:03.468Z",codex-sol,"Round 5 initial coverage subset passed all five targets. The origin/main diff contained 30 uncovered lines, 86 regions, 42 branch spans, and six functions. The repair removes branches for payload shapes the producers always supply and exercises real revision, control-character, budget, legacy ownership, and release-lock cases. The interim rerun through cli_dispatch has no changed-source gaps. Quick and Deep CI use the same gap reporter and still require 100 percent in all four dimensions."
+  "2026-12-22T18:09:36.043Z",codex-sol,"The second complete LLVM report found six changed-source regions after all suites passed. Two were unreachable fallbacks: non-string entries in assembled argv and manual fallback after a partial update whose producer already supplies a usable step. Four reachable regions now register hits in the focused report: guarded update with closed stdout, a missing guarded-update target, and two malformed patch shapes read from imported history. The complete subset is rerunning with these cases."
+  "2026-12-22T18:26:57.066Z",codex-sol,"The final pinned-nightly coverage report has zero uncovered changed-source lines, functions, regions, or branch spans against origin/main. The complete quick subset passed 671 library, 85 binary, 88 dispatch, 14 close differential, and 59 orientation differential tests with the published pm-cli 2026.12.20. The final candidate matched all 48 ordinary and newline comparisons against d77b983. The linked release pipeline command passed all 26 tests and the two required Node profile-union fixtures passed."
+  "2026-12-22T18:37:10.553Z",codex-sol,"Round 5 final verification passed: stable full-depth coverage of all 671 library, 85 binary, 88 dispatch, and 3 CI depth contract tests, plus formatting, all-targets Clippy with warnings denied, and the changelog guard. The separate instrumented target was removed after exporting the coverage evidence. The full remote Quick coverage union and Deep CI remain pending for the local changes to PR #301."
+files[43]{path,scope}:
+  .github/workflows/ci.yml,project
   docs/COMPATIBILITY.md,project
   docs/NATIVE_HOT_PATHS.md,project
+  justfile,project
   README.md,project
+  scripts/coverage-gaps.jq,project
   scripts/crash-harness.mts,project
   src/cli.rs,project
   src/collections.rs,project
@@ -72,6 +80,7 @@ files[38]{path,scope}:
   src/mutation/revision.rs,project
   src/orientation_context.rs,project
   src/orientation_context/extension_health.rs,project
+  src/orientation.rs,project
   src/pagination.rs,project
   src/read_output.rs,project
   src/refusal.rs,project
@@ -85,6 +94,7 @@ files[38]{path,scope}:
   tests/oracle/package.json,project
   tests/orientation_differential.rs,project
   tests/pagination_differential.rs,project
+  tests/release_pipeline_contract.rs,project
   tests/support/collections_unit.rs,project
   tests/support/command_line_unit.rs,project
   tests/support/list_intent_unit.rs,project
@@ -94,7 +104,7 @@ files[38]{path,scope}:
   tests/support/read_output_unit.rs,project
   tests/support/refusal_unit.rs,project
   tests/support/search_unit.rs,project
-tests[27]:
+tests[30]:
   - command: cargo test -j 2 --locked --all-features --lib close_reports_foreign_claims_and_binds_terminal_retries
     scope: project
     provenance:
@@ -304,6 +314,29 @@ tests[27]:
     provenance:
       author: codex-sol
       created_at: "2026-12-22T16:51:12.004Z"
+      source_kind: local_mutation
+      source_ref: fix/oracle-refresh
+  - command: cargo test -j 2 --locked --all-features --test release_pipeline_contract
+    scope: project
+    timeout_seconds: 600
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-22T17:35:15.792Z"
+      source_kind: local_mutation
+      source_ref: fix/oracle-refresh
+  - command: cargo +nightly-2026-08-06 llvm-cov -j 2 --locked --branch --all-features --json --lib --bins --test cli_dispatch --test close_differential --test orientation_differential
+    scope: project
+    timeout_seconds: 3000
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-22T17:35:22.987Z"
+      source_kind: local_mutation
+      source_ref: fix/oracle-refresh
+  - command: PM_TEST_COVERAGE_MERGE=required node --test scripts/crash-coverage-union.test.mts
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-22T18:26:52.450Z"
       source_kind: local_mutation
       source_ref: fix/oracle-refresh
 docs[3]{path,scope,note}:

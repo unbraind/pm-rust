@@ -1127,8 +1127,8 @@ fn note_conflict_refusal(
             context["next_steps"] = json!([
                 "Repeat the original request from the original directory with the same tracker selected. Supply the original note or other redacted values again and choose --note-conflict append or replace."
             ]);
-        } else if let Some(steps) = context["next_steps"].as_array_mut() {
-            steps.insert(0, json!(crate::refusal::RESTORE));
+        } else {
+            context["next_steps"] = prepend_note_restore(&context["next_steps"]);
         }
     }
     PmRustError::CommandRefusal {
@@ -1136,6 +1136,14 @@ fn note_conflict_refusal(
         exit_code: 4,
         context,
     }
+}
+
+/// Adds the credential advisory before the producer's existing note steps.
+fn prepend_note_restore(steps: &Value) -> Value {
+    std::iter::once(json!(crate::refusal::RESTORE))
+        .chain(steps.as_array().into_iter().flatten().cloned())
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// Replays the original linked-artifact edit with an explicit conflict policy.

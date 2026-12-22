@@ -319,7 +319,8 @@ jobs:
       run: |-
         cargo +nightly-2026-08-06 llvm-cov report --json --failure-mode=any --output-path coverage-branch.json
         jq '.data[0].totals' coverage-branch.json
-        jq -e '.data[0].totals.lines.percent == 100 and .data[0].totals.functions.percent == 100 and .data[0].totals.regions.percent == 100 and .data[0].totals.branches.percent == 100' coverage-branch.json
+        jq -e '.data[0].totals.lines.percent == 100 and .data[0].totals.functions.percent == 100 and .data[0].totals.regions.percent == 100 and .data[0].totals.branches.percent == 100' coverage-branch.json ||
+          { jq -f scripts/coverage-gaps.jq coverage-branch.json; exit 1; }
       env:
         PM_RUST_REQUIRE_PUBLISHED_CLI: '1'
       if: needs.changes.outputs.code == 'true'

@@ -801,7 +801,7 @@ impl Credentials {
                 if !projected().eq(args.iter().map(String::as_str)) {
                     *step = Value::String(
                         crate::replay_command(binary, &projected().collect::<Vec<_>>())
-                            .unwrap_or_else(|| RESTORE.to_owned()),
+                            .unwrap_or(RESTORE.to_owned()),
                     );
                 }
             } else {
@@ -951,9 +951,9 @@ pub fn revision_guidance(payload: &mut Value, scope: Option<&[String]>, json: bo
             .collect::<Vec<_>>()
             .into();
     } else {
-        if let Some(fields) = payload.as_object_mut() {
-            fields.shift_remove("examples");
-        }
+        payload
+            .as_object_mut()
+            .and_then(|fields| fields.shift_remove("examples"));
         payload["next_steps"] = serde_json::json!([manual]);
     }
 }
@@ -1027,8 +1027,8 @@ fn rendered_attempt(recovery: &Value) -> Option<&str> {
     let args = recovery["normalized_args"]
         .as_array()?
         .iter()
-        .map(Value::as_str)
-        .collect::<Option<Vec<_>>>()?;
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
     (crate::record_attempted_command(attempted_binary(command), &args) == command)
         .then_some(command)
 }
@@ -1042,29 +1042,18 @@ fn refresh_attempted_command(payload: &mut Value, original: &Value) {
         return;
     };
     let binary = attempted_binary(attempt);
-    let args = values.iter().map(Value::as_str).collect::<Option<Vec<_>>>();
-    let record = args
-        .as_ref()
-        .map(|args| crate::record_attempted_command(binary, args));
-    let example = args
-        .as_ref()
-        .and_then(|args| crate::replay_command(binary, args));
-    if let Some(record) = record {
-        payload["recovery"]["attempted_command"] = record.into();
-    } else if let Some(recovery) = payload["recovery"].as_object_mut() {
-        recovery.shift_remove("attempted_command");
-    }
+    let args: Vec<_> = values.iter().filter_map(Value::as_str).collect();
+    let record = crate::record_attempted_command(binary, &args);
+    // A producer copies the attempt into examples only after admitting it as
+    // replay advice. Credential projection replaces values with printable text.
     if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
-        for index in (0..examples.len()).rev() {
+        for (index, example) in examples.iter_mut().enumerate() {
             if original["examples"][index] == attempt {
-                if let Some(example) = &example {
-                    examples[index] = Value::String(example.clone());
-                } else {
-                    examples.remove(index);
-                }
+                *example = Value::String(record.clone());
             }
         }
     }
+    payload["recovery"]["attempted_command"] = record.into();
 }
 
 /// Reports whether replaying these command-line arguments requires restoring URL credentials.

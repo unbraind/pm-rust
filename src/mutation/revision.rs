@@ -124,9 +124,7 @@ pub(super) fn check(
         root.to_str().map(crate::pm_path_args).as_deref(),
         true,
     );
-    if let Ok(workspace) = crate::Workspace::discover(root)
-        && let Ok(entries) = crate::orientation::records(&workspace, id)
-    {
+    if let Ok(entries) = crate::orientation::records_at(root, id) {
         context["details"] = changes_since(&entries, expected);
     }
     let outcome = match phase {
