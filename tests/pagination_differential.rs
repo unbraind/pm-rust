@@ -241,6 +241,14 @@ fn combined_output_ceilings_replay_the_uncapped_snapshot() -> TestResult {
     )?;
     let full = compare(directory.path(), &["--output-budget", "unbounded"], true)?;
     let retained = page["items"].as_array().ok_or("missing rows")?.len();
+    assert_eq!(
+        page["applied_bound"]["recovery"]["cli"],
+        "--output-limit 75"
+    );
+    assert_eq!(
+        resumed["applied_bound"]["recovery"]["cli"],
+        format!("--output-limit {}", 75 - retained)
+    );
     assert_eq!(resumed["items"][0]["id"], full["items"][retained]["id"]);
     Ok(())
 }

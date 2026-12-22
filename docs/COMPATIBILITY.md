@@ -94,6 +94,14 @@ the continuation contract. The flag is true when the producer reports more
 rows or intent compaction supplies a new cursor. A final page reports
 `has_more: false`, even when the producer omits `next_cursor`.
 
+When `--output-limit` cuts a list or search page, an existing producer
+cursor moves to the last row delivered. If the cursor cannot be moved,
+`applied_bound.recovery` gives the CLI, SDK and MCP limit needed to recover
+the selected rows. On an `--output-cursor` replay this limit covers only
+the remaining rows. The recovery fields count toward the output budget.
+Bounded triage omits this hint because changing the limit can change the
+selection. Explicit `--output-budget unbounded` allows the hint.
+
 A close that clears a claim held by another principal reports
 `claim_released:<id>:<assignee>` and `released_claim` with the previous
 assignee and principal, including when `--force` is set. Strict ownership

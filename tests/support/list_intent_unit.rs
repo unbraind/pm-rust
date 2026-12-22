@@ -233,6 +233,27 @@ fn legacy_list_intent_feasibility_preserves_published_projection() {
     }
 }
 
+/// Increasing the amount alone cannot restore rows selected by a bounded intent.
+#[test]
+fn output_limit_recovery_respects_intent_selection() -> Result<(), Box<dyn std::error::Error>> {
+    for budget in [None, Some("10000"), Some("unbounded")] {
+        let options = ListOptions {
+            intent: Some("triage".to_owned()),
+            output_limit: Some("1".to_owned()),
+            output_budget: budget.map(str::to_owned),
+            ..Default::default()
+        };
+        let source = json!({"items":[{"id":"a"},{"id":"b"}],"count":2,"total":2,"has_more":false,"next_cursor":null});
+        let page = super::deliver(source.into(), &options, &options, Some(10000), None)?;
+        assert_eq!(page["applied_bound"]["value"], 1);
+        assert_eq!(
+            page["applied_bound"].get("recovery").is_some(),
+            budget == Some("unbounded")
+        );
+    }
+    Ok(())
+}
+
 /// Final dimensional clipping cannot turn an infeasible full declaration into a feasible one.
 #[test]
 fn round5_clipped_declaration_preserves_infeasibility() -> Result<(), Box<dyn std::error::Error>> {
