@@ -386,7 +386,7 @@ pub enum Command {
         /// Optional create-history message.
         #[arg(long)]
         message: Option<String>,
-        /// Recover an expired lock before creating.
+        /// Compatibility flag. Create uses the tracker lock policy.
         #[arg(long)]
         force_stale_lock: bool,
     },

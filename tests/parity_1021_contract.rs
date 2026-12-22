@@ -240,7 +240,12 @@ fn lock_contention_preserves_the_actual_invocation_without_force_advice() -> Tes
     let root = directory.path().join(".agents/pm");
     let lock = root.join("locks/sample-probe.lock");
     fs::create_dir_all(root.join("locks"))?;
-    fs::write(&lock, "unverified owner")?;
+    let receipt = json!({
+        "id":"sample-probe", "owner":"unverified owner", "pid":0,
+        "ttl_seconds":1800, "created_at":pm_rust::current_timestamp()
+    })
+    .to_string();
+    fs::write(&lock, &receipt)?;
     let before = fs::read(root.join("history/sample-probe.jsonl"))?;
     let output = native_command(directory.path())
         .env("PM_LOCK_WAIT_MS", "0")
@@ -274,7 +279,7 @@ fn lock_contention_preserves_the_actual_invocation_without_force_advice() -> Tes
     );
     assert!(!String::from_utf8_lossy(&output.stderr).contains("--force"));
     assert_eq!(fs::read(root.join("history/sample-probe.jsonl"))?, before);
-    assert_eq!(fs::read_to_string(&lock)?, "unverified owner");
+    assert_eq!(fs::read_to_string(&lock)?, receipt);
     let elsewhere = tempfile::tempdir()?;
     let output = native_command(elsewhere.path())
         .env("PM_LOCK_WAIT_MS", "0")

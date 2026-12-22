@@ -1,0 +1,71 @@
+id: pm-rust-evsm
+title: Item update refuses an expired lock that the published CLI reclaims
+description: "On a scratch tracker with one claimed item and a freshly written lock receipt dated 2000-01-01T00:00:00Z (TTL 1 second, PID 0), native update refused with lock_conflict while published pm-cli 2026.12.20 reclaimed the lease under permissive governance. Compare the shared lock decisions across every native item writer and retain locks the publisher protects."
+type: Issue
+status: in_progress
+priority: 2
+tags[3]: differential,locking,oracle
+created_at: "2026-12-22T19:46:02.894Z"
+updated_at: "2026-12-22T22:27:08.518Z"
+deadline: "2026-12-29T19:46:02.894Z"
+author: pi-glm
+estimated_minutes: 240
+acceptance_criteria: "Document when the published CLI reclaims an expired item lock (age vs ttl, dead or missing pid, unreadable receipt, live owner, same host or other host, governance presets needing an override) as a table in this item.; All native item mutations that take the shared item lock (update, comment, create with a fixed id, files, docs, test, claim, release, close; start and pause where implemented) agree with the published CLI for every row of the table through the one shared lock acquisition.; Differential tests run both binaries over the table; two racing processes reclaiming one expired lock let exactly one win with no lost write; the tests fail when the fix is temporarily reverted.; Changed lines, functions, regions and branches have full coverage without hiding branches; fmt, clippy and the changelog check pass."
+severity: high
+repro_steps: "1. Initialize a scratch tracker, create one item and claim it. 2. Replace locks/<id>.lock with a receipt whose created_at is 2000-01-01T00:00:00Z and ttl_seconds is 1 (id matches, pid 0, owner fixture). 3. Run pm-rust update <id> --title X --author a and the published pm update with the same arguments and compare the exit codes."
+expected_result: pm-rust update reclaims the expired lock and exits 0 exactly like the published CLI; no native mutation reclaims a lock the published CLI would respect.
+actual_result: "pm-rust update exits 4 with lock_conflict; the published CLI reclaims and exits 0. claim, release and close already agree."
+comments[9]{created_at,author,text}:
+  "2026-12-22T19:46:02.894Z",pi-glm,"Reproduced against the installed published CLI: update, comment and create refuse an expired receipt that the published CLI reclaims; claim, release and close already agree."
+  "2026-12-22T21:22:11.821Z",pi-glm,Resuming after an interrupted session. Shared lock acquisition now uses receipt age for every item writer. Differential table still disagrees with the published CLI on the first writer; race history order is not byte-stable. Continuing from those two failures.
+  "2026-12-22T21:23:51.516Z",pi-agent,Reusing the existing issue and completing the interrupted lock-policy comparison against published pm-cli 2026.12.20. I will verify the shared writer behavior and leave the issue open for review.
+  "2026-12-22T21:29:31.706Z",pi-agent,"Published pm-cli 2026.12.20 item-writer policy, checked through the CLI and cross-checked against the published docs/CONFIGURATION.md, docs/COMMANDS.md, docs/AGENT_GUIDE.md, dist/core/lock/lock.d.ts and dist/core/lock/lock-owner.d.ts.\n\n| Incumbent | Automatic recovery allowed | Override required and absent |\n| --- | --- | --- |\n| Valid receipt, age <= tracker locks.ttl_seconds, including a future timestamp and exact equality | Keep | Keep |\n| Valid receipt, age > tracker locks.ttl_seconds, even with live owner, fresh file mtime, foreign host, or unknown PID | Reclaim | Refuse with stale_lock_requires_override |\n| Valid dated receipt with verified same-boot and same-PID-namespace original owner dead or PID reused | Reclaim even before TTL | Reclaim even before TTL |\n| Valid dated fresh receipt with PID 0, dead PID without host/start evidence, foreign host, denied process probe, or live owner | Keep | Keep |\n| Missing PID field, malformed JSON, invalid receipt shape, undated receipt, or unreadable regular file | Reclaim if unlink succeeds | Refuse with stale_lock_requires_override |\n\nAge is wall clock minus receipt created_at in milliseconds. File mtime and the embedded ttl_seconds do not select writer expiry. The embedded TTL is used by GC, whose eligibility rules also keep unreadable and malformed receipts. Default and strict require override, minimal allows automatic expiry recovery, and custom uses force_required_for_stale_lock (default true). Explicit force bypasses stale governance only. Published create does not accept a force override. Native comment and collection note append use their existing mutation entry points. Native item reopen and delete are outside the implemented writer surface."
+  "2026-12-22T21:41:38.142Z",pi-agent,"Shared acquisition now decodes the receipt under the cleanup gate, uses tracker TTL and governance, and checks both receipt and file identity before removal. Reclamation after positive owner-death evidence retains its audit. Fixed-ID create honors governance even when passed the legacy native force flag because the published writer accepts no force option. The native CLI output spellings on this branch differ from the pending oracle refresh, so the differential asserts the lock decision, refusal code where available, and durable effects."
+  "2026-12-22T21:42:52.391Z",pi-agent,"The original binary comparison found that update, comment, and fixed-ID create refused a valid expired receipt in permissive governance. Files, docs, test, note append, claim, release, close, start-task, and pause-task reclaimed that receipt. Every original writer respected a fresh-dated receipt with a missing PID where the publisher treats the shape as stale. With an override required, update, comment, create, close, and pause-task also returned lock_conflict for a valid expired receipt where the publisher returned stale_lock_requires_override. Restoring the original acquisition temporarily made the new update differential fail on the original lock_conflict. The shared acquisition fix is restored."
+  "2026-12-22T21:58:30.125Z",pi-agent,Updated existing lock-contention fixtures to use valid fresh receipts. Their old malformed receipts now take the publisher's stale path. Added coverage for removal refusal after incumbent identity changes and for invalid settings before collection lock acquisition. The native decision stays conservative for legacy timestamps or JSON representations it cannot safely interpret.
+  "2026-12-22T22:14:37.517Z",pi-agent,"Verified against published pm-cli 2026.12.20. Both expiry and receipt-shape groups, both owner-evidence groups through the linked pm test run, explicit force and preset cases, the exact published TTL boundary, and the two-writer race passed. Each backend recorded one recovery audit and two hash-linked comment events with both comments in the item. Nightly branch coverage for changed production code is 87/87 lines, 24/24 functions, 186/186 regions, and 30/30 branch outcomes. Binary tests (82), cli_dispatch (76), mutation_contract (29), parity_1021_contract (14), fmt, Clippy, and changelog check passed. The full library check is running in four bounded groups."
+  "2026-12-22T22:27:07.763Z",pi-agent,"Final verification passed. The full library suite ran in four groups (179, 175, 126, and 183 tests), for 663 passing tests. The ranked-claim test uses a valid fresh receipt to keep its contention assertion. The final crate and all-target Clippy and fmt checks passed. The temporary revert reproduced lock_conflict on native update and the restored change passed the differential. The local three-way merge preview against fix/oracle-refresh succeeded for src/mutation.rs. Reopen and delete are published-only. Native acquisition remains conservative for legacy timestamps and JSON representations it cannot safely interpret."
+files[7]{path,scope}:
+  src/cli.rs,project
+  src/mutation.rs,project
+  tests/lock_reclaim_differential.rs,project
+  tests/mutation_contract.rs,project
+  tests/parity_1021_contract.rs,project
+  tests/support/mutation_unit.rs,project
+  tests/support/selection_unit.rs,project
+tests[4]:
+  - command: cargo +1.90.0 test -j 2 --test mutation_contract
+    scope: project
+    provenance:
+      author: pi-glm
+      created_at: "2026-12-22T19:46:02.894Z"
+      source_kind: local_mutation
+      source_ref: fix/update-reclaims-expired-lock
+  - command: cargo +1.90.0 test --locked -j 2 --test lock_reclaim_differential -- --test-threads=2
+    scope: project
+    timeout_seconds: 450
+    provenance:
+      author: pi-agent
+      created_at: "2026-12-22T21:31:24.723Z"
+      source_kind: local_mutation
+      source_ref: fix/update-reclaims-expired-lock
+  - command: cargo +1.90.0 test --locked -j 2 --test lock_reclaim_differential expiry_and_shape -- --test-threads=2
+    scope: project
+    timeout_seconds: 450
+    provenance:
+      author: pi-agent
+      created_at: "2026-12-22T21:42:56.417Z"
+      source_kind: local_mutation
+      source_ref: fix/update-reclaims-expired-lock
+  - command: cargo +1.90.0 test --locked -j 2 --test lock_reclaim_differential owner_evidence -- --test-threads=2
+    scope: project
+    timeout_seconds: 450
+    provenance:
+      author: pi-agent
+      created_at: "2026-12-22T21:43:00.211Z"
+      source_kind: local_mutation
+      source_ref: fix/update-reclaims-expired-lock
+docs[2]{path,scope}:
+  docs/OWNERSHIP_PARITY_2026_10_7.md,project
+  README.md,project
+body: "Root cause: create_item, update_item and comment_item acquire the shared item lock with the legacy modification-time expiry clock and only honor --force-stale-lock, while the published item store applies one receipt-based policy (created_at against the configured TTL, or a confirmed dead owner) with force_required_for_stale_lock deciding whether an override is needed."
