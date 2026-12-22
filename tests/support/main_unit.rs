@@ -1088,7 +1088,13 @@ fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
                 receipt["recovery"],
                 serde_json::json!({"provided_fields":["--json"]})
             );
-            assert_eq!(receipt["next_steps"], serde_json::json!(["normal repair"]));
+            assert_eq!(receipt["next_steps"][1], "normal repair");
+            assert_eq!(receipt["next_steps"].as_array().map(Vec::len), Some(2));
+            assert!(
+                receipt["next_steps"][0]
+                    .as_str()
+                    .is_some_and(|step| { step.contains("exact recovery commands are omitted") })
+            );
         } else {
             assert_eq!(receipt, normal);
         }
@@ -1098,6 +1104,9 @@ fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
 /// Scope loss filters nested commands while retaining new facts and plain instructions.
 #[test]
 fn unscoped_recovery_preserves_facts_and_manual_steps() {
+    let mut scalar = serde_json::Value::Null;
+    super::remove_unscoped_recovery(&mut scalar);
+    assert!(scalar.is_null());
     let mut payload = serde_json::json!({
         "recovery": {
             "attempted_command": "pm update item-a",
@@ -1105,7 +1114,7 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
             "provided_fields": ["--token-budget"],
             "new_evidence": {"command": "external inspection", "argv": ["inspection"],
                 "summary": "pm records this fact in the workspace.",
-                "rows": [null, 4, {"future_flag": false}]},
+                "rows": [null, 4, {"future_flag": false}], "empty_list": [], "empty_object": {}},
             "fallback_candidates": [{"command": "pm-rust deps item-a", "reason": "Inspect counts."}],
         },
         "examples": ["pm get item-a", "An item ID such as item-a"],
@@ -1118,7 +1127,7 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
             "recovery": {
                 "provided_fields": ["--token-budget"],
                 "new_evidence": {"summary": "pm records this fact in the workspace.",
-                    "rows": [null, 4, {"future_flag": false}]},
+                    "rows": [null, 4, {"future_flag": false}], "empty_list": [], "empty_object": {}},
                 "fallback_candidates": [{"reason": "Inspect counts."}],
             },
             "examples": ["An item ID such as item-a"],
@@ -1128,20 +1137,21 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
 }
 
 /// A generic close refusal may still carry evidence that only a later step failed.
+#[cfg(unix)]
 #[test]
 fn unscoped_partial_close_fallback_respects_completed_work() {
+    use std::os::unix::ffi::OsStrExt as _;
     let source = serde_json::json!({
         "code": "command_failed", "exit_code": 4,
         "why": "close completed for item-a before the following step failed. No rollback was performed.",
         "next_steps": ["pm get item-a"],
     });
     let args = ["close", "item-a", "--release-assignment"].map(str::to_owned);
-    let mut payload = source.clone();
-    super::remove_unscoped_recovery(&mut payload);
-    assert_eq!(
-        super::manual_unscoped_recovery(&payload, &source, &args),
-        "Inspect the persisted state on the same tracker before retrying only the failed step with its original flags."
-    );
+    let scope = std::path::Path::new(std::ffi::OsStr::from_bytes(b"selected-\xff"));
+    let payload = super::complete_scoped_refusal(&source, &args, Some(scope));
+    assert!(payload["next_steps"][0].as_str().is_some_and(|step| {
+        step.contains("The close step already completed. Continue with the failed step only.")
+    }));
 }
 
 /// A non-UTF-8 argument is published lossily inside the normal cursor refusal.

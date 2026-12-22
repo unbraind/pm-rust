@@ -869,10 +869,6 @@ fn assert_partial_inspection_scope(
 #[test]
 fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    use rustix::fs::{CWD, Mode, mkfifoat};
-    use std::io::Write as _;
-    use std::process::Stdio;
-
     let caller = workspace()?;
     let tracker = workspace()?;
     seed_item(&tracker)?;
@@ -882,13 +878,8 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
     )?;
     let root = tracker.path().join(".agents/pm");
     let scope = root.to_str().ok_or("selected tracker path")?;
-    let first = root.join("runtime/session.json");
-    let second = root.join("runtime/release-session.json");
-    fs::remove_file(&first)?;
-    for path in [&first, &second] {
-        mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR)?;
-    }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
         .current_dir(caller.path())
         .env("PM_LOCK_WAIT_MS", "0")
         .args([
@@ -900,7 +891,45 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
             "--force",
             "--author=cli-agent",
             "--json",
-        ])
+        ]);
+    let output = interpose_pause_release(&mut command, &root)?;
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(receipt["code"], "lock_conflict");
+    assert_eq!(receipt["recovery"]["completed_step"], "update");
+    assert_partial_inspection_scope(&receipt, scope)?;
+    assert_eq!(receipt["recovery"]["retry_after_ms"], 250);
+    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
+    assert!(
+        receipt["required"]
+            .as_str()
+            .is_some_and(|text| text.contains("verify current ownership"))
+    );
+    let stored = fs::read_to_string(root.join("tasks/sample-cli.toon"))?;
+    assert!(stored.contains("status: open") && stored.contains("assignee: cli-agent"));
+    Ok(())
+}
+
+/// Holds the gate after a pause update commits and before its release.
+#[cfg(target_os = "linux")]
+fn interpose_pause_release(
+    command: &mut Command,
+    root: &std::path::Path,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{io::Write as _, process::Stdio};
+    let first = root.join("runtime/session.json");
+    let second = root.join("runtime/release-session.json");
+    fs::remove_file(&first)?;
+    for path in [&first, &second] {
+        mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR)?;
+    }
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -923,27 +952,7 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
         let _ = child.wait();
     }
     let _gate = interposed?;
-    let output = wait_for_child_output(child, "pause with contended release")?;
-    assert_eq!(
-        output.status.code(),
-        Some(4),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(receipt["code"], "lock_conflict");
-    assert_eq!(receipt["recovery"]["completed_step"], "update");
-    assert_partial_inspection_scope(&receipt, scope)?;
-    assert_eq!(receipt["recovery"]["retry_after_ms"], 250);
-    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
-    assert!(
-        receipt["required"]
-            .as_str()
-            .is_some_and(|text| text.contains("verify current ownership"))
-    );
-    let stored = fs::read_to_string(root.join("tasks/sample-cli.toon"))?;
-    assert!(stored.contains("status: open") && stored.contains("assignee: cli-agent"));
-    Ok(())
+    wait_for_child_output(child, "pause with contended release")
 }
 
 /// Interposes contention after the forced claim commits while the status step prepares.
@@ -1123,8 +1132,13 @@ fn non_utf8_workspace_argument_refuses_a_bad_cursor_without_panic()
     assert!(payload["recovery"].get("attempted_command").is_none());
     assert!(payload["recovery"].get("normalized_args").is_none());
     assert_eq!(
-        payload["next_steps"],
-        serde_json::json!(["Repeat the original query without --after to obtain a fresh cursor."])
+        payload["next_steps"][1],
+        "Repeat the original query without --after to obtain a fresh cursor."
+    );
+    assert!(
+        payload["next_steps"][0]
+            .as_str()
+            .is_some_and(|step| step.contains("exact recovery commands are omitted"))
     );
     Ok(())
 }
@@ -4712,8 +4726,12 @@ fn revision_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dy
         assert_eq!(output.status.code(), Some(4));
         let text = String::from_utf8(output.stderr)?;
         assert!(!text.contains('\u{fffd}'), "{text}");
+        assert!(
+            text.contains("exact recovery commands are omitted"),
+            "{text}"
+        );
         assert!(text.contains("--fields item_hash"), "{text}");
-        assert!(!text.contains("pm get") && !text.contains("pm history"));
+        assert!(!text.contains("pm get") && !text.contains("pm --pm-path"));
         if json {
             let receipt: serde_json::Value = serde_json::from_str(&text)?;
             assert_eq!(receipt["code"], "item_revision_conflict");
@@ -4960,6 +4978,76 @@ fn withheld_recovery_keeps_usable_guidance() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// Verifies that both suggested scope spellings restore exact recovery in the CLI.
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_loss_recovery_resolves_same_tracker() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{
+        ffi::OsStr,
+        os::unix::{ffi::OsStrExt as _, fs::symlink},
+    };
+
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    let parent = tempfile::tempdir()?;
+    let project = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
+    fs::rename(fixture.keep(), &project)?;
+    let nested = project.join("nested");
+    fs::create_dir(&nested)?;
+    let alias = parent.path().join("tracker-alias");
+    symlink(project.join(".agents/pm"), &alias)?;
+
+    let attempt = |cwd: &std::path::Path, scope: Option<&std::path::Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+        command.current_dir(cwd);
+        if let Some(scope) = scope {
+            command.arg("--pm-path").arg(scope);
+        }
+        command
+            .args([
+                "close",
+                "sample-cli",
+                "--author=cli-agent",
+                "--json",
+                "--validate-close",
+                "strict",
+                "Reason",
+            ])
+            .output()
+    };
+    let read =
+        |output: std::process::Output| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            Ok(serde_json::from_slice(&output.stderr)?)
+        };
+    let unencodable = read(attempt(parent.path(), Some(&project))?)?;
+    assert!(
+        unencodable["recovery"]
+            .get("suggested_retry_args")
+            .is_none()
+    );
+    for (cwd, scope) in [
+        (nested.as_path(), None),
+        (parent.path(), Some(alias.as_path())),
+    ] {
+        let recovered = read(attempt(cwd, scope)?)?;
+        assert_eq!(recovered["code"], unencodable["code"]);
+        assert_eq!(
+            recovered["recovery"]["missing"],
+            unencodable["recovery"]["missing"]
+        );
+        let argv = recovered["recovery"]["suggested_retry_args"]
+            .as_array()
+            .ok_or("retry argv")?;
+        assert!(argv.iter().any(|arg| arg == "--resolution"));
+        assert_eq!(argv.iter().any(|arg| arg == "--pm-path"), scope.is_some());
+        if let Some(scope) = scope {
+            assert!(argv.iter().any(|arg| arg.as_str() == scope.to_str()));
+        }
+    }
+    Ok(())
+}
+
 struct WithheldRecoveryCase {
     name: &'static str,
     code: &'static str,
@@ -5060,6 +5148,14 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
         exit: 2,
         args: &["close", "sample-cli", "--duplicate-of", "sample-missing"],
         manual: &["close", "--duplicate-of"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "duplicate target already duplicate",
+        code: "duplicate_target_is_duplicate",
+        exit: 2,
+        args: &["close", "sample-cli", "--duplicate-of", "sample-duplicate"],
+        manual: &[],
         has_retry: false,
     },
     WithheldRecoveryCase {
@@ -5164,6 +5260,15 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
     },
     #[cfg(target_os = "linux")]
     WithheldRecoveryCase {
+        name: "pause updated before release lock",
+        code: "lock_conflict",
+        exit: 4,
+        args: &["release", "sample-cli", "--pause", "--force"],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
         name: "claim committed before status lock",
         code: "lock_conflict",
         exit: 4,
@@ -5188,6 +5293,7 @@ fn check_withheld_recovery(
             case.name,
             "lock conflict"
                 | "duplicate target"
+                | "duplicate target already duplicate"
                 | "close committed before stale release lock"
                 | "close committed before busy release lock"
         );
@@ -5243,14 +5349,12 @@ fn check_withheld_recovery(
             return Err(format!("dangling {reference}: {text}").into());
         }
     }
-    if scope.to_str().is_none()
-        && (case.manual.is_empty()
-            || matches!(
-                case.code,
-                "close_validation_missing_fields" | "release_claim_ended_by_close"
-            ))
-    {
-        return check_unscoped_facts(case, &receipt, &steps, &text);
+    if scope.to_str().is_none() {
+        check_unscoped_facts(case, &receipt, &steps, &text)?;
+        if json {
+            check_unscoped_producer_facts(case, &receipt, &text)?;
+        }
+        return Ok(());
     }
     if case.manual.is_empty() {
         return Ok(());
@@ -5276,6 +5380,40 @@ fn check_withheld_recovery(
     Ok(())
 }
 
+/// Compares path-independent facts with the same producer on an ordinary path.
+fn check_unscoped_producer_facts(
+    case: &WithheldRecoveryCase,
+    receipt: &serde_json::Value,
+    text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ordinary = run_scoped_refusal(std::ffi::OsStr::new("ordinary"), case, true)?;
+    let baseline: serde_json::Value = serde_json::from_slice(&ordinary.stderr)?;
+    for field in ["required", "why", "claimed_by"] {
+        // The revision producer already omits its inline command for a raw path.
+        let expected = if field == "required" && case.code == "item_revision_conflict" {
+            serde_json::json!(
+                "Re-read sample-cli, decide again against the current revision, then retry with --expect-hash <item_hash>."
+            )
+        } else {
+            baseline[field].clone()
+        };
+        if receipt[field] != expected {
+            return Err(format!("changed producer fact {field}: {text}").into());
+        }
+    }
+    for field in [
+        "missing",
+        "token_budget",
+        "completed_step",
+        "retry_after_ms",
+    ] {
+        if receipt["recovery"][field] != baseline["recovery"][field] {
+            return Err(format!("changed recovery fact {field}: {text}").into());
+        }
+    }
+    Ok(())
+}
+
 fn check_unscoped_facts(
     case: &WithheldRecoveryCase,
     receipt: &serde_json::Value,
@@ -5283,14 +5421,27 @@ fn check_unscoped_facts(
     text: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let recovery = &receipt["recovery"];
+    let scope_help =
+        "The tracker path cannot be encoded as UTF-8, so exact recovery commands are omitted.";
+    if steps.contains("Add --dry-run to preview cleanup.") {
+        return Err(format!("detached cleanup preview: {text}").into());
+    }
+    if steps.matches(scope_help).count() != 1
+        || !steps.contains("project directory without the tracker option")
+        || !steps.contains("UTF-8 path or symlink")
+    {
+        return Err(format!("missing or duplicated scope recovery: {text}").into());
+    }
     let keeps_evidence = match case.name {
         "close evidence" | "delimited close evidence" => {
-            steps.trim_start_matches("  - ")
-                == "Use --validate-close warn only when governance permits an evidenced exception."
-                && case.manual.iter().all(|word| text.contains(word))
+            steps.contains(
+                "Use --validate-close warn only when governance permits an evidenced exception.",
+            ) && case.manual.iter().all(|word| text.contains(word))
+                && (receipt.is_null() || recovery["missing"].is_array())
         }
         "release after close" => {
-            steps.trim_start_matches("  - ") == "Ask other-agent to release or hand off sample-cli."
+            steps.contains("Ask other-agent to release or hand off sample-cli.")
+                && text.contains("other-agent")
         }
         "token budget" if receipt.is_null() => {
             text.contains("requested_token_budget: 100")
@@ -5298,9 +5449,6 @@ fn check_unscoped_facts(
                 && text.contains(
                     "relationship_summary (Inspect bounded counts separately from context rows.)",
                 )
-                && steps.contains("--token-budget")
-                && !text.contains("suggested_retry:")
-                && !text.contains("next_best_command:")
         }
         "token budget" => {
             recovery["token_budget"]["requested_tokens"] == 100
@@ -5309,44 +5457,39 @@ fn check_unscoped_facts(
                 && recovery["fallback_candidates"][0]["reason"].is_string()
                 && recovery["fallback_candidates"][0].get("command").is_none()
         }
-        "repeat close with full evidence" => {
-            steps.contains("on the same tracker") && steps.contains("--force")
-        }
         "token budget with no verified retry" if receipt.is_null() => {
-            text.contains("feasible_token_budget: unavailable")
-                && steps.contains("--format tree")
-                && steps.contains("--summary")
+            text.contains("requested_token_budget: 100")
+                && text.contains("feasible_token_budget: unavailable")
         }
         "token budget with no verified retry" => {
             recovery["token_budget"]["requested_tokens"] == 100
                 && recovery["token_budget"]["feasible_tokens"].is_null()
-                && steps.contains("--format tree")
-                && steps.contains("--summary")
         }
-        "close committed before busy release lock" => {
-            steps.contains("retry release with the original identity")
+        "close committed before busy release lock"
+        | "close committed before stale release lock" => {
+            steps.contains("The close step already completed. Continue with the failed step only.")
                 && !steps.contains("Repeat close")
         }
         "invalid identity" => steps.contains("Rerun with --author set to a plain name."),
-        "rejected cursor" => steps.lines().any(|step| {
-            step.trim_start_matches("  - ")
-                == "Repeat the original query without --after to obtain a fresh cursor."
-        }),
-        "close committed before stale release lock" => {
-            steps.contains("before retrying only release with the original identity")
-                && !steps.contains("repeat close")
-                && !steps.contains("Repeat close")
+        "rejected cursor" => {
+            steps.contains("Repeat the original query without --after to obtain a fresh cursor.")
+        }
+        "pause updated before release lock" => {
+            steps.contains("The update step already completed. Continue with the failed step only.")
+                && (receipt.is_null() || recovery["completed_step"] == "update")
         }
         "claim committed before status lock" => {
-            steps.lines().any(|step| {
-                step.trim_start_matches("  - ")
-                    == "Inspect the persisted state before retrying the failed step."
-            }) && (receipt.is_null()
-                || recovery["completed_step"] == "claim" && recovery["retry_after_ms"] == 250)
+            steps.contains("The claim step already completed. Continue with the failed step only.")
+                && steps.contains("Inspect the persisted state before retrying the failed step.")
+                && (receipt.is_null()
+                    || recovery["completed_step"] == "claim" && recovery["retry_after_ms"] == 250)
         }
-        _ => false,
+        _ => text.contains("What is required:") || receipt["required"].is_string(),
     };
     if !keeps_evidence
+        || unscoped_advice_contains_command(receipt, steps, text)
+        || recovery.get("normalized_args").is_some()
+        || recovery.get("suggested_command").is_some()
         || text.contains("attempted_command:")
         || text.contains("pm get sample-cli")
         || recovery.get("suggested_retry").is_some()
@@ -5357,6 +5500,25 @@ fn check_unscoped_facts(
         return Err(format!("lost producer facts or retained an unsafe command: {text}").into());
     }
     Ok(())
+}
+
+/// Recognizes commands in advice, independently of prose in required and why.
+fn unscoped_advice_contains_command(receipt: &serde_json::Value, steps: &str, text: &str) -> bool {
+    let examples = text.split_once("\nExamples:\n").map_or("", |(_, section)| {
+        section.split("\n\n").next().unwrap_or_default()
+    });
+    let advice = format!(
+        "{steps}\n{examples}\n{}\n{}",
+        receipt["examples"], receipt["recovery"]
+    );
+    [
+        "close", "claim", "release", "update", "get", "history", "list", "search", "files", "docs",
+        "deps", "gc", "--help",
+    ]
+    .iter()
+    .any(|verb| {
+        advice.contains(&format!("pm {verb}")) || advice.contains(&format!("pm-rust {verb}"))
+    })
 }
 
 fn run_scoped_refusal(
@@ -5405,6 +5567,9 @@ fn run_scoped_refusal(
             "close committed before busy release lock" => {
                 return interpose_close_release(&mut command, &root, false);
             }
+            "pause updated before release lock" => {
+                return interpose_pause_release(&mut command, &root);
+            }
             "claim committed before status lock" => {
                 return interpose_claim_status(&mut command, &root);
             }
@@ -5420,6 +5585,37 @@ fn prepare_recovery_fixture(
     case: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match case {
+        "pause updated before release lock" => expect_ok(
+            fixture,
+            &["claim", "sample-cli", "--start", "--author=cli-agent"],
+        )?,
+        "duplicate target already duplicate" => {
+            for id in ["sample-canonical", "sample-duplicate"] {
+                expect_ok(
+                    fixture,
+                    &[
+                        "create",
+                        "--id",
+                        id,
+                        "--title",
+                        id,
+                        "--type",
+                        "Task",
+                        "--author=cli-agent",
+                    ],
+                )?;
+            }
+            expect_ok(
+                fixture,
+                &[
+                    "close",
+                    "sample-duplicate",
+                    "--duplicate-of",
+                    "sample-canonical",
+                    "--author=cli-agent",
+                ],
+            )?;
+        }
         "note conflict" => expect_ok(
             fixture,
             &[

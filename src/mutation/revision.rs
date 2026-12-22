@@ -119,11 +119,13 @@ pub(super) fn check(
         "expected_revision":expected, "current_revision":current,
         "why":"The caller declared the revision its decision was based on, and another write changed the item before this locked write."
     });
-    crate::refusal::revision_guidance(
-        &mut context,
-        root.to_str().map(crate::pm_path_args).as_deref(),
-        true,
-    );
+    // The CLI has the original path spelling, which may differ from this resolved root.
+    let scope = if crate::refusal::cli_projects_refusals() {
+        None
+    } else {
+        root.to_str().map(crate::pm_path_args)
+    };
+    crate::refusal::revision_guidance(&mut context, scope.as_deref(), true);
     if let Ok(entries) = crate::orientation::records_at(root, id) {
         context["details"] = changes_since(&entries, expected);
     }

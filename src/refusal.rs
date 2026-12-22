@@ -29,6 +29,11 @@ pub fn with_cli_projection<T>(run: impl FnOnce() -> T) -> T {
     run()
 }
 
+/// Reports whether the CLI will bind advice to the original invocation.
+pub(crate) fn cli_projects_refusals() -> bool {
+    CLI_USERINFO.with_borrow(Option::is_some)
+}
+
 /// Keeps a rejected identity's sensitive span available for CLI recovery projection.
 pub(crate) fn enroll_rejected_identity(identity: &str, span: &str) {
     CLI_USERINFO.with_borrow_mut(|scope| {
