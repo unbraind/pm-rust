@@ -5478,6 +5478,62 @@ fn item_publication_rejects_replaced_file_with_same_receipt()
     Ok(())
 }
 
+/// A close by the holder itself reports no released claim, and a repeat close binds its retry.
+#[test]
+fn close_reports_foreign_claims_and_binds_terminal_retries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let holder = OwnershipItem {
+        id: "sample-unit".to_owned(),
+        author: "unit-agent".to_owned(),
+        timestamp: Some(TS.to_owned()),
+        message: None,
+        force: false,
+        if_available: false,
+        provenance_role: None,
+    };
+    ownership_item_with_options(
+        &pm_root,
+        &holder,
+        crate::ownership::OwnershipAction::Claim,
+        &crate::OwnershipOptions::default(),
+        &mut || Ok(()),
+        &mut |_, _| {},
+    )?;
+    let own = close_item(&pm_root, &pm_root, closure_request())?;
+    let receipt = own.close_receipt.ok_or("receipt")?;
+    assert!(receipt.get("released_claim").is_none());
+    assert!(receipt["warnings"].as_array().is_none_or(|warnings| {
+        warnings.iter().all(|warning| {
+            !warning
+                .as_str()
+                .is_some_and(|text| text.starts_with("claim_released:"))
+        })
+    }));
+    let hash =
+        crate::history::document_hash(&crate::history::OrderedDocument::from_document(&own.item));
+    match close_item(&pm_root, &pm_root, closure_request()) {
+        Err(PmRustError::CommandRefusal { context, .. }) => {
+            let args = context["recovery"]["suggested_retry_args"]
+                .as_array()
+                .ok_or("retry args")?;
+            let retry_tail = args.len().checked_sub(2).ok_or("retry tail")?;
+            assert_eq!(args[retry_tail].as_str(), Some("--expect-hash"));
+            assert_eq!(args[retry_tail + 1].as_str(), Some(hash.as_str()));
+            let retry = context["recovery"]["suggested_retry"]
+                .as_str()
+                .unwrap_or_default();
+            assert!(
+                retry.ends_with(&format!(" --expect-hash {hash}")),
+                "{retry}"
+            );
+            Ok(())
+        }
+        other => Err(format!("expected a terminal close refusal, got {other:?}").into()),
+    }
+}
+
 /// Closure ownership and predecessor cleanup preserve strict and advisory governance.
 #[test]
 fn closure_ownership_and_predecessor_storage() -> Result<(), Box<dyn std::error::Error>> {
@@ -5511,11 +5567,22 @@ fn closure_ownership_and_predecessor_storage() -> Result<(), Box<dyn std::error:
             } else {
                 let receipt = result?.close_receipt.ok_or("receipt")?;
                 assert_eq!(receipt["status"], "closed");
+                assert_eq!(
+                    receipt["released_claim"],
+                    serde_json::json!({
+                        "previous_assignee": "other-owner",
+                        "previous_principal": "other-owner"
+                    })
+                );
+                let warnings = receipt["warnings"].as_array().ok_or("warnings")?;
+                assert!(warnings.iter().any(|warning| {
+                    warning.as_str() == Some("claim_released:sample-unit:other-owner")
+                }));
                 if policy == "warn" && !force {
                     assert!(
-                        receipt["warnings"][0]
+                        warnings[0]
                             .as_str()
-                            .is_some_and(|warning| warning.starts_with("ownership_warning"))
+                            .is_some_and(|warning| { warning.starts_with("ownership_warning") })
                     );
                 }
             }

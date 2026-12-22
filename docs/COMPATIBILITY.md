@@ -89,6 +89,14 @@ claim evidence and release after close, scoped refusal guidance, workflow
 progress and static extension health, and list continuation replay. The
 historical matrix and platform reports above retain their original dates.
 
+A close that clears a claim held by another principal reports
+`claim_released:<id>:<assignee>` and `released_claim` with the previous
+assignee and principal, including when `--force` is set. Strict ownership
+still refuses that close unless `--force` is present. An already-terminal
+close refusal binds its evidence update with `--expect-hash` of the revision
+it observed. Evidence for both is in the
+[2026.12.20 oracle refresh task](../.agents/pm/tasks/pm-rust-oracle-1220.toon).
+
 Native context accepts multiple section choices as repeated `--section` flags.
 The published CLI also accepts several space-separated choices under a single
 flag. That variadic spelling remains outside the native command slice.

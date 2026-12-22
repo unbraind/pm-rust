@@ -2679,6 +2679,53 @@ fn missing_close_fields(document: &ItemDocument) -> Vec<&'static str> {
         .collect()
 }
 
+/// Binds an already-terminal evidence retry to the revision that was refused.
+///
+/// Published close appends `--expect-hash` so the suggested update cannot
+/// overwrite closure evidence another writer records after this refusal.
+fn bind_terminal_close_retry(recovery: &mut Value, document: &ItemDocument) {
+    let hash = history::document_hash(&history::OrderedDocument::from_document(document));
+    let rendered = {
+        let Some(args) = recovery
+            .get_mut("suggested_retry_args")
+            .and_then(Value::as_array_mut)
+        else {
+            return;
+        };
+        args.push(Value::String("--expect-hash".to_owned()));
+        args.push(Value::String(hash));
+        crate::render_pm_command(args.iter().filter_map(Value::as_str))
+    };
+    recovery["suggested_retry"] = Value::String(rendered);
+}
+
+/// The claim a close clears when another principal still holds it.
+///
+/// The holder is `claim_principal` when that field is non-blank, otherwise the
+/// assignee. A close by that holder, or of an item with no assignee, reports
+/// nothing. Credential-bearing identities are redacted like other public receipts.
+fn released_claim_by_other(document: &ItemDocument, transition_principal: &str) -> Option<Value> {
+    let assignee = ownership_text(document, "assignee");
+    if assignee.trim().is_empty() {
+        return None;
+    }
+    let stored = ownership_text(document, "claim_principal");
+    let holder = if stored.trim().is_empty() {
+        assignee.clone()
+    } else {
+        stored.trim().to_owned()
+    };
+    if holder == transition_principal {
+        return None;
+    }
+    let previous_assignee = crate::AuthorIdentity::redact_credentials(&assignee).into_owned();
+    let previous_principal = crate::AuthorIdentity::redact_credentials(&holder).into_owned();
+    Some(serde_json::json!({
+        "previous_assignee": previous_assignee,
+        "previous_principal": previous_principal,
+    }))
+}
+
 /// Builds the same evidence recovery tokens using the actual disposable tracker root.
 fn close_recovery(display_root: &Path, document: &ItemDocument) -> Option<Value> {
     let (flags, command, args) = close_evidence_tokens(display_root, document)?;
@@ -2997,7 +3044,8 @@ pub(crate) fn close_item(
         && !request.fields.force
     {
         let mut context = serde_json::json!({});
-        if let Some(recovery) = close_recovery(display_root, &before) {
+        if let Some(mut recovery) = close_recovery(display_root, &before) {
+            bind_terminal_close_retry(&mut recovery, &before);
             context["recovery"] = recovery;
         }
         return Err(close_refusal(
@@ -3040,6 +3088,10 @@ pub(crate) fn close_item(
             ));
         }
     }
+    let released_claim = released_claim_by_other(
+        &before,
+        &crate::ownership::caller_principal(&request.author),
+    );
     let mut document = before.clone();
     let mut inline = Vec::new();
     for (key, option) in [
@@ -3175,6 +3227,13 @@ pub(crate) fn close_item(
             changed.push(field);
         }
     }
+    if let Some(released) = &released_claim {
+        warnings.push(format!(
+            "claim_released:{}:{}",
+            request.id,
+            released["previous_assignee"].as_str().unwrap_or_default()
+        ));
+    }
     let previous_blocker = ownership_text(&document, "blocked_by");
     let mut blockers = Vec::new();
     if !previous_blocker.trim().is_empty() {
@@ -3246,6 +3305,9 @@ pub(crate) fn close_item(
         ));
     }
     receipt["completion"] = completion.clone();
+    if let Some(released) = released_claim {
+        receipt["released_claim"] = released;
+    }
     let _gate = fence_item(pm_root, &request.id, &lock, settings.locks.ttl_seconds)?;
     let mut result = commit_mutation_with_context(
         pm_root,

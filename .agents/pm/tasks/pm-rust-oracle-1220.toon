@@ -6,26 +6,32 @@ status: in_progress
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-22T12:04:41.895Z"
-updated_at: "2026-12-22T12:18:30.406Z"
+updated_at: "2026-12-22T12:38:41.102Z"
 assignee: pi-glm
 claim_principal: pi-glm
 author: pi-glm
 estimated_minutes: 150
 acceptance_criteria: "Every oracle pin names the same published version and cargo fmt, clippy, the parity test files and the tests of every changed module pass locally with CARGO_BUILD_JOBS=2."
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-22T12:04:49.509Z",pi-glm,"Read ops/agent-queue/_rules-2026-10-13.md and the 2026.12.5 refresh (#250, d2beaa6). npm view @unbrained/pm-cli version reports 2026.12.20 (published 2026-12-20T17:32Z, more than one day old); 2026.12.15 from Dependabot #298 is older. Target: 2026.12.20. Main pins tests/oracle, tests/bench-oracle and the crash harness to 2026.12.5; COMPATIBLE_PM_VERSION is src/lib.rs:78."
   "2026-12-22T12:06:36.214Z",pi-glm,"Read the published release notes 2026.12.6 through 2026.12.20. Candidates for the native slice: GH-1824 offline update evidence, GH-1838/1850/1853 close and create recovery guidance, GH-1851 close of a foreign claim, GH-1855 flag-typo recovery bundle, GH-1854 context has_more, GH-1847 credential redaction, GH-1827..1829 SDK transaction dispositions. Re-pinned both package manifests and lockfiles (npm install --package-lock-only, zero vulnerabilities), src/lib.rs, extension_health.rs doc, crash-harness.mts, README, COMPATIBILITY.md and NATIVE_HOT_PATHS.md to 2026.12.20. Now running the parity suites."
-files[10]{path,scope}:
+  "2026-12-22T12:38:34.282Z",pi-glm,"Close parity against 2026.12.20: a close that clears another principal's claim now emits claim_released and released_claim, including with --force; strict ownership still refuses unless --force. An already-terminal close refusal appends --expect-hash of the observed item revision to the evidence update. close_differential: 11 passed. Unit tests close_reports_foreign_claims_and_binds_terminal_retries and closure_ownership_and_predecessor_storage passed."
+files[12]{path,scope}:
   docs/COMPATIBILITY.md,project
   docs/NATIVE_HOT_PATHS.md,project
   README.md,project
   scripts/crash-harness.mts,project
   src/lib.rs,project
+  src/mutation.rs,project
   src/orientation_context/extension_health.rs,project
   tests/bench-oracle/package-lock.json,project
   tests/bench-oracle/package.json,project
   tests/oracle/package-lock.json,project
   tests/oracle/package.json,project
+  tests/support/mutation_unit.rs,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test -j 2 --locked --all-features --lib close_reports_foreign_claims_and_binds_terminal_retries,project,pi-glm,"2026-12-22T12:38:40.148Z",local_mutation,fix/oracle-refresh
+  cargo test -j 2 --locked --all-features --test close_differential,project,pi-glm,"2026-12-22T12:38:40.148Z",local_mutation,fix/oracle-refresh
 docs[3]{path,scope,note}:
   docs/COMPATIBILITY.md,project,Oracle version pins updated to 2026.12.20
   docs/NATIVE_HOT_PATHS.md,project,Oracle version pins updated to 2026.12.20
