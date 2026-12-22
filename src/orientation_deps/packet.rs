@@ -764,7 +764,10 @@ pub(super) fn read(
                 context["recovery"] =
                     json!({"suggested_retry":command(&args),"suggested_retry_args":args});
             } else {
-                context["next_steps"] = json!([crate::refusal::SCOPE_LOSS_STEP]);
+                context["next_steps"] = json!([
+                    crate::refusal::SCOPE_LOSS_STEP,
+                    "Clear DepsOptions::cursor and repeat the query."
+                ]);
             }
             Err(crate::collections::refusal(detail, 2, context))
         }

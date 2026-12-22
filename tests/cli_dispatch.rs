@@ -1135,11 +1135,9 @@ fn non_utf8_workspace_argument_refuses_a_bad_cursor_without_panic()
         payload["next_steps"][1],
         "Repeat the original query without --after to obtain a fresh cursor."
     );
-    assert!(
-        payload["next_steps"][0]
-            .as_str()
-            .is_some_and(|step| step.contains("exact recovery commands are omitted"))
-    );
+    assert!(payload["next_steps"][0].as_str().is_some_and(|step| {
+        step.contains("tracker path needed by this recovery cannot be encoded as UTF-8")
+    }));
     Ok(())
 }
 
@@ -4727,7 +4725,7 @@ fn revision_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dy
         let text = String::from_utf8(output.stderr)?;
         assert!(!text.contains('\u{fffd}'), "{text}");
         assert!(
-            text.contains("exact recovery commands are omitted"),
+            text.contains("tracker path needed by this recovery cannot be encoded as UTF-8"),
             "{text}"
         );
         assert!(text.contains("--fields item_hash"), "{text}");
@@ -5073,6 +5071,62 @@ fn scope_loss_recovery_resolves_same_tracker() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
+/// An exact explicit alias can still scope recovery to a non-UTF-8 tracker.
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_utf8_alias_preserves_recovery_scope() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    expect_ok(
+        &fixture,
+        &[
+            "files",
+            "sample-cli",
+            "--add",
+            "path=source.rs,note=first",
+            "--author=cli-agent",
+        ],
+    )?;
+    let parent = tempfile::tempdir()?;
+    let project = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
+    fs::rename(fixture.keep(), &project)?;
+    let files = ["files", "sample-cli", "--add", "path=source.rs,note=second"];
+    let alias = parent.path().join("tracker-alias");
+    std::os::unix::fs::symlink(&project, &alias)?;
+    let alias_path = alias.to_str().ok_or("UTF-8 alias")?;
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(parent.path())
+        .env("PM_COMMAND_SHELL", "posix")
+        .args(["--pm-path", alias_path])
+        .args(files)
+        .args(["--author=cli-agent", "--json"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let alias_refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(
+        alias_refusal["recovery"]["suggested_retry_args"][1], alias_path,
+        "{alias_refusal}"
+    );
+    assert!(!String::from_utf8(output.stderr)?.contains('\u{fffd}'));
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(parent.path())
+        .arg(format!("--pm-path={alias_path}"))
+        .args(["assurance", "show", "gate", "missing", "--json"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let text = String::from_utf8(output.stderr)?;
+    assert!(!text.contains('\u{fffd}'));
+    let assurance: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(assurance["recovery"]["normalized_args"][1], alias_path);
+    assert!(assurance["recovery"].get("next_best_command").is_none());
+    assert_eq!(
+        assurance["next_steps"][0],
+        pm_rust::refusal::SCOPE_LOSS_STEP
+    );
+    Ok(())
+}
+
 struct WithheldRecoveryCase {
     name: &'static str,
     code: &'static str,
@@ -5240,6 +5294,21 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
         code: "invalid_argument_value",
         exit: 2,
         args: &["assurance", "show", "gate", "sample-missing"],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "direction with terminal controls",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--direction",
+            "out\x1bgoing\x07",
+        ],
         manual: &[],
         has_retry: false,
     },
@@ -5452,7 +5521,9 @@ fn check_unscoped_producer_facts(
         } else {
             baseline[field].clone()
         };
-        if receipt[field] != expected {
+        if receipt[field] != expected
+            && !(field == "required" && case.name == "assurance discovery")
+        {
             return Err(format!("changed producer fact {field}: {text}").into());
         }
     }
@@ -5476,8 +5547,7 @@ fn check_unscoped_facts(
     text: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let recovery = &receipt["recovery"];
-    let scope_help =
-        "The tracker path cannot be encoded as UTF-8, so exact recovery commands are omitted.";
+    let scope_help = "The tracker path needed by this recovery cannot be encoded as UTF-8.";
     if steps.contains("Add --dry-run to preview cleanup.") {
         return Err(format!("detached cleanup preview: {text}").into());
     }
@@ -5527,6 +5597,16 @@ fn check_unscoped_facts(
                 && !steps.contains("Repeat close")
         }
         "invalid identity" => steps.contains("Rerun with --author set to a plain name."),
+        "rejected packet cursor" => {
+            steps
+                .matches("Repeat the original query without --cursor")
+                .count()
+                == 1
+                && !steps.contains("DepsOptions::cursor")
+        }
+        "assurance discovery" => {
+            text.contains("assurance list gate") && text.contains("output budget")
+        }
         "rejected cursor" => {
             steps.contains("Repeat the original query without --after to obtain a fresh cursor.")
         }
@@ -5542,6 +5622,12 @@ fn check_unscoped_facts(
         }
         _ => text.contains("What is required:") || receipt["required"].is_string(),
     };
+    if case.name == "direction with terminal controls"
+        && (text.contains(['\x1b', '\x07'])
+            || receipt.is_null() && (!text.contains(r"\x1b") || !text.contains(r"\x07")))
+    {
+        return Err(format!("unescaped orientation controls: {text:?}").into());
+    }
     if !keeps_evidence
         || unscoped_advice_contains_command(receipt, steps, text)
         || recovery.get("normalized_args").is_some()

@@ -6,6 +6,13 @@ use clap::Parser as _;
 /// Refusal recovery preserves all path bytes and replaces the rejected section occurrence.
 #[test]
 fn review154_lossless_retry_and_argument_roles() {
+    let diagnostic = |payload: &serde_json::Value, text| {
+        super::orientation_diagnostic_text(
+            payload,
+            text,
+            super::current_orientation_refusal(payload),
+        )
+    };
     let command = pm_rust::render_pm_command([
         "--pm-path",
         "tracker\twith\r\ncharacters",
@@ -15,7 +22,7 @@ fn review154_lossless_retry_and_argument_roles() {
     ]);
     let payload =
         serde_json::json!({"recovery":{"normalized_args":["context"],"suggested_retry":command}});
-    let displayed = super::orientation_diagnostic_text(
+    let displayed = diagnostic(
         &payload,
         format!("diagnostic\ttext\r\n  suggested_retry: {command}\n"),
     );
@@ -28,7 +35,7 @@ fn review154_lossless_retry_and_argument_roles() {
         "review154: diagnostic text still sanitizes controls"
     );
     assert_eq!(
-        super::orientation_diagnostic_text(&payload, "diagnostic\r\ntext\r".into()),
+        diagnostic(&payload, "diagnostic\r\ntext\r".into()),
         "diagnostic\ntext\\r"
     );
     for flag in ["--pm-path", "--path", "--workspace"] {
@@ -40,25 +47,25 @@ fn review154_lossless_retry_and_argument_roles() {
             let payload = serde_json::json!({"recovery":{"normalized_args":["context"],"attempted_command":scoped}});
             // The attempt is a report, so its path gets the published cleanup.
             assert_eq!(
-                super::orientation_diagnostic_text(&payload, scoped.clone()),
+                diagnostic(&payload, scoped.clone()),
                 scoped.replace('\t', " ").replace("\r\n", "\n")
             );
         }
     }
     let malformed = serde_json::json!({"recovery":{"normalized_args":["context"],"attempted_command":"pm \"unterminated"}});
     assert_eq!(
-        super::orientation_diagnostic_text(&malformed, "diagnostic\ttext".into()),
+        diagnostic(&malformed, "diagnostic\ttext".into()),
         "diagnostic text"
     );
     // Terminal escape and bell characters are shown escaped, never emitted raw.
     assert_eq!(
-        super::orientation_diagnostic_text(&malformed, "escape\u{1b}[31m bell\u{7}".into()),
+        diagnostic(&malformed, "escape\u{1b}[31m bell\u{7}".into()),
         r"escape\x1b[31m bell\x07"
     );
     let rejected = pm_rust::render_pm_command(["context", "--token-budget", "\u{85}1000"]);
     let numeric = serde_json::json!({"recovery":{"normalized_args":["context"],"attempted_command":rejected}});
     assert_eq!(
-        super::orientation_diagnostic_text(&numeric, rejected.clone()),
+        diagnostic(&numeric, rejected.clone()),
         rejected.replace('\u{85}', " "),
         "review154: an attempted command keeps no control character except line breaks"
     );
@@ -1090,11 +1097,9 @@ fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
             );
             assert_eq!(receipt["next_steps"][1], "normal repair");
             assert_eq!(receipt["next_steps"].as_array().map(Vec::len), Some(2));
-            assert!(
-                receipt["next_steps"][0]
-                    .as_str()
-                    .is_some_and(|step| { step.contains("exact recovery commands are omitted") })
-            );
+            assert!(receipt["next_steps"][0].as_str().is_some_and(|step| {
+                step.contains("tracker path needed by this recovery cannot be encoded as UTF-8")
+            }));
         } else {
             assert_eq!(receipt, normal);
         }

@@ -1284,9 +1284,9 @@ fn context_path_usage(args: &[String]) -> Option<(serde_json::Value, bool)> {
     Some((payload, json))
 }
 
-/// Resolves implicit tracker scope without replacing an unencodable explicit spelling.
-fn refusal_tracker_scope(path: PathBuf) -> PathBuf {
-    if path.to_str().is_none() {
+/// Resolves implicit scope while keeping every explicit tracker spelling intact.
+fn refusal_tracker_scope(path: PathBuf, raw: &[String]) -> PathBuf {
+    if Invocation::parse(raw).scope().is_some() {
         return path;
     }
     match Workspace::discover(&path) {
@@ -1307,13 +1307,14 @@ fn run_cli() -> ExitCode {
     let raw = raw_invocation();
     let args = published_read_arguments(&raw);
     if let Some((payload, json)) = context_path_usage(&args) {
-        let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)));
+        let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)), &raw);
+        let orientation = current_orientation_refusal(&payload);
         let payload = complete_scoped_refusal(&payload, &raw, Some(&scope));
         let mut stderr = std::io::stderr().lock();
         let _ = if json {
             write_json_to(&mut stderr, &payload)
         } else {
-            write_cursor_refusal_to(&mut stderr, &payload)
+            write_readable_refusal_to(&mut stderr, &payload, false, orientation)
         };
         return ExitCode::from(2);
     }
@@ -1419,7 +1420,7 @@ fn run_cli() -> ExitCode {
                 }
                 attach_settings_warning(&mut payload, settings_warning);
                 let scope =
-                    refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)));
+                    refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)), &raw);
                 let _ = write_command_refusal_to(
                     &mut stderr,
                     payload["detail"].as_str().unwrap_or_default(),
@@ -1457,7 +1458,7 @@ fn run_cli() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let tracker_scope = refusal_tracker_scope(tracker_scope);
+            let tracker_scope = refusal_tracker_scope(tracker_scope, &raw);
             // The budget receipt's writer already delivered its diagnostics.
             if matches!(
                 error.downcast_ref::<pm_rust::PmRustError>(),
@@ -1727,18 +1728,6 @@ fn complete_scoped_refusal(
     if scope_lost {
         remove_unscoped_recovery(&mut payload);
     } else {
-        if payload["code"] == "stale_lock_requires_override" {
-            // The producer groups the cleanup and preview until scope is known.
-            payload["next_steps"] = payload["next_steps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-                .flat_map(str::lines)
-                .map(serde_json::Value::from)
-                .collect::<Vec<_>>()
-                .into();
-        }
         preserve_refusal_scope(&mut payload, raw);
         bind_recovery_examples(&mut payload);
     }
@@ -1793,7 +1782,12 @@ fn complete_scoped_refusal(
             .as_array()
             .cloned()
             .unwrap_or_default();
-        steps.retain(|existing| existing != refusal::SCOPE_LOSS_STEP);
+        steps.retain(|existing| {
+            !matches!(
+                existing.as_str(),
+                Some(refusal::SCOPE_LOSS_STEP | refusal::STALE_LOCK_PREVIEW)
+            )
+        });
         steps.insert(0, step.into());
         payload["next_steps"] = steps.into();
     } else {
@@ -1971,13 +1965,14 @@ fn write_identity_refusal(
     };
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":2});
     let raw = raw_invocation();
-    let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)));
+    let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)), &raw);
     let mut scoped = payload.clone();
     if scope.to_str().is_some() {
         preserve_refusal_scope(&mut scoped, &raw);
     } else {
         remove_unscoped_recovery(&mut scoped);
     }
+    let orientation = current_orientation_refusal(&payload);
     let mut payload = complete_scoped_refusal(&payload, &raw, Some(&scope));
     let other_arguments_redacted =
         payload["recovery"]["normalized_args"] != scoped["recovery"]["normalized_args"];
@@ -1997,7 +1992,7 @@ fn write_identity_refusal(
         payload["why"] = serde_json::json!(
             "pm enforces explicit, deterministic contracts for data and command semantics."
         );
-        write_cursor_refusal_to(writer, &payload)
+        write_readable_refusal_to(writer, &payload, false, orientation)
     }
 }
 
@@ -2107,7 +2102,12 @@ fn write_command_refusal_to(
         if matches!(command, Some("close" | "update")) {
             escape_mutation_display(&mut payload);
         }
-        write_readable_refusal_to(writer, &payload, terminal_close)
+        write_readable_refusal_to(
+            writer,
+            &payload,
+            terminal_close,
+            current_orientation_refusal(&source),
+        )
     }
 }
 
@@ -2207,13 +2207,16 @@ fn command_error_json(
         .filter(|_| context["code"] == "invalid_query_cursor")
     {
         let mut payload = cursor_error_json("invalid_query_cursor", detail, args);
-        let retry = recovery.get("suggested_retry").cloned();
+        let advice = recovery
+            .get("suggested_retry")
+            .or_else(|| context["next_steps"].get(0))
+            .cloned();
         let steps = payload["next_steps"]
             .as_array()
             .into_iter()
             .flatten()
             .cloned()
-            .chain(retry)
+            .chain(advice)
             .collect::<Vec<_>>();
         payload["next_steps"] = serde_json::json!(steps);
         for (key, value) in recovery {
@@ -3230,8 +3233,12 @@ fn duplicate_refusal_detail(payload: &serde_json::Value) -> bool {
 }
 
 /// Preserves line breaks while replacing control characters in current diagnostic text.
-fn orientation_diagnostic_text(payload: &serde_json::Value, text: String) -> String {
-    if !current_orientation_refusal(payload) {
+fn orientation_diagnostic_text(
+    payload: &serde_json::Value,
+    text: String,
+    orientation: bool,
+) -> String {
+    if !orientation {
         return text;
     }
     let recovery = &payload["recovery"];
@@ -3311,12 +3318,13 @@ fn push_diagnostic_char(output: &mut String, ch: char, before_line_feed: bool) {
     }
 }
 
-/// Writes readable refusals outside the mutation dispatcher.
+/// Writes readable refusals directly in renderer tests.
+#[cfg(test)]
 fn write_cursor_refusal_to(
     writer: &mut dyn Write,
     payload: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    write_readable_refusal_to(writer, payload, false)
+    write_readable_refusal_to(writer, payload, false, current_orientation_refusal(payload))
 }
 
 /// Renders the refusal with closure details selected by the parsed invocation.
@@ -3325,6 +3333,7 @@ fn write_readable_refusal_to(
     writer: &mut dyn Write,
     payload: &serde_json::Value,
     terminal_close: bool,
+    orientation: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let attempted = payload["recovery"]["attempted_command"]
         .as_str()
@@ -3430,7 +3439,8 @@ fn write_readable_refusal_to(
 
     append_recovery_domains(&mut parts, &payload["recovery"]);
     writer.write_all(
-        orientation_diagnostic_text(payload, format!("{}\n", parts.join("\n"))).as_bytes(),
+        orientation_diagnostic_text(payload, format!("{}\n", parts.join("\n")), orientation)
+            .as_bytes(),
     )?;
     writer.flush()?;
     Ok(())

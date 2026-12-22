@@ -85,6 +85,9 @@ impl Workspace {
             context["examples"] = json!([command]);
             context["recovery"] = json!({"next_best_command":command,"suggested_retry":command,"suggested_retry_args":args});
         } else {
+            context["required"] = json!(format!(
+                "Choose a configured {kind} declaration ID using the assurance list {kind} operation with an output budget."
+            ));
             context["next_steps"] = json!([crate::refusal::SCOPE_LOSS_STEP]);
         }
         Err(crate::collections::refusal(

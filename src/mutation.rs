@@ -3516,17 +3516,21 @@ fn stale_ownership_lock_refusal(
     let path = format!("locks/{id}.lock");
     let warning = lock_receipt_warning(receipt);
     let suffix = warning.map_or_else(String::new, |warning| format!(" ({warning})"));
-    let cleanup = if warning.is_none()
+    let mut steps = if warning.is_none()
         && receipt
             .as_ref()
             .is_ok_and(|value| gc_can_remove_lock(value, timestamp))
     {
-        "pm gc --scope locks\nAdd --dry-run to preview cleanup.".to_owned()
+        vec![
+            "pm gc --scope locks".to_owned(),
+            crate::refusal::STALE_LOCK_PREVIEW.to_owned(),
+        ]
     } else {
-        format!(
+        vec![format!(
             "Remove {path} from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed."
-        )
+        )]
     };
+    steps.push(RETRY_STALE_LOCK.to_owned());
     ownership_refusal(
         format!(
             "Lock {id} is stale{suffix}; remove the expired lease, or rerun with --force where this command accepts it"
@@ -3534,7 +3538,7 @@ fn stale_ownership_lock_refusal(
         serde_json::json!({
             "code": "stale_lock_requires_override",
             "required": RETRY_STALE_LOCK,
-            "next_steps": [cleanup, RETRY_STALE_LOCK],
+            "next_steps": steps,
             "why": format!("The lease in {path} is past its TTL, and force_required_for_stale_lock keeps an expired lease until it is removed explicitly."),
             "details": {"lock_id":id,"lock_path":path}
         }),

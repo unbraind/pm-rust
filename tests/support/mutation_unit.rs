@@ -7974,6 +7974,20 @@ fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn st
         return Err("expected SDK partial failure".into());
     };
     for context in [context, partial] {
+        let steps = context["next_steps"].as_array().ok_or("SDK next steps")?;
+        assert!(
+            steps.windows(2).any(|pair| {
+                pair[0] == "pm gc --scope locks" && pair[1] == "Add --dry-run to preview cleanup."
+            }),
+            "{steps:?}"
+        );
+        for step in steps
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|step| step.starts_with("pm "))
+        {
+            assert!(crate::parse_recovery_command(step).is_some(), "{step:?}");
+        }
         let fields = context.as_object().ok_or("refusal context object")?;
         assert!(
             fields.keys().all(|field| matches!(

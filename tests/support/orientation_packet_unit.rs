@@ -1145,7 +1145,10 @@ fn packet_recovery_never_exports_lossy_tracker_paths() -> Result<(), Box<dyn std
     let path = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
     fs::rename(fixture.keep(), &path)?;
     let workspace = Workspace::discover(&path)?;
-    for (budget, cursor) in [(Some("1"), None), (None, Some("invalid"))] {
+    let stale = crate::pagination::encode(
+        &json!({"version":1,"fingerprint":"stale","after_id":"sample-root"}),
+    );
+    for (budget, cursor) in [(Some("1"), None), (None, Some(stale.as_str()))] {
         let options = DepsOptions {
             format: Some("context".to_owned()),
             token_budget: budget.map(str::to_owned),
@@ -1158,10 +1161,11 @@ fn packet_recovery_never_exports_lossy_tracker_paths() -> Result<(), Box<dyn std
             return Err("expected packet refusal".into());
         };
         assert!(!context.to_string().contains('\u{fffd}'), "{context}");
-        assert_eq!(
-            context["next_steps"],
-            json!([crate::refusal::SCOPE_LOSS_STEP])
-        );
+        let mut steps = vec![crate::refusal::SCOPE_LOSS_STEP];
+        if cursor.is_some() {
+            steps.push("Clear DepsOptions::cursor and repeat the query.");
+        }
+        assert_eq!(context["next_steps"], json!(steps));
         assert!(context["recovery"].get("suggested_retry_args").is_none());
         assert!(context["recovery"].get("next_best_command").is_none());
     }
