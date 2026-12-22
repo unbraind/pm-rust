@@ -51,8 +51,8 @@ mod workspace;
 
 pub use collections::CollectionOptions;
 pub use command_line::{
-    parse_command_args, parse_recovery_command, pm_path_args, quote_command_arg, render_pm_command,
-    render_pm_rust_command, replay_command,
+    parse_command_args, parse_recovery_command, pm_path_args, quote_command_arg,
+    record_attempted_command, render_pm_command, render_pm_rust_command, replay_command,
 };
 pub use error::PmRustError;
 pub use history::canonical_metadata_pairs;

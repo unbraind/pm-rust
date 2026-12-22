@@ -1072,39 +1072,28 @@ fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
     #[cfg(windows)]
     let malformed = PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]));
     let args = ["files", "sample-one", "--json"].map(str::to_owned);
-    let mut context = serde_json::json!({
+    let context = serde_json::json!({
         "code": "linked_artifact_note_conflict",
         "next_steps": ["normal repair"],
     });
     let detail = "Linked artifact notes disagree.";
     let normal = super::command_error_json(detail, &context, &args, 4);
     assert!(normal["recovery"].is_object());
-    assert_eq!(
-        super::scoped_command_error_json(
-            detail,
-            &context,
-            &args,
-            4,
-            Path::new("selected-\u{fffd}")
-        ),
-        normal
-    );
-
-    let receipt = super::scoped_command_error_json(detail, &context, &args, 4, &malformed);
-    assert_eq!(receipt["code"], "linked_artifact_note_conflict");
-    assert!(receipt.get("recovery").is_none());
-    assert_eq!(
-        receipt["next_steps"],
-        serde_json::json!([
-            "Repeat the original request with the same tracker selected and choose --note-conflict append or replace. The tracker path cannot be encoded as UTF-8 retry arguments."
-        ])
-    );
-
-    context["code"] = serde_json::json!("invalid_argument_value");
-    assert_eq!(
-        super::scoped_command_error_json(detail, &context, &args, 2, &malformed),
-        super::command_error_json(detail, &context, &args, 2)
-    );
+    for scope in [Path::new("selected-\u{fffd}"), &malformed] {
+        let receipt = super::complete_scoped_refusal(&normal, &args, Some(scope));
+        assert_eq!(receipt["code"], "linked_artifact_note_conflict");
+        if scope == malformed {
+            assert!(receipt.get("recovery").is_none());
+            assert_eq!(
+                receipt["next_steps"],
+                serde_json::json!([
+                    "Repeat files on the same tracker from the original directory with the original --add inputs and choose --note-conflict append or replace (the tracker path cannot be encoded as UTF-8 retry arguments)."
+                ])
+            );
+        } else {
+            assert_eq!(receipt, normal);
+        }
+    }
 }
 
 /// A non-UTF-8 argument is published lossily inside the normal cursor refusal.
@@ -1656,6 +1645,9 @@ fn search_recovery_keeps_literal_argument_values() {
 #[test]
 fn command_refusal_encoding_and_recovery_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     let context = serde_json::json!({"code":"unknown_error"});
+    let write = |writer: &mut dyn std::io::Write, args: &[String], payload: &serde_json::Value| {
+        super::write_command_refusal_to(writer, "runtime failed", &context, args, payload, None)
+    };
     for command in ["context", "assurance"] {
         for json in [false, true] {
             let mut args = vec![command.to_owned()];
@@ -1664,13 +1656,7 @@ fn command_refusal_encoding_and_recovery_boundaries() -> Result<(), Box<dyn std:
             }
             let payload = super::command_error_json("runtime failed", &context, &args, 1);
             let mut output = Vec::new();
-            super::write_command_refusal_to(
-                &mut output,
-                "runtime failed",
-                &context,
-                &args,
-                &payload,
-            )?;
+            write(&mut output, &args, &payload)?;
             if json {
                 assert_eq!(
                     serde_json::from_slice::<serde_json::Value>(&output)?["code"],
@@ -1679,16 +1665,7 @@ fn command_refusal_encoding_and_recovery_boundaries() -> Result<(), Box<dyn std:
             } else {
                 assert_eq!(output, b"runtime failed\n");
             }
-            assert!(
-                super::write_command_refusal_to(
-                    &mut WriteFailure,
-                    "runtime failed",
-                    &context,
-                    &args,
-                    &payload
-                )
-                .is_err()
-            );
+            assert!(write(&mut WriteFailure, &args, &payload).is_err());
         }
     }
     let args = vec!["context".to_owned()];
@@ -1740,7 +1717,14 @@ fn command_refusal_encoding_and_recovery_boundaries() -> Result<(), Box<dyn std:
             .iter()
             .any(|step| step == "pm item deps sample-one")
     );
-    super::write_command_refusal_to(&mut Vec::new(), "cursor invalid", &context, &args, &payload)?;
+    super::write_command_refusal_to(
+        &mut Vec::new(),
+        "cursor invalid",
+        &context,
+        &args,
+        &payload,
+        None,
+    )?;
     let list: pm_rust::ListOutput = serde_json::json!({"items":[],"count":0}).into();
     assert!(
         super::write_list_to(
@@ -2321,12 +2305,16 @@ fn takeover_guidance_never_replays_a_credential_shaped_scope() {
     ]
     .map(str::to_owned);
     let result = super::complete_refusal(&payload, &args);
-    // Redaction adds its own advisory before the producer's steps.
-    assert_eq!(
+    assert!(
         result["next_steps"]
             .as_array()
-            .and_then(|steps| steps.last()),
-        Some(&payload["next_steps"][1])
+            .into_iter()
+            .flatten()
+            .any(|step| {
+                step.as_str().is_some_and(|text| {
+                    text.contains("pm claim --force") && text.contains("the same tracker")
+                })
+            })
     );
     assert!(!result.to_string().contains("synthetic-secret"));
     let safe = ["--pm-path", "fixture", "release", "sample-one"];
@@ -3254,7 +3242,7 @@ fn round5_delimited_recovery_and_human_fallback() -> Result<(), Box<dyn std::err
     ] {
         let mut bytes = vec![];
         let source = serde_json::json!({"code":context["code"],"title":"Title","detail":"detail"});
-        super::write_command_refusal_to(&mut bytes, "detail", &context, &args, &source)?;
+        super::write_command_refusal_to(&mut bytes, "detail", &context, &args, &source, None)?;
         assert!(String::from_utf8(bytes)?.contains(expected));
     }
     Ok(())
@@ -3969,7 +3957,7 @@ fn repeated_context_recovery_follows_the_sdk_refusal() -> Result<(), Box<dyn std
     .map(str::to_owned);
     let source = super::orientation_error_json(&detail, &context, &args, exit_code);
     let mut rendered = Vec::new();
-    super::write_command_refusal_to(&mut rendered, &detail, &context, &args, &source)?;
+    super::write_command_refusal_to(&mut rendered, &detail, &context, &args, &source, None)?;
     let payload: serde_json::Value = serde_json::from_slice(&rendered)?;
     assert_eq!(
         payload["examples"],
@@ -3993,6 +3981,14 @@ fn close_scoped_recovery_examples_require_exact_scope() -> Result<(), Box<dyn st
             "recovery":{"next_best_command":"pm update sample-one --resolution value"}});
         super::preserve_refusal_scope(&mut strict, &raw);
         if path.contains('\n') {
+            assert_eq!(
+                super::scope_recovery_command(
+                    "pm history sample-one --limit 5",
+                    &super::invocation_scope(&raw)
+                )
+                .as_deref(),
+                Some("Run history with --limit on the same tracker using the original operands.")
+            );
             assert_eq!(duplicate["examples"], serde_json::json!([]));
             assert!(strict["recovery"].get("next_best_command").is_none());
         } else {

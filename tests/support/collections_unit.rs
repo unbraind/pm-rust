@@ -2009,7 +2009,7 @@ fn sdk_note_conflict_checks_non_utf8_retry_paths_in_memory() -> TestResult {
             assert_eq!(
                 context["next_steps"],
                 json!([
-                    "Run the repair from the original directory with the same tracker selected. The tracker or invocation path cannot be encoded as UTF-8 retry arguments."
+                    "Repeat files on the same tracker from the original directory with the original --add inputs and choose --note-conflict append or replace. The tracker or invocation path cannot be encoded as UTF-8 retry arguments."
                 ])
             );
         }

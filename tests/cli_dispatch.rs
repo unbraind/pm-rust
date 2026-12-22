@@ -1089,11 +1089,12 @@ fn non_utf8_workspace_argument_refuses_a_bad_cursor_without_panic()
     assert_eq!(payload["code"], "invalid_query_cursor");
     assert_eq!(payload["exit_code"], 2);
     assert_eq!(payload["refusal"]["exit_code"], 2);
-    let attempted = payload["recovery"]["attempted_command"]
-        .as_str()
-        .ok_or("missing attempted command")?;
-    assert!(attempted.contains("list"));
-    assert!(!attempted.contains("--workspace"));
+    assert!(payload.get("recovery").is_none());
+    assert!(
+        payload["next_steps"][0]
+            .as_str()
+            .is_some_and(|step| step.contains("the same tracker"))
+    );
     Ok(())
 }
 
@@ -3746,11 +3747,15 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                         !diagnostic.contains(['\x1b', '\x07', '\r']),
                         "{diagnostic:?}"
                     );
-                    // No shell text carries this value exactly, so none is offered.
-                    assert!(!diagnostic.contains("attempted_command"), "{diagnostic:?}");
-                    assert!(diagnostic.contains(
-                        "Use --json for the exact arguments in recovery.normalized_args."
-                    ));
+                    let attempted = diagnostic
+                        .lines()
+                        .find(|line| line.starts_with("  attempted_command: pm "))
+                        .ok_or("attempted command record")?;
+                    assert!(
+                        attempted.contains(r"bad\x1bname\x07with\rcontrols continued"),
+                        "{attempted:?}"
+                    );
+                    assert!(!attempted.chars().any(char::is_control), "{attempted:?}");
                     let option = invocation[invocation.len() - 2];
                     assert!(diagnostic.contains(option), "{diagnostic:?}");
                 }
@@ -4233,9 +4238,9 @@ fn list_shared_budget_preserves_the_cli_replay_prefix() -> Result<(), Box<dyn st
     Ok(())
 }
 
-/// Cmd cannot preserve line endings, including when a strict retry is rebuilt with scope.
+/// Cmd records original line endings and withholds commands that would fold them.
 #[test]
-fn close_cmd_omits_lossy_commands_only() -> Result<(), Box<dyn std::error::Error>> {
+fn close_cmd_records_attempt_and_omits_lossy_retry() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = workspace()?;
     seed_item(&workspace)?;
     for terminal in [false, true] {
@@ -4271,10 +4276,7 @@ fn close_cmd_omits_lossy_commands_only() -> Result<(), Box<dyn std::error::Error
         assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
         let payload: serde_json::Value = serde_json::from_slice(&output.stderr)?;
         let recovery = &payload["recovery"];
-        for (command, argv) in [
-            ("attempted_command", "normalized_args"),
-            ("suggested_retry", "suggested_retry_args"),
-        ] {
+        for argv in ["normalized_args", "suggested_retry_args"] {
             assert!(
                 recovery[argv]
                     .as_array()
@@ -4282,9 +4284,21 @@ fn close_cmd_omits_lossy_commands_only() -> Result<(), Box<dyn std::error::Error
                     .iter()
                     .any(|arg| arg == evidence)
             );
-            assert!(recovery.get(command).is_none(), "{command}");
         }
-        assert!(!String::from_utf8(run().output()?.stderr)?.contains("first second"));
+        assert!(
+            recovery["attempted_command"]
+                .as_str()
+                .ok_or("attempted command")?
+                .contains(evidence)
+        );
+        assert!(recovery.get("suggested_retry").is_none());
+        let human = String::from_utf8(run().output()?.stderr)?;
+        assert!(
+            human
+                .lines()
+                .any(|line| line.contains("attempted_command:") && line.contains("first second"))
+        );
+        assert!(!human.contains("suggested_retry:") && !human.contains("Run: pm close"));
     }
     Ok(())
 }
@@ -4325,16 +4339,20 @@ fn close_human_escapes_controls_only_for_display() -> Result<(), Box<dyn std::er
         assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
         let text = String::from_utf8(output.stderr)?;
         assert!(!text.chars().any(|ch| ch.is_control() && ch != '\n'));
-        assert!(!text.contains("left"), "{text}");
+        assert!(text.contains(r"left\x1b[31m\x07 middle end"), "{text}");
         assert!(!text.contains("Run: pm close"));
-        assert!(!text.contains("attempted_command:"));
+        assert!(text.contains("attempted_command:"));
         assert!(!text.contains("suggested_retry:"));
         assert!(text.contains("--json") && text.contains("recovery.suggested_retry_args"));
         let payload: serde_json::Value =
             serde_json::from_slice(&run().arg("--json").output()?.stderr)?;
-        for key in ["attempted_command", "suggested_retry"] {
-            assert!(payload["recovery"].get(key).is_none());
-        }
+        assert!(
+            payload["recovery"]["attempted_command"]
+                .as_str()
+                .ok_or("attempted command")?
+                .contains(evidence)
+        );
+        assert!(payload["recovery"].get("suggested_retry").is_none());
         for key in ["normalized_args", "suggested_retry_args"] {
             assert!(
                 payload["recovery"][key]
@@ -4546,4 +4564,307 @@ fn update_lock_recovery_never_offers_a_different_tracker() -> Result<(), Box<dyn
         );
     }
     Ok(())
+}
+
+/// Covers recovery advice across the CLI's actual tracker and output boundaries.
+#[test]
+fn withheld_recovery_keeps_usable_guidance() -> Result<(), Box<dyn std::error::Error>> {
+    use std::ffi::OsStr;
+
+    let probe = tempfile::tempdir()?;
+    let scopes = [
+        OsStr::new("ordinary"),
+        #[cfg(not(windows))]
+        OsStr::new("line\nbreak"),
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            OsStr::from_bytes(b"non-utf8-\xff")
+        },
+    ];
+
+    let mut failures = Vec::new();
+    for scope in scopes {
+        match fs::create_dir(probe.path().join(scope)) {
+            Ok(()) => {}
+            // macOS filesystems can reject names that cannot be represented as UTF-8.
+            // The refusal scope is also exercised in memory on Unix and Windows.
+            Err(_) if cfg!(target_os = "macos") && scope.to_str().is_none() => continue,
+            Err(error) => return Err(error.into()),
+        }
+        for case in WITHHELD_RECOVERY_CASES {
+            for json in [false, true] {
+                if let Err(error) = check_withheld_recovery(scope, case, json) {
+                    failures.push(format!("{} {scope:?} json={json}: {error}", case.name));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+struct WithheldRecoveryCase {
+    name: &'static str,
+    code: &'static str,
+    exit: i32,
+    args: &'static [&'static str],
+    manual: &'static [&'static str],
+    has_retry: bool,
+}
+
+const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
+    WithheldRecoveryCase {
+        name: "revision conflict",
+        code: "item_revision_conflict",
+        exit: 4,
+        args: &[
+            "update",
+            "sample-cli",
+            "--title",
+            "Changed",
+            "--expect-hash",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        ],
+        manual: &["get", "--fields item_hash", "update", "--expect-hash"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "note conflict",
+        code: "linked_artifact_note_conflict",
+        exit: 4,
+        args: &["files", "sample-cli", "--add", "path=source.rs,note=second"],
+        manual: &["files", "--add", "--note-conflict"],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "close evidence",
+        code: "close_validation_missing_fields",
+        exit: 2,
+        args: &[
+            "close",
+            "sample-cli",
+            "--validate-close",
+            "strict",
+            "Reason",
+        ],
+        manual: &[
+            "close",
+            "--resolution",
+            "--expected-result",
+            "--actual-result",
+        ],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "delimited close evidence",
+        code: "close_validation_missing_fields",
+        exit: 2,
+        args: &[
+            "close",
+            "sample-cli",
+            "--validate-close",
+            "strict",
+            "--",
+            "--resolution",
+        ],
+        manual: &[
+            "close",
+            "--resolution",
+            "--expected-result",
+            "--actual-result",
+        ],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "repeat close",
+        code: "command_failed",
+        exit: 4,
+        args: &["close", "sample-cli", "Again"],
+        manual: &[
+            "update",
+            "--resolution",
+            "--expected-result",
+            "--actual-result",
+            "--expect-hash",
+        ],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "release after close",
+        code: "release_claim_ended_by_close",
+        exit: 4,
+        args: &["release", "sample-cli", "--pause", "--force"],
+        manual: &["claim", "--force"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "duplicate target",
+        code: "duplicate_target_missing",
+        exit: 2,
+        args: &["close", "sample-cli", "--duplicate-of", "sample-missing"],
+        manual: &["close", "--duplicate-of"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "lock conflict",
+        code: "lock_conflict",
+        exit: 4,
+        args: &["update", "sample-cli", "--title", "Retry"],
+        manual: &["update", "--title"],
+        has_retry: true,
+    },
+];
+
+fn check_withheld_recovery(
+    scope: &std::ffi::OsStr,
+    case: &WithheldRecoveryCase,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let output = run_scoped_refusal(scope, case, json)?;
+    let text = String::from_utf8(output.stderr)?;
+    if output.status.code() != Some(case.exit) || !output.stdout.is_empty() {
+        return Err(format!("unexpected status {}: {text}", output.status).into());
+    }
+    let structured =
+        json || case.code == "lock_conflict" || case.code == "duplicate_target_missing";
+    let receipt: serde_json::Value = if structured {
+        serde_json::from_str(&text)?
+    } else {
+        if !text.starts_with("Error: ") {
+            return Err("expected readable refusal".into());
+        }
+        serde_json::Value::Null
+    };
+    if structured && receipt["code"] != case.code {
+        return Err(format!("wrong refusal code: {text}").into());
+    }
+
+    if scope == "ordinary" {
+        return Ok(());
+    }
+    let steps = if structured {
+        receipt["next_steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        text.split_once("Next steps:\n")
+            .map_or("", |(_, steps)| {
+                steps.split("\n\n").next().unwrap_or_default()
+            })
+            .to_owned()
+    };
+    if steps.is_empty() || text.contains('\u{fffd}') {
+        return Err(format!("missing usable next steps: {text}").into());
+    }
+    for field in [
+        "next_best_command",
+        "suggested_retry",
+        "suggested_retry_args",
+        "normalized_args",
+    ] {
+        let reference = format!("recovery.{field}");
+        let names_field = text
+            .match_indices(&reference)
+            .any(|(index, _)| !text[index + reference.len()..].starts_with('_'));
+        if names_field
+            && (structured && receipt["recovery"].get(field).is_none()
+                || !structured && matches!(field, "next_best_command" | "suggested_retry"))
+        {
+            return Err(format!("dangling {reference}: {text}").into());
+        }
+    }
+    if case.has_retry
+        && let Some(scope) = scope.to_str()
+    {
+        if structured {
+            let args = receipt["recovery"]["suggested_retry_args"]
+                .as_array()
+                .ok_or("missing retry argv")?;
+            if !args.iter().any(|arg| arg == scope) {
+                return Err(format!("retry lost tracker scope: {text}").into());
+            }
+        } else if !text.contains("recovery.suggested_retry_args") {
+            return Err(format!("missing exact argv guidance: {text}").into());
+        }
+    } else if !steps.lines().any(|step| {
+        step.contains("the same tracker") && case.manual.iter().all(|word| step.contains(word))
+    }) {
+        return Err(format!("missing manual repair: {text}").into());
+    }
+    Ok(())
+}
+
+fn run_scoped_refusal(
+    scope: &std::ffi::OsStr,
+    case: &WithheldRecoveryCase,
+    json: bool,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    let parent = tempfile::tempdir()?;
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    match case.name {
+        "note conflict" => expect_ok(
+            &fixture,
+            &[
+                "files",
+                "sample-cli",
+                "--add",
+                "path=source.rs,note=first",
+                "--author=cli-agent",
+            ],
+        )?,
+        "repeat close" | "release after close" => {
+            if case.name == "release after close" {
+                expect_ok(&fixture, &["claim", "sample-cli", "--author=cli-agent"])?;
+            }
+            expect_ok(
+                &fixture,
+                &[
+                    "close",
+                    "sample-cli",
+                    "Done",
+                    "--validate-close",
+                    "off",
+                    "--author=cli-agent",
+                ],
+            )?;
+            if case.name == "release after close" {
+                expect_ok(
+                    &fixture,
+                    &["claim", "sample-cli", "--force", "--author=other-agent"],
+                )?;
+            }
+        }
+        _ => {}
+    }
+    let selected = parent.path().join(scope);
+    fs::rename(fixture.keep(), &selected)?;
+    let _gate = if case.code == "lock_conflict" {
+        let gate = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(selected.join(".agents/pm/locks/sample-cli.lock.gate-lease"))?;
+        gate.try_lock()?;
+        Some(gate)
+    } else {
+        None
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
+        .current_dir(parent.path())
+        .env("PM_COMMAND_SHELL", "posix")
+        .env("PM_LOCK_WAIT_MS", "0")
+        .arg("--pm-path")
+        .arg(scope)
+        .arg(case.args[0])
+        .arg("--author=cli-agent");
+    if json {
+        command.arg("--json");
+    }
+    Ok(command.args(&case.args[1..]).output()?)
 }

@@ -38,6 +38,10 @@ impl Dialect {
 
     /// Renders one token, leaving only this shell's bare-token vocabulary unquoted.
     fn quote(self, value: &str) -> String {
+        self.quote_token(value, false)
+    }
+
+    fn quote_token(self, value: &str, record: bool) -> String {
         let bare = !value.is_empty()
             && value.bytes().all(|b| {
                 b.is_ascii_alphanumeric()
@@ -64,6 +68,9 @@ impl Dialect {
                 }
                 quoted.push('"');
                 quoted
+            }
+            Self::Cmd if !record => {
+                quote_cmd(&value.replace("\r\n", " ").replace(['\r', '\n'], " "))
             }
             Self::Cmd => quote_cmd(value),
             // PowerShell's unary comma makes a one-member array in expression mode:
@@ -102,7 +109,6 @@ fn cmd_meta(ch: char) -> bool {
 
 /// Applies Windows argv quoting, then cmd's caret quoting for percent and inner quotes.
 fn quote_cmd(value: &str) -> String {
-    let value = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
     let mut quoted = String::from("\"");
     let mut slashes = 0;
     for ch in value.chars() {
@@ -174,6 +180,17 @@ where
     let shell = Dialect::current();
     std::iter::once(binary.to_owned())
         .chain(args.into_iter().map(|arg| shell.quote(arg.as_ref())))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Records the attempted argv, retaining values that cannot be replayed as shell advice.
+#[doc(hidden)]
+#[must_use]
+pub fn record_attempted_command<S: AsRef<str>>(binary: &str, args: &[S]) -> String {
+    let shell = Dialect::current();
+    std::iter::once(binary.to_owned())
+        .chain(args.iter().map(|arg| shell.quote_token(arg.as_ref(), true)))
         .collect::<Vec<_>>()
         .join(" ")
 }

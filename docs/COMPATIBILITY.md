@@ -131,13 +131,16 @@ write and declines the requested update. Update receipts count each changed
 field once, including a replacement of multiple tags, and exclude the
 automatic `updated_at` change.
 
-Native recovery omits shell commands when control characters would change
-during display or replay. Use `--json` and read `recovery.normalized_args`
-for the attempt or `recovery.suggested_retry_args` for the retry. If the
-tracker path cannot be represented in UTF-8, select the original tracker
-manually. Native recovery withholds scoped commands and arguments in that
-case. Redaction drops a retry and its arguments together if it changes
-either one. Masking only a stored note leaves clean repair choices available.
+Native refusals record the attempt in `recovery.attempted_command`. The
+readable diagnostic cleans control characters for terminal display. JSON keeps
+the original values, with the argument boundaries in `recovery.normalized_args`.
+Recovery advice is shown as a shell command only when it can be reproduced
+exactly. Otherwise, use `recovery.suggested_retry_args` in JSON when available
+or follow the manual steps for the same tracker. If the tracker path cannot
+be represented in UTF-8, recovery withholds the scoped record and advice and
+gives manual instructions. Redaction drops a retry and its arguments together
+if it changes either one. Masking only a stored note leaves clean repair choices
+available.
 
 Native context accepts multiple section choices as repeated `--section` flags.
 The published CLI also accepts several space-separated choices under a single

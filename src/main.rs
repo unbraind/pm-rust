@@ -1294,7 +1294,8 @@ fn run_cli() -> ExitCode {
     let raw = raw_invocation();
     let args = published_read_arguments(&raw);
     if let Some((payload, json)) = context_path_usage(&args) {
-        let payload = complete_refusal(&payload, &raw);
+        let scope = native_workspace_path(std::env::args_os().skip(1));
+        let payload = complete_scoped_refusal(&payload, &raw, Some(&scope));
         let mut stderr = std::io::stderr().lock();
         let _ = if json {
             write_json_to(&mut stderr, &payload)
@@ -1404,12 +1405,14 @@ fn run_cli() -> ExitCode {
                     let _ = write_settings_warning_to(&mut stderr, warning, false);
                 }
                 attach_settings_warning(&mut payload, settings_warning);
+                let scope = native_workspace_path(std::env::args_os().skip(1));
                 let _ = write_command_refusal_to(
                     &mut stderr,
                     payload["detail"].as_str().unwrap_or_default(),
                     &serde_json::json!({}),
                     &args,
                     &payload,
+                    Some(&scope),
                 );
                 return ExitCode::from(2);
             }
@@ -1507,12 +1510,18 @@ fn run_cli() -> ExitCode {
             }) = error.downcast_ref::<pm_rust::PmRustError>()
             {
                 let args = published_read_arguments(std::env::args_os().skip(1));
-                let mut payload =
-                    scoped_command_error_json(detail, context, &args, *exit_code, &tracker_scope);
+                let mut payload = command_error_json(detail, context, &args, *exit_code);
 
                 attach_settings_warning(&mut payload, settings_warning);
                 let mut stderr = std::io::stderr().lock();
-                let _ = write_command_refusal_to(&mut stderr, detail, context, &args, &payload);
+                let _ = write_command_refusal_to(
+                    &mut stderr,
+                    detail,
+                    context,
+                    &args,
+                    &payload,
+                    Some(&tracker_scope),
+                );
                 return ExitCode::from(*exit_code);
             }
             if let Some(pm_rust::PmRustError::OwnershipRefusal { detail, context }) =
@@ -1520,10 +1529,16 @@ fn run_cli() -> ExitCode {
             {
                 let args = published_read_arguments(std::env::args_os().skip(1));
                 let mut payload = ownership_error_json(detail, context, &args);
-                check_recovery_scope(&mut payload, &tracker_scope);
                 attach_settings_warning(&mut payload, settings_warning);
                 let mut stderr = std::io::stderr().lock();
-                let _ = write_command_refusal_to(&mut stderr, detail, context, &args, &payload);
+                let _ = write_command_refusal_to(
+                    &mut stderr,
+                    detail,
+                    context,
+                    &args,
+                    &payload,
+                    Some(&tracker_scope),
+                );
                 return ExitCode::from(4);
             }
             if let Some(pm_rust::PmRustError::LockConflict { .. }) =
@@ -1535,11 +1550,10 @@ fn run_cli() -> ExitCode {
                     &serde_json::json!({"code":"lock_conflict"}),
                     &args,
                 );
-                check_recovery_scope(&mut payload, &tracker_scope);
                 attach_settings_warning(&mut payload, settings_warning);
                 let _ = write_json_to(
                     &mut std::io::stderr().lock(),
-                    &complete_refusal(&payload, &raw_invocation()),
+                    &complete_scoped_refusal(&payload, &raw, Some(&tracker_scope)),
                 );
                 return ExitCode::from(4);
             }
@@ -1556,6 +1570,7 @@ fn run_cli() -> ExitCode {
                     &serde_json::json!({}),
                     &args,
                     &payload,
+                    Some(&tracker_scope),
                 );
             } else {
                 let _ = write_runtime_error_to(
@@ -1680,15 +1695,30 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
     );
 }
 
-/// Completes scope and credential projection once before any refusal rendering.
+/// Completes recovery for an invocation with a representable or implicit scope.
+#[cfg(test)]
 fn complete_refusal(payload: &serde_json::Value, raw: &[String]) -> serde_json::Value {
-    let mut payload = payload.clone();
-    preserve_refusal_scope(&mut payload, raw);
-    bind_recovery_examples(&mut payload);
-    if payload["code"] == "item_revision_conflict" && payload["recovery"].is_object() {
+    complete_scoped_refusal(payload, raw, None)
+}
+
+/// Finalizes recovery against the original OS path before projecting diagnostics.
+fn complete_scoped_refusal(
+    source: &serde_json::Value,
+    raw: &[String],
+    tracker_scope: Option<&Path>,
+) -> serde_json::Value {
+    let mut payload = source.clone();
+    let scope_lost = tracker_scope.is_some_and(|path| path.to_str().is_none());
+    if scope_lost {
+        remove_unscoped_recovery(&mut payload);
+    } else {
+        preserve_refusal_scope(&mut payload, raw);
+        bind_recovery_examples(&mut payload);
+    }
+    if payload["code"] == "item_revision_conflict" {
         refusal::revision_guidance(
             &mut payload,
-            Some(&invocation_scope(raw)),
+            (!scope_lost).then_some(invocation_scope(raw)).as_deref(),
             json_requested(raw),
         );
     }
@@ -1712,15 +1742,18 @@ fn complete_refusal(payload: &serde_json::Value, raw: &[String]) -> serde_json::
                 args.extend(["--author".to_owned(), author.to_owned()]);
             }
         }
-        if !refusal::invocation_carries_credentials(&args)
-            && let Some(command) = render_recovery(&args)
-        {
-            payload["next_steps"][1] = serde_json::json!(format!(
+        let command = (!scope_lost && !refusal::invocation_carries_credentials(&args))
+            .then(|| render_recovery(&args))
+            .flatten();
+        payload["next_steps"][1] = command.map_or_else(
+            || serde_json::json!("Take the item first with a coordinated pm claim --force as the same author on the same tracker only when that takeover is approved."),
+            |command| serde_json::json!(format!(
                 "Take the item first with a coordinated {command} only when that takeover is approved."
-            ));
-        }
+            )),
+        );
     }
     refusal::redact(&mut payload, raw);
+    complete_withheld_recovery(&mut payload, source, raw, scope_lost);
     if payload["title"]
         .as_str()
         .is_some_and(|title| title.chars().count() > 120)
@@ -1736,6 +1769,161 @@ fn complete_refusal(payload: &serde_json::Value, raw: &[String]) -> serde_json::
         ));
     }
     payload
+}
+
+const EXACT_RETRY_STEP: &str =
+    "Use --json for the exact retry arguments in recovery.suggested_retry_args.";
+
+/// Repairs guidance after scope and redaction have determined the available commands.
+fn complete_withheld_recovery(
+    payload: &mut serde_json::Value,
+    source: &serde_json::Value,
+    raw: &[String],
+    scope_lost: bool,
+) {
+    let invocation = Invocation::parse(raw);
+    let command = invocation.command.map(|index| raw[index].as_str());
+    let recovery = &payload["recovery"];
+    let has_retry = recovery["suggested_retry"].is_string();
+    let has_update = recovery["next_best_command"].is_string();
+    let retry_withheld = !has_retry && source["recovery"]["suggested_retry_args"].is_array();
+    let code = payload["code"].as_str().unwrap_or_default();
+    let strict_close = code == "close_validation_missing_fields";
+    let repeat_close = terminal_close_refusal(payload, command);
+    let close_fallback = strict_close && (!has_update || retry_withheld);
+    let mut steps = payload["next_steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+
+    if close_fallback {
+        steps.retain(|step| {
+            let text = step.as_str().unwrap_or_default();
+            (has_retry || !text.contains("recovery.suggested_retry"))
+                && (has_update || !text.contains("recovery.next_best_command"))
+        });
+    } else if scope_lost
+        && !matches!(
+            code,
+            "item_revision_conflict" | "release_claim_ended_by_close"
+        )
+    {
+        steps.clear();
+    }
+
+    let advice = if (close_fallback
+        || repeat_close
+        || matches!(code, "linked_artifact_note_conflict" | "lock_conflict"))
+        && !has_retry
+        && recovery["suggested_retry_args"].is_array()
+    {
+        Some(EXACT_RETRY_STEP.to_owned())
+    } else if (close_fallback || repeat_close && (scope_lost || retry_withheld)) && !has_retry {
+        Some(manual_close_recovery(recovery, strict_close))
+    } else if matches!(
+        code,
+        "duplicate_target_missing" | "duplicate_target_is_duplicate"
+    ) && (scope_lost || payload["examples"].as_array().is_some_and(Vec::is_empty))
+    {
+        Some("Locate the canonical item on the same tracker, then repeat close with --duplicate-of set to its ID.".to_owned())
+    } else if scope_lost && steps.is_empty()
+        || code == "lock_conflict" && retry_withheld
+        || code == "linked_artifact_note_conflict"
+            && steps.iter().all(|step| step == refusal::RESTORE)
+    {
+        Some(manual_recovery(source, raw, &invocation))
+    } else {
+        None
+    };
+
+    if let Some(advice) = advice {
+        steps.insert(0, advice.into());
+    }
+    if scope_lost && let Some(step @ serde_json::Value::String(_)) = steps.first_mut() {
+        let text = step.as_str().unwrap_or_default();
+        *step = format!(
+            "{} (the tracker path cannot be encoded as UTF-8 retry arguments).",
+            text.trim_end_matches('.')
+        )
+        .into();
+    }
+    if close_fallback || scope_lost || !steps.is_empty() {
+        payload["next_steps"] = steps.into();
+    }
+}
+
+/// Names the close evidence operation and the missing flags.
+fn manual_close_recovery(recovery: &serde_json::Value, strict: bool) -> String {
+    let missing = recovery["missing"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if strict {
+        format!(
+            "Repeat close on the same tracker with {missing} filled in before any argument delimiter."
+        )
+    } else if missing.is_empty() {
+        "Use update to append acceptance evidence on the same tracker, or use close --force for an intentional repeat closure.".to_owned()
+    } else {
+        format!(
+            "Read item_hash with get --fields item_hash on the same tracker, then use update with {missing} and --expect-hash <item_hash> to append the missing acceptance evidence."
+        )
+    }
+}
+
+/// Keeps instructions tied to the actual operation and any completed mutation.
+fn manual_recovery(
+    source: &serde_json::Value,
+    raw: &[String],
+    invocation: &Invocation<'_>,
+) -> String {
+    let command = invocation
+        .command
+        .map_or("the original operation", |index| raw[index].as_str());
+    match source["code"].as_str() {
+        Some("linked_artifact_note_conflict") => {
+            let operation = invocation.command
+                .and_then(|index| raw.get(index + usize::from(command == "item")))
+                .map_or("files", String::as_str);
+            refusal::note_conflict_repair(operation)
+        }
+        Some("lock_conflict") if source["examples"][0] == "pm release --help" => {
+            "Wait for lock release, verify current ownership, then retry release with the original identity and applicable flags on the same tracker if the original assignment still holds.".to_owned()
+        }
+        Some("lock_conflict") if source["recovery"]["completed_step"] == "claim" => {
+            "Wait for lock release, verify the original claim still holds, then finish the status transition with update --status on the same tracker.".to_owned()
+        }
+        Some("lock_conflict") => format!(
+            "Wait for lock release, then repeat {} on the same tracker.",
+            recovery_operation(raw, invocation)
+        ),
+        _ => format!("Repeat {command} with the original flags on the same tracker after resolving the refusal."),
+    }
+}
+
+/// Describes an operation without interpolating its argument values.
+fn recovery_operation(raw: &[String], invocation: &Invocation<'_>) -> String {
+    let mut operation = invocation.command.map_or_else(
+        || "the original operation".to_owned(),
+        |index| match (raw[index].as_str(), raw.get(index + 1)) {
+            ("item", Some(leaf)) => format!("item {leaf}"),
+            (command, _) => command.to_owned(),
+        },
+    );
+    let flags = invocation
+        .options
+        .iter()
+        .filter(|option| !option.bootstrap && !invocation.is_identity_or_format(option.start))
+        .map(|option| raw[option.start].split('=').next().unwrap_or_default())
+        .collect::<Vec<_>>();
+    if !flags.is_empty() {
+        operation.push_str(" with ");
+        operation.push_str(&flags.join(", "));
+    }
+    operation
 }
 
 /// Renders identity admission failures without exposing a rejected identity value.
@@ -1782,9 +1970,14 @@ fn write_identity_refusal(
     };
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":2});
     let raw = raw_invocation();
+    let scope = native_workspace_path(std::env::args_os().skip(1));
     let mut scoped = payload.clone();
-    preserve_refusal_scope(&mut scoped, &raw);
-    let mut payload = complete_refusal(&payload, &raw);
+    if scope.to_str().is_some() {
+        preserve_refusal_scope(&mut scoped, &raw);
+    } else {
+        remove_unscoped_recovery(&mut scoped);
+    }
+    let mut payload = complete_scoped_refusal(&payload, &raw, Some(&scope));
     let other_arguments_redacted =
         payload["recovery"]["normalized_args"] != scoped["recovery"]["normalized_args"];
     let mut steps = payload["next_steps"]
@@ -1819,14 +2012,8 @@ fn recovery_arguments(payload: &serde_json::Value) -> Vec<String> {
 }
 
 /// A repeat close reports a conflict with optional evidence recovery.
-fn terminal_close_refusal(payload: &serde_json::Value) -> bool {
-    if payload["exit_code"] != 4 || payload["code"] != "command_failed" {
-        return false;
-    }
-    let args = recovery_arguments(payload);
-    Invocation::parse(&args)
-        .command
-        .is_some_and(|index| args[index] == "close")
+fn terminal_close_refusal(payload: &serde_json::Value, command: Option<&str>) -> bool {
+    command == Some("close") && payload["exit_code"] == 4 && payload["code"] == "command_failed"
 }
 
 /// Escape untrusted prose without rewriting any executable recovery command.
@@ -1883,10 +2070,16 @@ fn write_command_refusal_to(
     context: &serde_json::Value,
     args: &[String],
     payload: &serde_json::Value,
+    tracker_scope: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let structured = json_requested(args)
+    let command = Invocation::parse(args)
+        .command
+        .map(|index| args[index].as_str());
+    let terminal_close = terminal_close_refusal(payload, command);
+    let json = json_requested(args);
+    let structured = json
         || (context["code"] != "close_validation_missing_fields"
-            && !terminal_close_refusal(payload)
+            && !terminal_close
             && !matches!(
                 context["code"].as_str(),
                 Some(
@@ -1895,9 +2088,7 @@ fn write_command_refusal_to(
                         | "expected_revision_duplicate"
                 )
             )
-            && args.first().is_some_and(|command| {
-                matches!(command.as_str(), "create" | "update" | "comment" | "close")
-            }));
+            && matches!(command, Some("create" | "update" | "comment" | "close")));
     let mut source = payload.clone();
     if !structured
         && let Some(why) = context["why"]
@@ -1906,64 +2097,23 @@ fn write_command_refusal_to(
     {
         source["why"] = serde_json::json!(why);
     }
-    let mut payload = complete_refusal(&source, &raw_invocation());
-    if context["code"] == "unknown_error" && !json_requested(args) {
+    let mut payload = complete_scoped_refusal(&source, &raw_invocation(), tracker_scope);
+    if context["code"] == "unknown_error" && !json {
         writeln!(writer, "{}", payload["detail"].as_str().unwrap_or(detail))?;
         return Ok(());
     }
     if structured {
         write_json_to(writer, &payload)
     } else {
-        if Invocation::parse(args)
-            .command
-            .is_some_and(|index| matches!(args[index].as_str(), "close" | "update"))
-        {
+        if matches!(command, Some("close" | "update")) {
             escape_mutation_display(&mut payload);
         }
-        write_cursor_refusal_to(writer, &payload)
+        write_readable_refusal_to(writer, &payload, terminal_close)
     }
 }
 
-/// Do not let a lossy OS path select a different tracker in recovery instructions.
-fn scoped_command_error_json(
-    detail: &str,
-    context: &serde_json::Value,
-    args: &[String],
-    exit_code: u8,
-    tracker_scope: &Path,
-) -> serde_json::Value {
-    let mut payload = command_error_json(detail, context, args, exit_code);
-    if matches!(
-        context["code"].as_str(),
-        Some(
-            "linked_artifact_note_conflict"
-                | "item_revision_conflict"
-                | "release_claim_ended_by_close"
-        )
-    ) || Invocation::parse(args)
-        .command
-        .is_some_and(|index| matches!(args[index].as_str(), "close" | "update"))
-    {
-        check_recovery_scope(&mut payload, tracker_scope);
-    }
-    payload
-}
-
-/// Keep the outcome of an earlier step, but never offer an invocation for another tracker.
-fn check_recovery_scope(payload: &mut serde_json::Value, tracker_scope: &Path) {
-    if tracker_scope.to_str().is_some() {
-        return;
-    }
-    let guidance = match payload["code"].as_str() {
-        Some("linked_artifact_note_conflict") => {
-            "Repeat the original request with the same tracker selected and choose --note-conflict append or replace."
-        }
-        Some("item_revision_conflict") => {
-            refusal::revision_guidance(payload, None, false);
-            "Re-read the item in the original tracker before retrying."
-        }
-        _ => "Review the original request with the same tracker selected.",
-    };
+/// Keep outcome and timing metadata when the tracker cannot be encoded as argv.
+fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
     if let Some(fields) = payload.as_object_mut() {
         fields.shift_remove("examples");
         if let Some(recovery) = fields
@@ -1981,9 +2131,6 @@ fn check_recovery_scope(payload: &mut serde_json::Value, tracker_scope: &Path) {
             }
         }
     }
-    payload["next_steps"] = serde_json::json!([format!(
-        "{guidance} The tracker path cannot be encoded as UTF-8 retry arguments."
-    )]);
 }
 
 /// Preserves ordinary command refusals and the published unhandled-error envelope.
@@ -2447,6 +2594,11 @@ fn strip_bootstrap_scope(args: &mut Vec<String>) {
 
 /// Renders recovery arguments with the binary that supports them.
 fn render_recovery(args: &[String]) -> Option<String> {
+    pm_rust::replay_command(recovery_binary(args), args)
+}
+
+/// Chooses the executable that understands the recorded arguments.
+fn recovery_binary(args: &[String]) -> &'static str {
     let invocation = Invocation::parse(args);
     let native = invocation.options.iter().any(|option| match option.name {
         "artifact-cwd" => true,
@@ -2456,7 +2608,7 @@ fn render_recovery(args: &[String]) -> Option<String> {
             .is_some_and(|command| command == "docs"),
         _ => false,
     });
-    pm_rust::replay_command(if native { "pm-rust" } else { "pm" }, args)
+    if native { "pm-rust" } else { "pm" }
 }
 
 /// Replace a command after scope changes without leaving a stale or lossy string.
@@ -2470,26 +2622,32 @@ fn set_recovery_command(target: &mut serde_json::Value, key: &str, args: &[Strin
 
 /// Keep unrelated text and explicit producer scopes intact. Only prose steps
 /// can display the diagnostic returned when a new command cannot be rendered.
-fn scoped_replay(command: &str, scope: &[String]) -> Result<Option<String>, &'static str> {
+fn scoped_replay(command: &str, scope: &[String]) -> Result<Option<String>, String> {
     if !command.starts_with("pm ") {
         return Ok(None);
     }
-    let mut args = pm_rust::parse_recovery_command(command).ok_or(
-        "Recovery advice could not be decoded safely; inspect command help before retrying.",
-    )?;
+    let mut args = pm_rust::parse_recovery_command(command).ok_or_else(|| {
+        "Recovery advice could not be decoded safely; inspect command help before retrying."
+            .to_owned()
+    })?;
     args.remove(0);
-    if Invocation::parse(&args).scope().is_some() {
-        return Ok(None);
+    let already_scoped = Invocation::parse(&args).scope().is_some();
+    if !already_scoped {
+        args.splice(0..0, scope.iter().cloned());
     }
-    args.splice(0..0, scope.iter().cloned());
-    render_recovery(&args)
-        .map(Some)
-        .ok_or("Inspect command help and use the original tracker scope.")
+    let rendered = render_recovery(&args).ok_or_else(|| {
+        let invocation = Invocation::parse(&args);
+        format!(
+            "Run {} on the same tracker using the original operands.",
+            recovery_operation(&args, &invocation)
+        )
+    })?;
+    Ok((!already_scoped).then_some(rendered))
 }
 
 /// Replace unreplayable steps with manual guidance.
 fn scope_recovery_command(command: &str, scope: &[String]) -> Option<String> {
-    scoped_replay(command, scope).unwrap_or_else(|message| Some(message.to_owned()))
+    scoped_replay(command, scope).unwrap_or_else(Some)
 }
 
 /// Update a command in place, or signal that the enclosing field must be omitted.
@@ -2558,7 +2716,15 @@ fn preserve_refusal_scope(payload: &mut serde_json::Value, raw: &[String]) {
         if Invocation::parse(&args).scope().is_none() {
             args.splice(0..0, scope.clone());
         }
-        if let Some(command) = render_recovery(&args) {
+        let rendered = if command_key == "attempted_command" {
+            Some(pm_rust::record_attempted_command(
+                recovery_binary(&args),
+                &args,
+            ))
+        } else {
+            render_recovery(&args)
+        };
+        if let Some(command) = rendered {
             recovery.insert(command_key.to_owned(), command.into());
         } else {
             recovery.shift_remove(command_key);
@@ -2607,7 +2773,8 @@ fn cursor_error_json(code: &str, detail: &str, args: &[String]) -> serde_json::V
     }
     let recovery_args = orientation_arguments(args);
     let mut recovery = serde_json::json!({});
-    set_recovery_command(&mut recovery, "attempted_command", &recovery_args);
+    recovery["attempted_command"] =
+        pm_rust::record_attempted_command(recovery_binary(&recovery_args), &recovery_args).into();
     recovery["normalized_args"] = recovery_args.into();
     recovery["provided_fields"] = provided.into();
     let mut payload = serde_json::json!({"code":code,"required":"Adjust command input or tracker state and retry.","recovery":recovery});
@@ -2792,9 +2959,9 @@ fn apply_ownership_guidance(payload: &mut serde_json::Value, context: &serde_jso
                 }
                 return;
             }
-            if let Some(retry) = payload["recovery"].get("attempted_command").cloned() {
+            if let Some(retry) = render_recovery(&recovery_arguments(payload)) {
                 payload["examples"] = serde_json::json!([retry]);
-                payload["recovery"]["suggested_retry"] = retry;
+                payload["recovery"]["suggested_retry"] = retry.into();
             }
             payload["recovery"]["suggested_retry_args"] =
                 payload["recovery"]["normalized_args"].clone();
@@ -3006,7 +3173,7 @@ fn orientation_diagnostic_text(payload: &serde_json::Value, text: String) -> Str
         return text;
     }
     let recovery = &payload["recovery"];
-    let commands = ["suggested_retry", "attempted_command", "next_best_command"]
+    let commands = ["suggested_retry", "next_best_command"]
         .into_iter()
         .filter_map(|key| recovery[key].as_str())
         .chain(
@@ -3051,30 +3218,63 @@ fn orientation_diagnostic_text(payload: &serde_json::Value, text: String) -> Str
             sanitized.push(c);
             continue;
         }
-        match c {
-            '\r' if text.as_bytes().get(index + 1) == Some(&b'\n') => {}
-            '\r' => sanitized.push_str(r"\r"),
-            '\x1b' => sanitized.push_str(r"\x1b"),
-            '\x07' => sanitized.push_str(r"\x07"),
-            c if c.is_control() && c != '\n' => sanitized.push(' '),
-            c => sanitized.push(c),
-        }
+        push_diagnostic_char(
+            &mut sanitized,
+            c,
+            text.as_bytes().get(index + 1) == Some(&b'\n'),
+            true,
+        );
     }
     sanitized
 }
 
-/// Writes the published human-readable cursor diagnostic when JSON was not requested.
-#[allow(clippy::too_many_lines)]
+/// Applies the published diagnostic cleanup to one attempted command record.
+fn display_attempted_command(record: &str) -> String {
+    let mut display = String::with_capacity(record.len());
+    let mut chars = record.chars().peekable();
+    while let Some(ch) = chars.next() {
+        push_diagnostic_char(&mut display, ch, chars.peek() == Some(&'\n'), false);
+    }
+    display
+}
+
+/// Preserves structural line breaks in prose and keeps command records on one line.
+fn push_diagnostic_char(output: &mut String, ch: char, before_line_feed: bool, multiline: bool) {
+    match ch {
+        '\r' if before_line_feed => {}
+        '\r' => output.push_str(r"\r"),
+        '\x1b' => output.push_str(r"\x1b"),
+        '\x07' => output.push_str(r"\x07"),
+        ch if ch.is_control() && !(multiline && ch == '\n') => output.push(' '),
+        ch => output.push(ch),
+    }
+}
+
+/// Writes readable refusals outside the mutation dispatcher.
 fn write_cursor_refusal_to(
     writer: &mut dyn Write,
     payload: &serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    write_readable_refusal_to(writer, payload, false)
+}
+
+/// Renders the refusal with closure details selected by the parsed invocation.
+#[allow(clippy::too_many_lines)]
+fn write_readable_refusal_to(
+    writer: &mut dyn Write,
+    payload: &serde_json::Value,
+    terminal_close: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let attempted = payload["recovery"]["attempted_command"]
         .as_str()
         .map(str::to_owned)
         .or_else(|| {
             payload["recovery"]["normalized_args"].as_array()?;
-            render_recovery(&recovery_arguments(payload))
+            let args = recovery_arguments(payload);
+            Some(pm_rust::record_attempted_command(
+                recovery_binary(&args),
+                &args,
+            ))
         });
     let close_evidence = payload["code"] == "close_validation_missing_fields";
     let run = payload["recovery"]["suggested_retry"].as_str().filter(|_| close_evidence)
@@ -3117,18 +3317,26 @@ fn write_cursor_refusal_to(
             parts.push(format!("  suggested_retry: {retry}"));
         }
         if let Some(attempted) = attempted {
-            parts.push(format!("  attempted_command: {attempted}"));
-        }
-    }
-    for (command, args) in [
-        ("attempted_command", "normalized_args"),
-        ("suggested_retry", "suggested_retry_args"),
-    ] {
-        if payload["recovery"][args].is_array() && payload["recovery"].get(command).is_none() {
             parts.push(format!(
-                "  Use --json for the exact arguments in recovery.{args}."
+                "  attempted_command: {}",
+                display_attempted_command(&attempted)
             ));
         }
+    }
+    if payload["recovery"]["suggested_retry_args"].is_array()
+        && payload["recovery"].get("suggested_retry").is_none()
+        && !payload["next_steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|step| {
+                step.as_str()
+                    .is_some_and(|text| text.contains("recovery.suggested_retry_args"))
+            })
+    {
+        parts.push(
+            "  Use --json for the exact arguments in recovery.suggested_retry_args.".to_owned(),
+        );
     }
     if let Some(fields) = payload["recovery"]["provided_fields"]
         .as_array()
@@ -3143,7 +3351,7 @@ fn write_cursor_refusal_to(
                 .join(", ")
         ));
     }
-    if close_evidence || terminal_close_refusal(payload) {
+    if close_evidence || terminal_close {
         if let Some(missing) = payload["recovery"]["missing"].as_array() {
             parts.push(format!(
                 "  missing: {}",

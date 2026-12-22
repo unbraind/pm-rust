@@ -906,6 +906,15 @@ pub fn diagnostic(text: &str, raw: &[String]) -> String {
     Credentials::new(&sources, None).text(text, false)
 }
 
+/// Describes how to repair a note conflict when a command cannot be shown.
+#[doc(hidden)]
+#[must_use]
+pub fn note_conflict_repair(operation: &str) -> String {
+    format!(
+        "Repeat {operation} on the same tracker from the original directory with the original --add inputs and choose --note-conflict append or replace."
+    )
+}
+
 /// Bind revision recovery to the same tracker and output mode as the failed write.
 pub fn revision_guidance(payload: &mut Value, scope: Option<&[String]>, json: bool) {
     let id = payload["item_id"].as_str().unwrap_or_default();
@@ -924,21 +933,29 @@ pub fn revision_guidance(payload: &mut Value, scope: Option<&[String]>, json: bo
     let source = get
         .as_ref()
         .map_or_else(String::new, |cmd| format!(" ({cmd} reports item_hash)"));
+    let manual = format!(
+        "Use the published CLI to run get {id} with --fields item_hash on the same tracker, review the current revision, then retry update with --expect-hash <item_hash>."
+    );
     payload["required"] = format!("Re-read {id}{source}, decide again against the current revision, then retry with --expect-hash <item_hash>.").into();
-    payload["examples"] = Value::Array(
-        [fields, history.clone()]
+    if let Some(get) = get {
+        payload["examples"] = [fields, history.clone()]
             .into_iter()
             .flatten()
             .map(Value::String)
-            .collect(),
-    );
-    payload["next_steps"] = Value::Array(
-        [get, history]
+            .collect::<Vec<_>>()
+            .into();
+        payload["next_steps"] = [Some(get), history]
             .into_iter()
             .flatten()
             .map(Value::String)
-            .collect(),
-    );
+            .collect::<Vec<_>>()
+            .into();
+    } else {
+        if let Some(fields) = payload.as_object_mut() {
+            fields.shift_remove("examples");
+        }
+        payload["next_steps"] = serde_json::json!([manual]);
+    }
 }
 
 /// Projects the public SDK fields before constructing a structured refusal.
@@ -995,22 +1012,59 @@ fn collect_credential_sources(
     }
 }
 
-/// Renders recovery arguments with the executable of the original attempt.
-fn render_attempted_command(attempt: Option<&str>, args: &[Value]) -> Option<String> {
-    let binary = if attempt.is_some_and(|command| command.starts_with("pm-rust ")) {
+/// Retains the executable spelling of the original attempt.
+fn attempted_binary(attempt: &str) -> &'static str {
+    if attempt.starts_with("pm-rust ") {
         "pm-rust"
     } else {
         "pm"
-    };
-    let values = args.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?;
-    crate::replay_command(binary, &values)
+    }
 }
 
 /// Identifies a command that duplicates the structured recovery arguments.
 fn rendered_attempt(recovery: &Value) -> Option<&str> {
     let command = recovery["attempted_command"].as_str()?;
-    let args = recovery["normalized_args"].as_array()?;
-    (render_attempted_command(Some(command), args)? == command).then_some(command)
+    let args = recovery["normalized_args"]
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()?;
+    (crate::record_attempted_command(attempted_binary(command), &args) == command)
+        .then_some(command)
+}
+
+/// Renders the projected attempt as a record and checks any example copies separately.
+fn refresh_attempted_command(payload: &mut Value, original: &Value) {
+    let Some(attempt) = original["recovery"]["attempted_command"].as_str() else {
+        return;
+    };
+    let Some(values) = payload["recovery"]["normalized_args"].as_array() else {
+        return;
+    };
+    let binary = attempted_binary(attempt);
+    let args = values.iter().map(Value::as_str).collect::<Option<Vec<_>>>();
+    let record = args
+        .as_ref()
+        .map(|args| crate::record_attempted_command(binary, args));
+    let example = args
+        .as_ref()
+        .and_then(|args| crate::replay_command(binary, args));
+    if let Some(record) = record {
+        payload["recovery"]["attempted_command"] = record.into();
+    } else if let Some(recovery) = payload["recovery"].as_object_mut() {
+        recovery.shift_remove("attempted_command");
+    }
+    if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
+        for index in (0..examples.len()).rev() {
+            if original["examples"][index] == attempt {
+                if let Some(example) = &example {
+                    examples[index] = Value::String(example.clone());
+                } else {
+                    examples.remove(index);
+                }
+            }
+        }
+    }
 }
 
 /// Reports whether replaying these command-line arguments requires restoring URL credentials.
@@ -1049,30 +1103,7 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
         return;
     }
     if credentials.carried {
-        if payload["recovery"].get("attempted_command").is_some()
-            && let Some(values) = payload["recovery"]["normalized_args"].as_array()
-        {
-            let command = render_attempted_command(
-                original["recovery"]["attempted_command"].as_str(),
-                values,
-            );
-            if let Some(text) = &command {
-                payload["recovery"]["attempted_command"] = Value::String(text.clone());
-            } else if let Some(recovery) = payload["recovery"].as_object_mut() {
-                recovery.shift_remove("attempted_command");
-            }
-            if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
-                for index in (0..examples.len()).rev() {
-                    if original["examples"][index] == original["recovery"]["attempted_command"] {
-                        if let Some(text) = &command {
-                            examples[index] = Value::String(text.clone());
-                        } else {
-                            examples.remove(index);
-                        }
-                    }
-                }
-            }
-        }
+        refresh_attempted_command(payload, &original);
         // Do not tell a caller to restore credentials that appeared only in
         // stored data. Neither the attempted command nor its repair changed.
         let stored_holder_redacted = stored_holder
