@@ -2679,26 +2679,6 @@ fn missing_close_fields(document: &ItemDocument) -> Vec<&'static str> {
         .collect()
 }
 
-/// Binds an already-terminal evidence retry to the revision that was refused.
-///
-/// Published close appends `--expect-hash` so the suggested update cannot
-/// overwrite closure evidence another writer records after this refusal.
-fn bind_terminal_close_retry(recovery: &mut Value, document: &ItemDocument) {
-    let hash = history::document_hash(&history::OrderedDocument::from_document(document));
-    let rendered = {
-        let Some(args) = recovery
-            .get_mut("suggested_retry_args")
-            .and_then(Value::as_array_mut)
-        else {
-            return;
-        };
-        args.push(Value::String("--expect-hash".to_owned()));
-        args.push(Value::String(hash));
-        crate::render_pm_command(args.iter().filter_map(Value::as_str))
-    };
-    recovery["suggested_retry"] = Value::String(rendered);
-}
-
 /// The claim a close clears when another principal still holds it.
 ///
 /// The holder is `claim_principal` when that field is non-blank, otherwise the
@@ -2727,14 +2707,18 @@ fn released_claim_by_other(document: &ItemDocument, transition_principal: &str) 
 }
 
 /// Builds the same evidence recovery tokens using the actual disposable tracker root.
-fn close_recovery(display_root: &Path, document: &ItemDocument) -> Option<Value> {
-    let (flags, command, args) = close_evidence_tokens(display_root, document)?;
+fn close_recovery(
+    display_root: &Path,
+    document: &ItemDocument,
+    terminal_retry: Option<&CloseFields>,
+) -> Option<Value> {
+    let (flags, command, args) = close_evidence_tokens(display_root, document, terminal_retry)?;
     Some(serde_json::json!({"missing":flags,"suggested_retry":command,"suggested_retry_args":args}))
 }
 
 /// Builds the successful warn-close follow-up the published CLI returns instead of failure recovery.
 fn close_follow_up(display_root: &Path, document: &ItemDocument) -> Option<Value> {
-    let (flags, command, args) = close_evidence_tokens(display_root, document)?;
+    let (flags, command, args) = close_evidence_tokens(display_root, document, None)?;
     Some(
         serde_json::json!({"kind":"complete_close_evidence","missing":flags,"suggested_command":command,"suggested_command_args":args}),
     )
@@ -2744,6 +2728,7 @@ fn close_follow_up(display_root: &Path, document: &ItemDocument) -> Option<Value
 fn close_evidence_tokens(
     display_root: &Path,
     document: &ItemDocument,
+    terminal_retry: Option<&CloseFields>,
 ) -> Option<(Vec<String>, String, Vec<String>)> {
     let missing = missing_close_fields(document);
     if missing.is_empty() {
@@ -2759,8 +2744,26 @@ fn close_evidence_tokens(
         "update".to_owned(),
         document.metadata.id.clone(),
     ];
-    for flag in &flags {
-        args.extend([flag.clone(), "<value>".to_owned()]);
+    for (field, flag) in missing.into_iter().zip(&flags) {
+        let value = terminal_retry
+            .and_then(|fields| match field {
+                "resolution" => fields.resolution.as_deref(),
+                "expected_result" => fields.expected_result.as_deref(),
+                _ => fields.actual_result.as_deref(),
+            })
+            .map(crate::orientation::trim_control)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("<value>");
+        // Keep option-like evidence in one argument when the update is replayed.
+        if value.starts_with('-') {
+            args.push(format!("{flag}={value}"));
+        } else {
+            args.extend([flag.clone(), value.to_owned()]);
+        }
+    }
+    if terminal_retry.is_some() {
+        let hash = history::document_hash(&history::OrderedDocument::from_document(document));
+        args.extend(["--expect-hash".to_owned(), hash]);
     }
     let command = crate::render_pm_command(&args);
     Some((flags, command, args))
@@ -3044,8 +3047,7 @@ pub(crate) fn close_item(
         && !request.fields.force
     {
         let mut context = serde_json::json!({});
-        if let Some(mut recovery) = close_recovery(display_root, &before) {
-            bind_terminal_close_retry(&mut recovery, &before);
+        if let Some(recovery) = close_recovery(display_root, &before, Some(&request.fields)) {
             context["recovery"] = recovery;
         }
         return Err(close_refusal(
@@ -3141,7 +3143,7 @@ pub(crate) fn close_item(
             .map(|key| format!("{key} (--{})", key.replace('_', "-")))
             .collect();
         if mode == "strict" {
-            let recovery = close_recovery(display_root, &document).unwrap_or_default();
+            let recovery = close_recovery(display_root, &document, None).unwrap_or_default();
             return Err(close_refusal(
                 format!(
                     "Cannot close item {}: missing {}. Populate fields or use --validate-close warn.",

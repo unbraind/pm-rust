@@ -357,6 +357,25 @@ fn close_duplicate_and_repeat_controls_match_oracle() -> TestResult {
     Ok(())
 }
 
+/// A refused repeat close must keep supplied evidence as data in the guarded update.
+#[test]
+fn terminal_retry_preserves_evidence_in_both_wire_formats() -> TestResult {
+    for (json, scoped) in [(true, false), (false, false), (false, true), (true, true)] {
+        let mut fields = vec![
+            "Again",
+            "--resolution=-option",
+            "--expected-result",
+            "  verified outcome  ",
+            "--actual-result=--force",
+        ];
+        if json {
+            fields.push("--json");
+        }
+        compare_close_bootstrap(&[vec!["close", "sample-close", "First"]], &fields, scoped)?;
+    }
+    Ok(())
+}
+
 /// Stored evidence survives blank options; strict governance validates author-controlled reasons.
 #[test]
 fn close_existing_evidence_children_and_governance_match_oracle() -> TestResult {

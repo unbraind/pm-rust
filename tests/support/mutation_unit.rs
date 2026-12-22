@@ -5534,6 +5534,45 @@ fn close_reports_foreign_claims_and_binds_terminal_retries()
     }
 }
 
+/// A terminal retry fills only missing fields and keeps the original revision guard.
+#[test]
+fn terminal_retry_preserves_evidence_and_existing_fields() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let mut closing = closure_request();
+    closing.fields.resolution = Some("Stored".to_owned());
+    let closed = close_item(&pm_root, &pm_root, closing)?;
+    let mut retry = closure_request();
+    retry.fields.resolution = Some("Ignore".to_owned());
+    retry.fields.expected_result = Some(" --literal ".to_owned());
+    retry.fields.actual_result = Some("  ".to_owned());
+    let Err(PmRustError::CommandRefusal { context, .. }) = close_item(&pm_root, &pm_root, retry)
+    else {
+        return Err("expected terminal refusal".into());
+    };
+    let args = vec![
+        "--pm-path".to_owned(),
+        pm_root.to_string_lossy().into_owned(),
+        "update".to_owned(),
+        "sample-unit".to_owned(),
+        "--expected-result=--literal".to_owned(),
+        "--actual-result".to_owned(),
+        "<value>".to_owned(),
+        "--expect-hash".to_owned(),
+        closed.after_hash,
+    ];
+    assert_eq!(
+        context["recovery"]["suggested_retry_args"],
+        serde_json::json!(args)
+    );
+    assert_eq!(
+        context["recovery"]["suggested_retry"],
+        crate::render_pm_command(&args)
+    );
+    Ok(())
+}
+
 /// Closure ownership and predecessor cleanup preserve strict and advisory governance.
 #[test]
 fn closure_ownership_and_predecessor_storage() -> Result<(), Box<dyn std::error::Error>> {

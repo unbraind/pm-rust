@@ -1757,6 +1757,28 @@ fn write_identity_refusal(
     }
 }
 
+/// Extracts published recovery arguments, including any explicit tracker scope.
+fn recovery_arguments(payload: &serde_json::Value) -> Vec<String> {
+    payload["recovery"]["normalized_args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A repeat close reports a conflict with optional evidence recovery.
+fn terminal_close_refusal(payload: &serde_json::Value) -> bool {
+    if payload["exit_code"] != 4 || payload["code"] != "command_failed" {
+        return false;
+    }
+    let args = recovery_arguments(payload);
+    Invocation::parse(&args)
+        .command
+        .is_some_and(|index| args[index] == "close")
+}
+
 /// Writes a command refusal using its requested encoding and published human fallback.
 fn write_command_refusal_to(
     writer: &mut dyn Write,
@@ -1767,6 +1789,7 @@ fn write_command_refusal_to(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let structured = json_requested(args)
         || (context["code"] != "close_validation_missing_fields"
+            && !terminal_close_refusal(payload)
             && args.first().is_some_and(|command| {
                 matches!(command.as_str(), "create" | "update" | "comment" | "close")
             }));
@@ -2700,15 +2723,7 @@ fn close_error_refusal(
     payload: &serde_json::Value,
     exit_code: u8,
 ) -> serde_json::Value {
-    let normalized = payload["recovery"]["normalized_args"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let args: Vec<String> = normalized
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .collect();
+    let args = recovery_arguments(payload);
     let parsed = Invocation::parse(&args);
     let flag = payload["flag"].as_str().or_else(|| {
         detail
@@ -2755,13 +2770,7 @@ fn current_orientation_refusal(payload: &serde_json::Value) -> bool {
     if payload["recovery"]["token_budget"].is_object() {
         return true;
     }
-    let args: Vec<_> = payload["recovery"]["normalized_args"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .collect();
+    let args = recovery_arguments(payload);
     Invocation::parse(&args).command.is_some_and(|index| {
         matches!(args[index].as_str(), "context" | "deps")
             || (args[index] == "item" && args.get(index + 1).is_some_and(|arg| arg == "deps"))
@@ -2905,7 +2914,7 @@ fn write_cursor_refusal_to(
                 .join(", ")
         ));
     }
-    if close_evidence {
+    if close_evidence || terminal_close_refusal(payload) {
         if let Some(missing) = payload["recovery"]["missing"].as_array() {
             parts.push(format!(
                 "  missing: {}",

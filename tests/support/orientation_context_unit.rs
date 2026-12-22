@@ -1115,10 +1115,10 @@ fn context_disabled_extension_policy() -> Result<(), Box<dyn std::error::Error>>
         .is_err()
     );
     // Keep the rejection one patch beyond the pinned CLI on each refresh.
-    let (series, patch) = crate::COMPATIBLE_PM_VERSION
+    let (series, release_day) = crate::COMPATIBLE_PM_VERSION
         .rsplit_once('.')
         .ok_or("version")?;
-    let future = format!("{series}.{}", patch.parse::<u64>()? + 1);
+    let future = format!("{series}.{}", release_day.parse::<u64>()? + 1);
     for (minimum, accepted) in [
         (json!("2026.10.14"), true),
         (json!("2026.8.1"), true),

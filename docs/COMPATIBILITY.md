@@ -107,7 +107,9 @@ A close that clears a claim held by another principal reports
 assignee and principal, including when `--force` is set. Strict ownership
 still refuses that close unless `--force` is present. An already-terminal
 close refusal binds its evidence update with `--expect-hash` of the revision
-it observed. Evidence for both is in the
+it observed. The retry preserves supplied values for missing fields and
+keeps values starting with a dash attached to their flag, as in
+`--actual-result=--literal`. Stored evidence stays intact. See the
 [2026.12.20 oracle refresh task](../.agents/pm/tasks/pm-rust-oracle-1220.toon).
 
 Native context accepts multiple section choices as repeated `--section` flags.
