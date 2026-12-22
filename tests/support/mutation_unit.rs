@@ -7817,3 +7817,79 @@ fn sdk_close_ended_owner_cannot_release_or_pause_replacement()
     assert_eq!(snapshot()?, bytes);
     Ok(())
 }
+
+/// Callers of the public SDK cannot replay a credential projection as evidence.
+#[test]
+fn terminal_retry_sdk_withholds_redacted_evidence() -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, pm_root) = root("{}")?;
+    let workspace = crate::Workspace::discover(directory.path())?;
+    workspace.create(request())?;
+    workspace.close(closure_request())?;
+    let mut retry = closure_request();
+    retry.fields.resolution = Some("https://fixture:test-password@example.invalid".to_owned());
+    let Err(PmRustError::CommandRefusal {
+        context,
+        exit_code: 4,
+        ..
+    }) = workspace.close(retry)
+    else {
+        return Err("expected terminal refusal".into());
+    };
+    let recovery = &context["recovery"];
+    assert_eq!(recovery["missing"][0], "--resolution");
+    assert!(recovery.get("suggested_retry_args").is_none());
+    assert!(recovery.get("suggested_retry").is_none());
+    assert!(!context.to_string().contains("test-password"));
+    assert!(pm_root.join("tasks/sample-unit.toon").is_file());
+    Ok(())
+}
+
+/// Check the live document under the lease before even recovering a pending journal.
+#[test]
+fn update_guard_precedes_journal_recovery_under_lock() -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, pm_root) = root(&mutation_settings(0))?;
+    let workspace = crate::Workspace::discover(directory.path())?;
+    let initial = workspace.create(request())?;
+    let update: UpdateItem = serde_json::from_value(serde_json::json!({
+        "id":"sample-unit", "author":"unit-agent", "timestamp":TS
+    }))?;
+    let options = UpdateOptions {
+        expect_hash: Some(format!("unit={}", initial.after_hash.to_uppercase())),
+        resolution: Some(" first\nsecond ".to_owned()),
+        ..UpdateOptions::default()
+    };
+    let written = workspace.update_with_options(update.clone(), &options)?;
+    assert_eq!(written.item.metadata.extra["resolution"], "first\nsecond");
+    let journal = pending_cross_operation_journal(&pm_root, "comment")?;
+    let snapshot = || -> std::io::Result<_> {
+        Ok((
+            fs::read(pm_root.join("tasks/sample-unit.toon"))?,
+            fs::read(pm_root.join("history/sample-unit.jsonl"))?,
+            fs::read(&journal)?,
+        ))
+    };
+    let before = snapshot()?;
+    let lock = acquire_lock(&pm_root, "sample-unit", "incumbent", &locks(1800), false, 0)?;
+    assert!(matches!(
+        workspace.update_with_options(update.clone(), &options),
+        Err(PmRustError::LockConflict { .. })
+    ));
+    drop(lock);
+    let Err(PmRustError::CommandRefusal {
+        exit_code: 4,
+        context,
+        ..
+    }) = workspace.update_with_options(update, &options)
+    else {
+        return Err("expected revision conflict".into());
+    };
+    assert_eq!(context["code"], "item_revision_conflict");
+    assert_eq!(context["expected_revision"], initial.after_hash);
+    assert_eq!(context["current_revision"], written.after_hash);
+    assert_eq!(
+        context["details"]["changes_since"][0]["fields"],
+        serde_json::json!(["resolution"])
+    );
+    assert_eq!(snapshot()?, before);
+    Ok(())
+}

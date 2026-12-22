@@ -4232,3 +4232,111 @@ fn list_shared_budget_preserves_the_cli_replay_prefix() -> Result<(), Box<dyn st
     }
     Ok(())
 }
+
+/// Cmd cannot preserve line endings, including when a strict retry is rebuilt with scope.
+#[test]
+fn close_cmd_omits_lossy_commands_only() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    for terminal in [false, true] {
+        if terminal {
+            expect_ok(
+                &workspace,
+                &["close", "sample-cli", "First", "--author", "cli-agent"],
+            )?;
+        }
+        let evidence = "first\r\nsecond";
+        let args = [
+            "--pm-path",
+            ".agents/pm",
+            "close",
+            "sample-cli",
+            "Again",
+            "--resolution",
+            evidence,
+            "--validate-close",
+            "strict",
+            "--author",
+            "cli-agent",
+        ];
+        let run = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+            command
+                .current_dir(workspace.path())
+                .env("PM_COMMAND_SHELL", "cmd")
+                .args(args);
+            command
+        };
+        let output = run().arg("--json").output()?;
+        assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        let recovery = &payload["recovery"];
+        for (command, argv) in [
+            ("attempted_command", "normalized_args"),
+            ("suggested_retry", "suggested_retry_args"),
+        ] {
+            assert!(
+                recovery[argv]
+                    .as_array()
+                    .ok_or("argv")?
+                    .iter()
+                    .any(|arg| arg == evidence)
+            );
+            assert!(recovery.get(command).is_none(), "{command}");
+        }
+        assert!(!String::from_utf8(run().output()?.stderr)?.contains("first second"));
+    }
+    Ok(())
+}
+
+/// Human close recovery escapes user controls while JSON argv keeps the original text.
+#[test]
+fn close_human_escapes_controls_only_for_display() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    for terminal in [false, true] {
+        if terminal {
+            expect_ok(
+                &workspace,
+                &["close", "sample-cli", "First", "--author", "cli-agent"],
+            )?;
+        }
+        let evidence = "left\x1b[31m\x07\r\nmiddle\tend";
+        let args = [
+            "close",
+            "sample-cli",
+            "reason\x08!",
+            "--resolution",
+            evidence,
+            "--validate-close",
+            "strict",
+            "--author",
+            "cli-agent",
+        ];
+        let run = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+            command
+                .current_dir(workspace.path())
+                .env("PM_COMMAND_SHELL", "posix")
+                .args(args);
+            command
+        };
+        let output = run().output()?;
+        assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
+        let text = String::from_utf8(output.stderr)?;
+        assert!(!text.chars().any(|ch| ch.is_control() && ch != '\n'));
+        assert_eq!(text.matches(r"left\x1b[31m\x07\r\nmiddle\tend").count(), 2);
+        let payload: serde_json::Value =
+            serde_json::from_slice(&run().arg("--json").output()?.stderr)?;
+        for key in ["normalized_args", "suggested_retry_args"] {
+            assert!(
+                payload["recovery"][key]
+                    .as_array()
+                    .ok_or("argv")?
+                    .iter()
+                    .any(|arg| arg == evidence)
+            );
+        }
+    }
+    Ok(())
+}

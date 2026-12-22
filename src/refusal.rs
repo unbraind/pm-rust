@@ -885,6 +885,48 @@ pub fn diagnostic(text: &str, raw: &[String]) -> String {
     Credentials::new(&sources, None).text(text, false)
 }
 
+/// Bind revision recovery to the same tracker and output mode as the failed write.
+pub fn revision_guidance(payload: &mut Value, scope: &[String], json: bool) {
+    let id = payload["item_id"].as_str().unwrap_or_default();
+    let command = |args: &[&str]| {
+        let mut tokens: Vec<_> = scope.iter().map(String::as_str).collect();
+        tokens.extend_from_slice(args);
+        if json {
+            tokens.push("--json");
+        }
+        crate::replay_command("pm", &tokens)
+    };
+    let get = command(&["get", id]);
+    let fields = command(&["get", id, "--fields", "item_hash"]);
+    let history = command(&["history", id, "--limit", "5"]);
+    let source = get
+        .as_ref()
+        .map_or_else(String::new, |cmd| format!(" ({cmd} reports item_hash)"));
+    payload["required"] = format!("Re-read {id}{source}, decide again against the current revision, then retry with --expect-hash <item_hash>.").into();
+    payload["examples"] = Value::Array(
+        [fields, history.clone()]
+            .into_iter()
+            .flatten()
+            .map(Value::String)
+            .collect(),
+    );
+    payload["next_steps"] = Value::Array(
+        [get, history]
+            .into_iter()
+            .flatten()
+            .map(Value::String)
+            .collect(),
+    );
+}
+
+/// Redacted arguments cannot be used to replay the original write.
+fn remove_retry(payload: &mut Value) {
+    if let Some(recovery) = payload.get_mut("recovery").and_then(Value::as_object_mut) {
+        recovery.shift_remove("suggested_retry");
+        recovery.shift_remove("suggested_retry_args");
+    }
+}
+
 /// Projects the public SDK fields before constructing a structured refusal.
 pub(crate) fn sdk_fields(
     detail: String,
@@ -907,6 +949,7 @@ pub(crate) fn sdk_fields(
         }
     });
     credentials.value(&mut context, false, false, true);
+    remove_retry(&mut context);
     (credentials.text(&detail, false), context)
 }
 
@@ -1027,10 +1070,7 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
         {
             return;
         }
-        if let Some(recovery) = payload.get_mut("recovery").and_then(Value::as_object_mut) {
-            recovery.shift_remove("suggested_retry");
-            recovery.shift_remove("suggested_retry_args");
-        }
+        remove_retry(payload);
         let mut steps = vec![Value::String(RESTORE.to_owned())];
         steps.extend(
             payload["next_steps"]

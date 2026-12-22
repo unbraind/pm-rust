@@ -52,7 +52,7 @@ mod workspace;
 pub use collections::CollectionOptions;
 pub use command_line::{
     parse_command_args, parse_recovery_command, pm_path_args, quote_command_arg, render_pm_command,
-    render_pm_rust_command,
+    render_pm_rust_command, replay_command,
 };
 pub use error::PmRustError;
 pub use history::canonical_metadata_pairs;
@@ -61,8 +61,8 @@ pub use json_output::{ListOutput, stringify_json, write_pretty_json};
 pub use list::ListOptions;
 pub use mutation::{
     CloseFields, CloseItem, CommentItem, CreateItem, CreateResult, MutationResult, OwnershipItem,
-    OwnershipResult, UpdateItem, default_priority, default_status, reject_future_timestamp,
-    validate_timestamp,
+    OwnershipResult, UpdateItem, UpdateOptions, default_priority, default_status,
+    reject_future_timestamp, validate_timestamp,
 };
 pub use mutation::{normalize_mutation_settings, now_iso as current_timestamp};
 pub use orientation::{ContextOptions, DepsOptions, HistoryOptions};

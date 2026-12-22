@@ -565,7 +565,7 @@ fn operation(command: &clap::Command) -> Result<OperationContract, DiscoveryRefu
             "Explicit ID, built-in type and declared scalar fields only; no import/export/sync or relationship mutation.",
         ),
         "update" => (
-            &["Workspace::update"],
+            &["Workspace::update", "Workspace::update_with_options"],
             Some("tests/mutation_contract.rs::native_update_matches_the_published_bytes_exactly"),
             "Declared scalar fields only; preserved foreign metadata; no generic field/relationship mutation.",
         ),

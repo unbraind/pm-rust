@@ -44,8 +44,8 @@ environment-detected harnesses and the bounded Codex/Claude local probes
 described in [the search and collections contract](NATIVE_SEARCH_COLLECTIONS.md).
 Close requires a non-empty closing
 summary because the published default governance policy does. Update accepts
-only whole-field replacements of title, description, status, priority, tags,
-and body. Adding a command
+whole-field replacements of title, description, status, priority, tags, body,
+resolution, expected result and actual result. Adding a command
 before its safety and differential fixtures exist is treated as a compatibility
 failure, not progress.
 
@@ -111,6 +111,22 @@ it observed. The retry preserves supplied values for missing fields and
 keeps values starting with a dash attached to their flag, as in
 `--actual-result=--literal`. Stored evidence stays intact. See the
 [2026.12.20 oracle refresh task](../.agents/pm/tasks/pm-rust-oracle-1220.toon).
+
+Native `update` and `Workspace::update_with_options` accept a revision guard
+for the item being updated. Pass its `item_hash` as `--expect-hash` or
+`UpdateOptions::expect_hash`. The locked writer checks the document before
+replaying any journal and again against the update's before-image. A stale
+guard returns `item_revision_conflict` (exit 4). The single-item interface
+also accepts `<id>=<item_hash>` for that same item.
+
+Close recovery deliberately differs from 2026.12.20 in two display cases.
+Cmd replaces line breaks with spaces, so native recovery omits any command
+that would change an argument. Use the exact argument array for replay.
+In human output the published CLI strips ANSI sequences and can print
+embedded line breaks. Native diagnostics show control characters as visible
+escapes such as `\x1b` and `\n`. JSON arguments retain their original text.
+When credential redaction changes evidence, both native interfaces omit
+the retry command and its argument array.
 
 Native context accepts multiple section choices as repeated `--section` flags.
 The published CLI also accepts several space-separated choices under a single

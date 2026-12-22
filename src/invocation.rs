@@ -86,7 +86,13 @@ impl<'a> Invocation<'a> {
                 // Published shared controls also classify diagnostics for unsupported native options.
                 let shared_value = matches!(
                     name,
-                    "workspace" | "pm-path" | "path" | "author" | "output-format" | "timestamp"
+                    "workspace"
+                        | "pm-path"
+                        | "path"
+                        | "author"
+                        | "output-format"
+                        | "timestamp"
+                        | "expect-hash"
                 );
                 let takes_value =
                     argument.map_or(shared_value, |arg| arg.get_action().takes_values());

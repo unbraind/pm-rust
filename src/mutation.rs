@@ -19,6 +19,7 @@ use crate::history::{self, EMPTY_DOCUMENT_HASH, OrderedDocument};
 use crate::item::{ItemDocument, ItemMetadata};
 
 pub(crate) mod claim_activity;
+mod revision;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -179,6 +180,20 @@ pub struct UpdateItem {
     pub force_stale_lock: bool,
 }
 
+/// Optional revision precondition and closure evidence for a single item update.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateOptions {
+    /// Observed item hash, optionally qualified with the target item ID.
+    pub expect_hash: Option<String>,
+    /// Replacement resolution summary.
+    pub resolution: Option<String>,
+    /// Replacement expected outcome.
+    pub expected_result: Option<String>,
+    /// Replacement observed outcome.
+    pub actual_result: Option<String>,
+}
+
 /// Request accepted by the native comment-append mutation surface.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -254,6 +269,9 @@ pub struct CloseFields {
 /// Durable result of a native update, comment, or close transaction.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MutationResult {
+    /// Number of changed fields in the update, excluding the automatic timestamp.
+    #[serde(skip)]
+    pub update_changed_field_count: usize,
     /// Compact published close receipt, absent on other mutation kinds.
     #[serde(skip)]
     pub close_receipt: Option<Value>,
@@ -2419,6 +2437,7 @@ pub(crate) fn create_item(
 fn prepare_update_document(
     before_document: &ItemDocument,
     request: &mut UpdateItem,
+    options: &UpdateOptions,
     caller_principal: &str,
     timestamp: &String,
     settings: &MutationSettings,
@@ -2446,7 +2465,13 @@ fn prepare_update_document(
     if request.priority.is_some_and(|value| value > 4) {
         return Err(invalid_mutation("priority must be between 0 and 4"));
     }
-    let changed = request.title.is_some()
+    let evidence = [
+        ("resolution", &options.resolution),
+        ("expected_result", &options.expected_result),
+        ("actual_result", &options.actual_result),
+    ];
+    let changed = evidence.iter().any(|(_, value)| value.is_some())
+        || request.title.is_some()
         || request.description.is_some()
         || request.status.is_some()
         || request.priority.is_some()
@@ -2456,6 +2481,14 @@ fn prepare_update_document(
         return Err(invalid_mutation(
             "an update must provide at least one field to change",
         ));
+    }
+    for (field, value) in evidence {
+        if let Some(value) = value {
+            document.metadata.extra.insert(
+                field.to_owned(),
+                crate::orientation::trim_control(value).into(),
+            );
+        }
     }
     if let Some(title) = request.title.clone() {
         document.metadata.title = title;
@@ -2493,6 +2526,7 @@ pub(crate) fn prepare_update_preview(
     let document = prepare_update_document(
         before,
         &mut request,
+        &UpdateOptions::default(),
         &principal,
         &timestamp,
         &settings,
@@ -2504,9 +2538,23 @@ pub(crate) fn prepare_update_preview(
 /// Applies one validated field update to an existing item in place.
 pub(crate) fn update_item(
     pm_root: &Path,
+    request: UpdateItem,
+) -> Result<MutationResult, PmRustError> {
+    update_item_with_options(pm_root, request, &UpdateOptions::default())
+}
+
+/// Applies evidence and ordinary fields in the same locked update.
+pub(crate) fn update_item_with_options(
+    pm_root: &Path,
     mut request: UpdateItem,
+    options: &UpdateOptions,
 ) -> Result<MutationResult, PmRustError> {
     let settings = read_settings(pm_root)?;
+    let expected = options
+        .expect_hash
+        .as_deref()
+        .map(|raw| revision::parse(&request.id, raw, &settings.id_prefix))
+        .transpose()?;
     let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
     let lock = acquire_lock(
         pm_root,
@@ -2519,6 +2567,11 @@ pub(crate) fn update_item(
             settings.locks.wait_ms,
         ),
     )?;
+    // A stale caller must not even replay an outstanding journal. Recovery
+    // can advance the document, so also check the actual update before-image.
+    if let Some(hash) = &expected {
+        revision::check(pm_root, &locate_item(pm_root, &request.id)?.1, hash)?;
+    }
     let (item_path, history_path, before_document) = recover_fenced_item(
         pm_root,
         "update",
@@ -2528,6 +2581,9 @@ pub(crate) fn update_item(
     )?;
     #[cfg(test)]
     tests::after_item_read();
+    if let Some(hash) = &expected {
+        revision::check(pm_root, &before_document, hash)?;
+    }
     // The stored document must be read under the lock so no writer ever
     // applies changes to stale bytes.
     let lifecycle = crate::list_registry::Lifecycle::load(pm_root)?;
@@ -2535,6 +2591,7 @@ pub(crate) fn update_item(
     let document = prepare_update_document(
         &before_document,
         &mut request,
+        options,
         &principal,
         &timestamp,
         &settings,
@@ -2713,15 +2770,23 @@ fn close_recovery(
     terminal_retry: Option<&CloseFields>,
 ) -> Option<Value> {
     let (flags, command, args) = close_evidence_tokens(display_root, document, terminal_retry)?;
-    Some(serde_json::json!({"missing":flags,"suggested_retry":command,"suggested_retry_args":args}))
+    let mut recovery = serde_json::json!({"missing":flags});
+    if let Some(command) = command {
+        recovery["suggested_retry"] = command.into();
+    }
+    recovery["suggested_retry_args"] = args.into();
+    Some(recovery)
 }
 
 /// Builds the successful warn-close follow-up the published CLI returns instead of failure recovery.
 fn close_follow_up(display_root: &Path, document: &ItemDocument) -> Option<Value> {
     let (flags, command, args) = close_evidence_tokens(display_root, document, None)?;
-    Some(
-        serde_json::json!({"kind":"complete_close_evidence","missing":flags,"suggested_command":command,"suggested_command_args":args}),
-    )
+    let mut follow_up = serde_json::json!({"kind":"complete_close_evidence","missing":flags});
+    if let Some(command) = command {
+        follow_up["suggested_command"] = command.into();
+    }
+    follow_up["suggested_command_args"] = args.into();
+    Some(follow_up)
 }
 
 /// Collects missing close-evidence flags and the completing update invocation.
@@ -2729,7 +2794,7 @@ fn close_evidence_tokens(
     display_root: &Path,
     document: &ItemDocument,
     terminal_retry: Option<&CloseFields>,
-) -> Option<(Vec<String>, String, Vec<String>)> {
+) -> Option<(Vec<String>, Option<String>, Vec<String>)> {
     let missing = missing_close_fields(document);
     if missing.is_empty() {
         return None;
@@ -2765,7 +2830,7 @@ fn close_evidence_tokens(
         let hash = history::document_hash(&history::OrderedDocument::from_document(document));
         args.extend(["--expect-hash".to_owned(), hash]);
     }
-    let command = crate::render_pm_command(&args);
+    let command = crate::replay_command("pm", &args);
     Some((flags, command, args))
 }
 
@@ -2916,6 +2981,22 @@ fn close_completion(raw: &str, timestamp: &str) -> Result<String, PmRustError> {
     ))
 }
 
+/// A duplicate example is executable advice only if the shell preserves the target.
+fn duplicate_examples(id: &str, target: &str) -> Vec<String> {
+    crate::replay_command(
+        "pm",
+        &[
+            "close",
+            id,
+            &format!("Duplicate of {target}"),
+            "--duplicate-of",
+            target,
+        ],
+    )
+    .into_iter()
+    .collect()
+}
+
 /// Validates a duplicate target and follows existing duplicate edges without loops.
 fn close_duplicate(
     pm_root: &Path,
@@ -2940,7 +3021,7 @@ fn close_duplicate(
                     "Duplicate target \"{target}\" was not found. Create or locate the canonical item first."
                 ),
                 2,
-                serde_json::json!({"code":"duplicate_target_missing","why":"Duplicate closure should point at a real canonical pm item so future dedupe and changelog tooling can trace the relationship.","examples":[crate::render_pm_command(["close", id, &format!("Duplicate of {target}"), "--duplicate-of", target])],"next_steps":["Run pm search/list to find the canonical item, then retry with --duplicate-of <id>."]}),
+                serde_json::json!({"code":"duplicate_target_missing","why":"Duplicate closure should point at a real canonical pm item so future dedupe and changelog tooling can trace the relationship.","examples":duplicate_examples(id, target),"next_steps":["Run pm search/list to find the canonical item, then retry with --duplicate-of <id>."]}),
             ));
         }
         Err(error) => return Err(error),
@@ -2974,7 +3055,7 @@ fn close_duplicate(
                 initial.trim()
             ),
             2,
-            serde_json::json!({"code":"duplicate_target_is_duplicate","why":"Duplicate closure should point directly at the canonical item, not another duplicate.","examples":[crate::render_pm_command(["close", id, &format!("Duplicate of {}", initial.trim()), "--duplicate-of", initial.trim()])],"next_steps":["Use the canonical item referenced by duplicate_of as the --duplicate-of target."]}),
+            serde_json::json!({"code":"duplicate_target_is_duplicate","why":"Duplicate closure should point directly at the canonical item, not another duplicate.","examples":duplicate_examples(id, initial.trim()),"next_steps":["Use the canonical item referenced by duplicate_of as the --duplicate-of target."]}),
         ));
     }
     Ok(Some(target_doc.metadata.id))
@@ -3301,10 +3382,11 @@ pub(crate) fn close_item(
             "--completed-at",
             "<ISO>",
         ];
-        let command = crate::render_pm_command(args);
-        completion["hint"] = serde_json::json!(format!(
-            "completed_at defaults to the close time. If work finished earlier, correct it with {command}."
-        ));
+        if let Some(command) = crate::replay_command("pm", &args) {
+            completion["hint"] = serde_json::json!(format!(
+                "completed_at defaults to the close time. If work finished earlier, correct it with {command}."
+            ));
+        }
     }
     receipt["completion"] = completion.clone();
     if let Some(released) = released_claim {
@@ -4544,6 +4626,15 @@ fn commit_mutation_with_context(
             serde_json::to_string_pretty(&journal).unwrap_or_default()
         );
         let result = MutationResult {
+            update_changed_field_count: if operation == "update" {
+                entry
+                    .patch
+                    .iter()
+                    .filter(|change| change.path != "/metadata/updated_at")
+                    .count()
+            } else {
+                0
+            },
             close_receipt: None,
             close_changed_fields: Vec::new(),
             item: document,

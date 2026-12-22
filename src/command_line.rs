@@ -178,6 +178,27 @@ where
         .join(" ")
 }
 
+/// Builds executable advice only for arguments the selected shell can carry exactly.
+#[doc(hidden)]
+#[must_use]
+pub fn replay_command<S: AsRef<str>>(binary: &str, args: &[S]) -> Option<String> {
+    replay_for_shell(binary, args, Dialect::current())
+}
+
+/// Cmd folds line breaks even inside quotes. Keep those values in argv only.
+fn replay_for_shell<S: AsRef<str>>(binary: &str, args: &[S], shell: Dialect) -> Option<String> {
+    let mut command = binary.to_owned();
+    for arg in args {
+        let value = arg.as_ref();
+        if value.contains('\0') || (shell == Dialect::Cmd && value.contains(['\r', '\n'])) {
+            return None;
+        }
+        command.push(' ');
+        command.push_str(&shell.quote(value));
+    }
+    Some(command)
+}
+
 /// Decodes argument quoting without evaluating shell operators or substitutions.
 ///
 /// This is the inverse of the platform renderer, not a shell interpreter. It

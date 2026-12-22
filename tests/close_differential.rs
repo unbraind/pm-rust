@@ -603,3 +603,154 @@ fn round14_blank_evidence_retry_matches_published_policy() -> TestResult {
         ],
     )
 }
+
+/// Invokes native pm with only the deterministic clock added to the supplied argv.
+fn native_retry(root: &Path, args: &[&str]) -> Result<Output, std::io::Error> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    mutation_differential::isolate_environment(&mut command);
+    command
+        .current_dir(root)
+        .args(args)
+        .args(["--timestamp", CLOCK])
+        .output()
+}
+
+/// Compare the two real processes and all persisted bytes starting from one snapshot.
+fn compare_update(driver: &Path, root: &Path, args: &[&str], exit: i32) -> TestResult {
+    let before = tempfile::tempdir()?;
+    let tracker = root.join(".agents/pm");
+    copy_directory(&tracker, before.path())?;
+    let expected = oracle(driver, root, args)?;
+    assert_eq!(
+        expected.status.code(),
+        Some(exit),
+        "{}",
+        String::from_utf8_lossy(&expected.stderr)
+    );
+    let after = tempfile::tempdir()?;
+    copy_directory(&tracker, after.path())?;
+    if exit != 0 {
+        compare_artifacts(before.path(), after.path())?;
+    }
+    fs::remove_dir_all(&tracker)?;
+    copy_directory(before.path(), &tracker)?;
+    let actual = native_retry(root, args)?;
+    assert_eq!(
+        actual.status.code(),
+        Some(exit),
+        "{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(actual.stderr)?,
+        String::from_utf8(expected.stderr)?
+    );
+    assert_eq!(
+        String::from_utf8(actual.stdout)?,
+        String::from_utf8(expected.stdout)?
+    );
+    compare_artifacts(after.path(), &tracker)
+}
+
+/// Replay the emitted argv against both the observed revision and a superseding edit.
+#[test]
+fn terminal_retry_update_matches_oracle_before_and_after_edit() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("Guarded update differential")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = write_driver(scratch.path(), &published)?;
+    let tracker = tempfile::tempdir()?;
+    let root = tracker.path();
+    for args in [
+        &["init", "sample-", "--defaults"][..],
+        &[
+            "create",
+            "--id",
+            "sample-close",
+            "--title",
+            "Fixture",
+            "--type",
+            "Issue",
+            "--author",
+            "alpha",
+        ],
+        &["close", "sample-close", "First", "--author", "alpha"],
+    ] {
+        assert!(oracle(&driver, root, args)?.status.success());
+    }
+    let scope = root.join(".agents/pm");
+    let close = [
+        "--pm-path",
+        scope.to_str().ok_or("scope")?,
+        "close",
+        "sample-close",
+        "Again",
+        "--resolution=-literal",
+        "--expected-result",
+        "expected outcome",
+        "--actual-result=--force",
+        "--json",
+    ];
+    let refusal = native_retry(root, &close)?;
+    assert_eq!(refusal.status.code(), Some(4));
+    assert_eq!(refusal.stderr, oracle(&driver, root, &close)?.stderr);
+    let payload: serde_json::Value = serde_json::from_slice(&refusal.stderr)?;
+    let suggested: Vec<String> =
+        serde_json::from_value(payload["recovery"]["suggested_retry_args"].clone())?;
+    let mut retry: Vec<_> = suggested.iter().map(String::as_str).collect();
+    let closed = tempfile::tempdir()?;
+    copy_directory(&scope, closed.path())?;
+    compare_update(&driver, root, &retry, 0)?;
+    fs::remove_dir_all(&scope)?;
+    copy_directory(closed.path(), &scope)?;
+    let edit = [
+        "update",
+        "sample-close",
+        "--title",
+        "Intervening edit",
+        "--author",
+        "beta",
+    ];
+    assert!(oracle(&driver, root, &edit)?.status.success());
+    compare_update(&driver, root, &retry, 4)?;
+    retry.push("--json");
+    compare_update(&driver, root, &retry, 4)?;
+    let upper = "A".repeat(64);
+    compare_update(
+        &driver,
+        root,
+        &[
+            "--expect-hash",
+            &upper,
+            "update",
+            "sample-close",
+            "--title",
+            "Rejected",
+            "--json",
+        ],
+        4,
+    )?;
+    let update = [
+        "update",
+        "sample-close",
+        "--title",
+        "Rejected",
+        "--json",
+        "--expect-hash",
+    ];
+    let mut conflicting = update.to_vec();
+    let other = "b".repeat(64);
+    conflicting.extend([upper.as_str(), "--expect-hash", &other]);
+    compare_update(&driver, root, &conflicting, 2)?;
+    for (guard, exit) in [
+        ("bad".to_owned(), 2),
+        (format!("sample-close={}", "A".repeat(64)), 4),
+    ] {
+        let mut args = update.to_vec();
+        args.push(&guard);
+        compare_update(&driver, root, &args, exit)?;
+    }
+    Ok(())
+}

@@ -883,6 +883,11 @@ fn run_dispatches_every_mutation_and_its_error_halves() -> Result<(), Box<dyn st
     // Update covers both a successful whole-field run and refusals.
     assert!(
         run(cli(Command::Update {
+            expect_hash: Vec::new(),
+            resolution: None,
+            expected_result: None,
+            actual_result: None,
+            json: false,
             id: "unit-dispatch".to_owned(),
             title: None,
             description: None,
@@ -898,6 +903,11 @@ fn run_dispatches_every_mutation_and_its_error_halves() -> Result<(), Box<dyn st
         .is_err()
     );
     run(cli(Command::Update {
+        expect_hash: Vec::new(),
+        resolution: None,
+        expected_result: None,
+        actual_result: None,
+        json: false,
         id: "unit-dispatch".to_owned(),
         title: Some("Renamed in dispatch".to_owned()),
         description: None,
