@@ -747,18 +747,14 @@ impl Workspace {
         }
         result["omission_receipt"] = json!({"has_omissions":true,"omitted_field_group_count":1,"omitted_field_groups":[{"name":"projection_metadata","restore_with":"--full"}]});
         if options.output.after.is_some() {
-            for key in [
-                "count",
-                "total",
-                "applied_limit",
-                "has_more",
-                "truncated",
-                "filters",
-                "omission_receipt",
-            ] {
-                result.as_object_mut().map(|map| map.shift_remove(key));
-            }
-            result["continuation_contract"] = json!({"fingerprint":if legacy {"opaque_cursor"} else {&fingerprint},"metadata":"reference","restore_with":"omit --after"});
+            crate::pagination::project_continuation(
+                &mut result,
+                if legacy {
+                    "opaque_cursor"
+                } else {
+                    &fingerprint
+                },
+            );
         }
         crate::read_output::apply_command(ListOutput::from(result), &requested.output, "search")
     }

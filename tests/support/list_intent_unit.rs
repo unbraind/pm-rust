@@ -96,6 +96,26 @@ fn both_receipts_stabilize_after_projection_changes() {
     );
 }
 
+/// Compact continuations keep the producer flag and acknowledge a cursor created by compaction.
+#[test]
+fn continuation_reports_remaining_rows() -> Result<(), Box<dyn std::error::Error>> {
+    for (flag, cursor, more) in [
+        (false, None, false),
+        (true, None, true),
+        (false, Some("rebased"), true),
+    ] {
+        let page = super::finalize(
+            json!({"items":[],"has_more":flag,"next_cursor":cursor}).into(),
+            &ListOptions::default(),
+            Some("fp"),
+            None,
+        )?;
+        assert_eq!(page["has_more"], more);
+        assert_eq!(page["next_cursor"], json!(cursor));
+    }
+    Ok(())
+}
+
 /// Compaction on a final page rebases the preceding cursor and preserves counts.
 #[test]
 fn final_page_budget_rebases_from_the_source_index() {

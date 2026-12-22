@@ -89,6 +89,11 @@ claim evidence and release after close, scoped refusal guidance, workflow
 progress and static extension health, and list continuation replay. The
 historical matrix and platform reports above retain their original dates.
 
+Resumed list, context and keyword search pages retain `has_more` alongside
+the continuation contract. The flag is true when the producer reports more
+rows or intent compaction supplies a new cursor. A final page reports
+`has_more: false`, even when the producer omits `next_cursor`.
+
 A close that clears a claim held by another principal reports
 `claim_released:<id>:<assignee>` and `released_claim` with the previous
 assignee and principal, including when `--force` is set. Strict ownership
