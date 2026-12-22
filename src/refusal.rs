@@ -11,6 +11,8 @@ mod corpus;
 const REDACTED: &str = "[redacted]";
 /// Recovery advice is withheld until the caller restores its own credentials.
 pub const RESTORE: &str = "URL credentials in this invocation were replaced with [redacted]; restore them before replaying any command shown here.";
+/// Shared advice when an exact tracker argument cannot be shown.
+pub const SCOPE_LOSS_STEP: &str = "The tracker path cannot be encoded as UTF-8, so exact recovery commands are omitted. Give the affected directory a UTF-8 name to get them.";
 
 thread_local! {
     /// Private credential spans retained only for the current CLI invocation.

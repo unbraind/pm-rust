@@ -7951,3 +7951,43 @@ fn update_guard_reports_completed_journal_recovery() -> Result<(), Box<dyn std::
     assert!(!detail.contains("Nothing was written"));
     Ok(())
 }
+
+/// Both SDK refusal variants expose only the documented stale-lease context.
+#[test]
+fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let refusal = || {
+        stale_ownership_lock_refusal(
+            "sample-unit",
+            &Ok(
+                serde_json::json!({"created_at":"2000-01-01T00:00:00Z","ttl_seconds":1,"id":"sample-unit","pid":0,"owner":"fixture"}),
+            ),
+            TS,
+        )
+    };
+    let PmRustError::OwnershipRefusal { context, .. } = refusal() else {
+        return Err("expected SDK ownership refusal".into());
+    };
+    let PmRustError::CommandRefusal {
+        context: partial, ..
+    } = crate::completed_step_failure(refusal(), "sample-unit", "close")
+    else {
+        return Err("expected SDK partial failure".into());
+    };
+    for context in [context, partial] {
+        let fields = context.as_object().ok_or("refusal context object")?;
+        assert!(
+            fields.keys().all(|field| matches!(
+                field.as_str(),
+                "code"
+                    | "required"
+                    | "next_steps"
+                    | "why"
+                    | "details"
+                    | "item_id"
+                    | "completed_step"
+            )),
+            "{context}"
+        );
+    }
+    Ok(())
+}

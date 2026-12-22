@@ -123,7 +123,7 @@ pub(super) fn check(
     let scope = if crate::refusal::cli_projects_refusals() {
         None
     } else {
-        root.to_str().map(crate::pm_path_args)
+        crate::command_line::exact_tracker_args(root)
     };
     crate::refusal::revision_guidance(&mut context, scope.as_deref(), true);
     if let Ok(entries) = crate::orientation::records_at(root, id) {

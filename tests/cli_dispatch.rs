@@ -3065,7 +3065,7 @@ fn note_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dyn st
         assert!(
             error["next_steps"][0]
                 .as_str()
-                .is_some_and(|step| step.contains("the same tracker"))
+                .is_some_and(|step| step.contains("Give the affected directory a UTF-8 name"))
         );
         assert_eq!(
             error["next_steps"]
@@ -4968,8 +4968,18 @@ fn withheld_recovery_keeps_usable_guidance() -> Result<(), Box<dyn std::error::E
         }
         for case in WITHHELD_RECOVERY_CASES {
             for json in [false, true] {
-                if let Err(error) = check_withheld_recovery(scope, case, json) {
-                    failures.push(format!("{} {scope:?} json={json}: {error}", case.name));
+                let modes = if scope.to_str().is_none() {
+                    &[None, Some(""), Some("nested")][..]
+                } else {
+                    &[None][..]
+                };
+                for &directory in modes {
+                    if let Err(error) = check_withheld_recovery(scope, case, json, directory) {
+                        failures.push(format!(
+                            "{} {scope:?} dir={directory:?} json={json}: {error}",
+                            case.name
+                        ));
+                    }
                 }
             }
         }
@@ -4978,71 +4988,86 @@ fn withheld_recovery_keeps_usable_guidance() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// Verifies that both suggested scope spellings restore exact recovery in the CLI.
+/// Renaming recovers commands without changing relative operands or the target item.
 #[cfg(target_os = "linux")]
 #[test]
 fn scope_loss_recovery_resolves_same_tracker() -> Result<(), Box<dyn std::error::Error>> {
-    use std::{
-        ffi::OsStr,
-        os::unix::{ffi::OsStrExt as _, fs::symlink},
-    };
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
 
     let fixture = workspace()?;
     seed_item(&fixture)?;
-    let parent = tempfile::tempdir()?;
-    let project = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
-    fs::rename(fixture.keep(), &project)?;
-    let nested = project.join("nested");
-    fs::create_dir(&nested)?;
-    let alias = parent.path().join("tracker-alias");
-    symlink(project.join(".agents/pm"), &alias)?;
-
-    let attempt = |cwd: &std::path::Path, scope: Option<&std::path::Path>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
-        command.current_dir(cwd);
-        if let Some(scope) = scope {
-            command.arg("--pm-path").arg(scope);
-        }
-        command
-            .args([
-                "close",
-                "sample-cli",
-                "--author=cli-agent",
-                "--json",
-                "--validate-close",
-                "strict",
-                "Reason",
-            ])
+    fs::create_dir(fixture.path().join("nested"))?;
+    let run = |project: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(project.join("nested"))
+            .env("PM_COMMAND_SHELL", "posix")
+            .args(args)
+            .args(["--author=cli-agent", "--json"])
             .output()
     };
-    let read =
-        |output: std::process::Output| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-            assert_eq!(output.status.code(), Some(2), "{output:?}");
-            Ok(serde_json::from_slice(&output.stderr)?)
-        };
-    let unencodable = read(attempt(parent.path(), Some(&project))?)?;
-    assert!(
-        unencodable["recovery"]
-            .get("suggested_retry_args")
-            .is_none()
-    );
-    for (cwd, scope) in [
-        (nested.as_path(), None),
-        (parent.path(), Some(alias.as_path())),
-    ] {
-        let recovered = read(attempt(cwd, scope)?)?;
-        assert_eq!(recovered["code"], unencodable["code"]);
+    let files = ["files", "sample-cli", "--add", "path=source.rs,note=second"];
+    let added = run(
+        fixture.path(),
+        &["files", "sample-cli", "--add", "path=source.rs,note=first"],
+    )?;
+    assert!(added.status.success(), "{added:?}");
+    let closed = run(
+        fixture.path(),
+        &["close", "sample-cli", "--validate-close", "off", "Done"],
+    )?;
+    assert!(closed.status.success(), "{closed:?}");
+    let parent = tempfile::tempdir()?;
+    let project = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
+    let renamed = parent.path().join("selected");
+    fs::rename(fixture.keep(), &project)?;
+
+    let attempts = [
+        (&files[..], "linked_artifact_note_conflict"),
+        (&["close", "sample-cli", "Again"][..], "command_failed"),
+    ];
+    let mut before = Vec::new();
+    for (args, code) in attempts {
+        let output = run(&project, args)?;
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let text = String::from_utf8(output.stderr)?;
+        let receipt: serde_json::Value = serde_json::from_str(&text)?;
+        assert_eq!(receipt["code"], code, "{text}");
+        before.push((receipt, text));
+    }
+    fs::rename(&project, &renamed)?;
+    for ((args, _), (refused, text)) in attempts.into_iter().zip(before) {
+        let output = run(&renamed, args)?;
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let recovered: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(recovered["code"], refused["code"]);
         assert_eq!(
             recovered["recovery"]["missing"],
-            unencodable["recovery"]["missing"]
+            refused["recovery"]["missing"]
+        );
+        assert!(
+            refused["recovery"].get("suggested_retry_args").is_none(),
+            "{text}"
+        );
+        assert!(
+            text.contains("Give the affected directory a UTF-8 name"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("project directory") && !text.contains("symlink"),
+            "{text}"
         );
         let argv = recovered["recovery"]["suggested_retry_args"]
             .as_array()
-            .ok_or("retry argv")?;
-        assert!(argv.iter().any(|arg| arg == "--resolution"));
-        assert_eq!(argv.iter().any(|arg| arg == "--pm-path"), scope.is_some());
-        if let Some(scope) = scope {
-            assert!(argv.iter().any(|arg| arg.as_str() == scope.to_str()));
+            .ok_or("retry argv after rename")?;
+        if args[0] == "files" {
+            assert!(argv.iter().any(|arg| arg == "path=source.rs,note=second"));
+            assert_eq!(
+                recovered["details"]["conflicts"][0]["path"],
+                "nested/source.rs"
+            );
+            assert_eq!(recovered["details"], refused["details"]);
+        } else {
+            assert!(argv.iter().any(|arg| arg == "--expect-hash"));
         }
     }
     Ok(())
@@ -5211,6 +5236,29 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
         has_retry: false,
     },
     WithheldRecoveryCase {
+        name: "assurance discovery",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &["assurance", "show", "gate", "sample-missing"],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "rejected packet cursor",
+        code: "invalid_query_cursor",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--cursor",
+            "invalid-cursor",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
         name: "rejected cursor",
         code: "invalid_query_cursor",
         exit: 2,
@@ -5282,8 +5330,9 @@ fn check_withheld_recovery(
     scope: &std::ffi::OsStr,
     case: &WithheldRecoveryCase,
     json: bool,
+    directory: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let output = run_scoped_refusal(scope, case, json)?;
+    let output = run_scoped_refusal(scope, case, json, directory)?;
     let text = String::from_utf8(output.stderr)?;
     if output.status.code() != Some(case.exit) || !output.stdout.is_empty() {
         return Err(format!("unexpected status {}: {text}", output.status).into());
@@ -5313,7 +5362,10 @@ fn check_withheld_recovery(
     }
 
     if scope == "ordinary"
-        || case.name == "repeat close with full evidence" && scope.to_str().is_some()
+        || matches!(
+            case.name,
+            "repeat close with full evidence" | "assurance discovery"
+        ) && scope.to_str().is_some()
     {
         return Ok(());
     }
@@ -5389,7 +5441,7 @@ fn check_unscoped_producer_facts(
     receipt: &serde_json::Value,
     text: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let ordinary = run_scoped_refusal(std::ffi::OsStr::new("ordinary"), case, true)?;
+    let ordinary = run_scoped_refusal(std::ffi::OsStr::new("ordinary"), case, true, None)?;
     let baseline: serde_json::Value = serde_json::from_slice(&ordinary.stderr)?;
     for field in ["required", "why", "claimed_by"] {
         // The revision producer already omits its inline command for a raw path.
@@ -5430,8 +5482,9 @@ fn check_unscoped_facts(
         return Err(format!("detached cleanup preview: {text}").into());
     }
     if steps.matches(scope_help).count() != 1
-        || !steps.contains("project directory without the tracker option")
-        || !steps.contains("UTF-8 path or symlink")
+        || !steps.contains("Give the affected directory a UTF-8 name")
+        || steps.contains("without the tracker option")
+        || steps.contains("UTF-8 path or symlink")
     {
         return Err(format!("missing or duplicated scope recovery: {text}").into());
     }
@@ -5528,11 +5581,12 @@ fn run_scoped_refusal(
     scope: &std::ffi::OsStr,
     case: &WithheldRecoveryCase,
     json: bool,
+    directory: Option<&str>,
 ) -> Result<std::process::Output, Box<dyn std::error::Error>> {
     let parent = tempfile::tempdir()?;
     let fixture = workspace()?;
     seed_item(&fixture)?;
-    prepare_recovery_fixture(&fixture, case.name)?;
+    prepare_recovery_fixture(&fixture, case.name, directory)?;
     let selected = parent.path().join(scope);
     fs::rename(fixture.keep(), &selected)?;
     let _gate = if case.name == "lock conflict" {
@@ -5547,13 +5601,20 @@ fn run_scoped_refusal(
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
     command
-        .current_dir(parent.path())
         .env("PM_COMMAND_SHELL", "posix")
-        .env("PM_LOCK_WAIT_MS", "0")
-        .arg("--pm-path")
-        .arg(scope)
-        .arg(case.args[0]);
-    if !matches!(case.args[0], "deps" | "list") && case.name != "invalid identity" {
+        .env("PM_LOCK_WAIT_MS", "0");
+    if let Some(directory) = directory {
+        let cwd = selected.join(directory);
+        fs::create_dir_all(&cwd)?;
+        command.current_dir(cwd);
+    } else {
+        command
+            .current_dir(parent.path())
+            .arg("--pm-path")
+            .arg(scope);
+    }
+    command.arg(case.args[0]);
+    if !matches!(case.args[0], "deps" | "list" | "assurance") && case.name != "invalid identity" {
         command.arg("--author=cli-agent");
     }
     if json {
@@ -5586,6 +5647,7 @@ fn run_scoped_refusal(
 fn prepare_recovery_fixture(
     fixture: &TempDir,
     case: &str,
+    directory: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match case {
         "pause updated before release lock" => expect_ok(
@@ -5625,7 +5687,11 @@ fn prepare_recovery_fixture(
                 "files",
                 "sample-cli",
                 "--add",
-                "path=source.rs,note=first",
+                if directory == Some("nested") {
+                    "path=nested/source.rs,note=first"
+                } else {
+                    "path=source.rs,note=first"
+                },
                 "--author=cli-agent",
             ],
         )?,

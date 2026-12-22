@@ -144,6 +144,11 @@ pub fn pm_path_args(path: &str) -> Vec<String> {
     }
 }
 
+/// Builds recovery scope only when the operating-system path is exactly representable.
+pub(crate) fn exact_tracker_args(root: &std::path::Path) -> Option<Vec<String>> {
+    root.to_str().map(pm_path_args)
+}
+
 /// Renders a complete pm invocation, quoting every supplied argument.
 #[must_use]
 pub fn render_pm_command<I, S>(args: I) -> String

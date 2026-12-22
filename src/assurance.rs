@@ -68,21 +68,29 @@ impl Workspace {
         {
             return Ok(found.clone());
         }
-        let args = vec![
-            "--pm-path".to_owned(),
-            self.query_pm_root().to_string_lossy().into_owned(),
-            "assurance".to_owned(),
-            "list".to_owned(),
-            kind.to_owned(),
-            "--output-budget".to_owned(),
-            "2000".to_owned(),
-            "--json".to_owned(),
-        ];
-        let command = crate::render_pm_command(&args);
+        let mut context = json!({"code":"invalid_argument_value","reason":"assurance_evaluation_refused","changed":false,"value":id,"required":format!("Choose a configured {kind} declaration ID using the bounded discovery command."),"why":format!("The requested {kind} declaration does not exist. The registry and history were not changed.")});
+        if let Some(mut args) = crate::command_line::exact_tracker_args(self.query_pm_root()) {
+            args.extend(
+                [
+                    "assurance",
+                    "list",
+                    kind,
+                    "--output-budget",
+                    "2000",
+                    "--json",
+                ]
+                .map(str::to_owned),
+            );
+            let command = crate::render_pm_command(&args);
+            context["examples"] = json!([command]);
+            context["recovery"] = json!({"next_best_command":command,"suggested_retry":command,"suggested_retry_args":args});
+        } else {
+            context["next_steps"] = json!([crate::refusal::SCOPE_LOSS_STEP]);
+        }
         Err(crate::collections::refusal(
             format!("assurance {kind} {id} not found"),
             2,
-            json!({"code":"invalid_argument_value","reason":"assurance_evaluation_refused","changed":false,"value":id,"required":format!("Choose a configured {kind} declaration ID using the bounded discovery command."),"why":format!("The requested {kind} declaration does not exist. The registry and history were not changed."),"examples":[command],"recovery":{"next_best_command":command,"suggested_retry":command,"suggested_retry_args":args}}),
+            context,
         ))
     }
 }

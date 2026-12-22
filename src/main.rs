@@ -1284,6 +1284,17 @@ fn context_path_usage(args: &[String]) -> Option<(serde_json::Value, bool)> {
     Some((payload, json))
 }
 
+/// Resolves implicit tracker scope without replacing an unencodable explicit spelling.
+fn refusal_tracker_scope(path: PathBuf) -> PathBuf {
+    if path.to_str().is_none() {
+        return path;
+    }
+    match Workspace::discover(&path) {
+        Ok(workspace) => workspace.pm_root().to_path_buf(),
+        Err(_) => path,
+    }
+}
+
 /// Parses the command line and maps success or failure to the process exit code.
 #[allow(clippy::too_many_lines)]
 fn main() -> ExitCode {
@@ -1296,7 +1307,7 @@ fn run_cli() -> ExitCode {
     let raw = raw_invocation();
     let args = published_read_arguments(&raw);
     if let Some((payload, json)) = context_path_usage(&args) {
-        let scope = native_workspace_path(std::env::args_os().skip(1));
+        let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)));
         let payload = complete_scoped_refusal(&payload, &raw, Some(&scope));
         let mut stderr = std::io::stderr().lock();
         let _ = if json {
@@ -1407,7 +1418,8 @@ fn run_cli() -> ExitCode {
                     let _ = write_settings_warning_to(&mut stderr, warning, false);
                 }
                 attach_settings_warning(&mut payload, settings_warning);
-                let scope = native_workspace_path(std::env::args_os().skip(1));
+                let scope =
+                    refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)));
                 let _ = write_command_refusal_to(
                     &mut stderr,
                     payload["detail"].as_str().unwrap_or_default(),
@@ -1445,6 +1457,7 @@ fn run_cli() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            let tracker_scope = refusal_tracker_scope(tracker_scope);
             // The budget receipt's writer already delivered its diagnostics.
             if matches!(
                 error.downcast_ref::<pm_rust::PmRustError>(),
@@ -1714,6 +1727,18 @@ fn complete_scoped_refusal(
     if scope_lost {
         remove_unscoped_recovery(&mut payload);
     } else {
+        if payload["code"] == "stale_lock_requires_override" {
+            // The producer groups the cleanup and preview until scope is known.
+            payload["next_steps"] = payload["next_steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .flat_map(str::lines)
+                .map(serde_json::Value::from)
+                .collect::<Vec<_>>()
+                .into();
+        }
         preserve_refusal_scope(&mut payload, raw);
         bind_recovery_examples(&mut payload);
     }
@@ -1757,19 +1782,18 @@ fn complete_scoped_refusal(
     refusal::redact(&mut payload, raw);
     if scope_lost {
         use std::fmt::Write as _;
-        let mut step = "The tracker path cannot be encoded as UTF-8, so exact recovery commands are omitted. For a standard tracker, run from its project directory without the tracker option. Otherwise, select the same tracker using a UTF-8 path or symlink.".to_owned();
+        let mut step = refusal::SCOPE_LOSS_STEP.to_owned();
         if let Some(completed) = completed_recovery_step(source) {
             let _ = write!(
                 step,
                 " The {completed} step already completed. Continue with the failed step only."
             );
-        } else {
-            step.push_str(" Use that scope to see the available recovery commands.");
         }
         let mut steps = payload["next_steps"]
             .as_array()
             .cloned()
             .unwrap_or_default();
+        steps.retain(|existing| existing != refusal::SCOPE_LOSS_STEP);
         steps.insert(0, step.into());
         payload["next_steps"] = steps.into();
     } else {
@@ -1947,7 +1971,7 @@ fn write_identity_refusal(
     };
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":2});
     let raw = raw_invocation();
-    let scope = native_workspace_path(std::env::args_os().skip(1));
+    let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)));
     let mut scoped = payload.clone();
     if scope.to_str().is_some() {
         preserve_refusal_scope(&mut scoped, &raw);
@@ -2072,22 +2096,6 @@ fn write_command_refusal_to(
     {
         source["why"] = serde_json::json!(why);
     }
-    if tracker_scope.is_some_and(|path| path.to_str().is_none())
-        && let Some(offsets) = context["scope_bound_step_offsets"].as_array()
-    {
-        // Offsets are measured from the end so partial-failure advice can be prepended.
-        let steps = source["next_steps"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        source["next_steps"] = steps
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !offsets.contains(&serde_json::json!(steps.len() - index)))
-            .map(|(_, step)| step.clone())
-            .collect::<Vec<_>>()
-            .into();
-    }
     let mut payload = complete_scoped_refusal(&source, &raw_invocation(), tracker_scope);
     if context["code"] == "unknown_error" && !json {
         writeln!(writer, "{}", payload["detail"].as_str().unwrap_or(detail))?;
@@ -2199,13 +2207,13 @@ fn command_error_json(
         .filter(|_| context["code"] == "invalid_query_cursor")
     {
         let mut payload = cursor_error_json("invalid_query_cursor", detail, args);
-        let retry = context["recovery"]["suggested_retry"].clone();
+        let retry = recovery.get("suggested_retry").cloned();
         let steps = payload["next_steps"]
             .as_array()
             .into_iter()
             .flatten()
             .cloned()
-            .chain([retry])
+            .chain(retry)
             .collect::<Vec<_>>();
         payload["next_steps"] = serde_json::json!(steps);
         for (key, value) in recovery {

@@ -136,11 +136,10 @@ readable diagnostic keeps line breaks and cleans other control characters for
 terminal display. The exact values are in `recovery.normalized_args`.
 Recovery advice is shown as a shell command only when it can be reproduced
 exactly. Otherwise, use `recovery.suggested_retry_args` in JSON when available
-or follow the manual steps for the same tracker. If an explicit tracker path
-cannot be represented in UTF-8, the refusal omits the scoped record and exact
-commands. Start the CLI from the tracker's project directory without the tracker
-option, or select the same tracker through a UTF-8 path or symlink. If a refusal
-reports that a step already completed, continue with the failed step only.
+or follow the manual steps for the same tracker. If the tracker path cannot be
+encoded as UTF-8, the refusal omits the scoped record and exact commands. Give
+the affected directory a UTF-8 name to get them. If a refusal reports that a
+step already completed, continue with the failed step only.
 Redaction drops a retry and its arguments together if it changes either one.
 Masking only a stored note leaves clean repair choices available.
 

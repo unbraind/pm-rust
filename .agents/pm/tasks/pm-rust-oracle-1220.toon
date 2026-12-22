@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[1]: oracle
 created_at: "2026-12-22T12:04:41.895Z"
-updated_at: "2026-12-22T19:34:33.542Z"
+updated_at: "2026-12-22T20:52:38.801Z"
 closed_at: "2026-12-22T13:53:35.478Z"
 completed_at: "2026-12-22T13:53:35.478Z"
 author: pi-glm
@@ -15,7 +15,7 @@ acceptance_criteria: "Every oracle pin names the same published version and carg
 resolution: "Oracle pins moved to pm-cli 2026.12.20 and native close receipts, continuation pages, output-limit recovery and extension version checks aligned with it."
 expected_result: Every oracle pin names the same version and the parity tests pass.
 actual_result: The complete parity run gave 272 passes and 25 failures; all 25 passed in targeted reruns after the fixes. The complete run was not repeated locally and is left to the pull request checks. fmt and clippy pass.
-comments[46]{created_at,author,text}:
+comments[48]{created_at,author,text}:
   "2026-12-22T12:04:49.509Z",pi-glm,"Read ops/agent-queue/_rules-2026-10-13.md and the 2026.12.5 refresh (#250, d2beaa6). npm view @unbrained/pm-cli version reports 2026.12.20 (published 2026-12-20T17:32Z, more than one day old); 2026.12.15 from Dependabot #298 is older. Target: 2026.12.20. Main pins tests/oracle, tests/bench-oracle and the crash harness to 2026.12.5; COMPATIBLE_PM_VERSION is src/lib.rs:78."
   "2026-12-22T12:06:36.214Z",pi-glm,"Read the published release notes 2026.12.6 through 2026.12.20. Candidates for the native slice: GH-1824 offline update evidence, GH-1838/1850/1853 close and create recovery guidance, GH-1851 close of a foreign claim, GH-1855 flag-typo recovery bundle, GH-1854 context has_more, GH-1847 credential redaction, GH-1827..1829 SDK transaction dispositions. Re-pinned both package manifests and lockfiles (npm install --package-lock-only, zero vulnerabilities), src/lib.rs, extension_health.rs doc, crash-harness.mts, README, COMPATIBILITY.md and NATIVE_HOT_PATHS.md to 2026.12.20. Now running the parity suites."
   "2026-12-22T12:38:34.282Z",pi-glm,"Close parity against 2026.12.20: a close that clears another principal's claim now emits claim_released and released_claim, including with --force; strict ownership still refuses unless --force. An already-terminal close refusal appends --expect-hash of the observed item revision to the evidence update. close_differential: 11 passed. Unit tests close_reports_foreign_claims_and_binds_terminal_retries and closure_ownership_and_predecessor_storage passed."
@@ -62,6 +62,8 @@ comments[46]{created_at,author,text}:
   "2026-12-22T18:37:10.553Z",codex-sol,"Round 5 final verification passed: stable full-depth coverage of all 671 library, 85 binary, 88 dispatch, and 3 CI depth contract tests, plus formatting, all-targets Clippy with warnings denied, and the changelog guard. The separate instrumented target was removed after exporting the coverage evidence. The full remote Quick coverage union and Deep CI remain pending for the local changes to PR #301."
   "2026-12-22T18:45:47.966Z",codex-sol,"Round 6 starts from the reviewed 0911aa9. Built-binary probes verified exact recovery through implicit discovery inside a non-UTF-8 project and through a UTF-8 symlink to a nonstandard tracker. I will use one scope-loss instruction, preserve refusal facts, and link dependent options to their command."
   "2026-12-22T19:34:33.542Z",codex-sol,"Round 6 complete. The pre-fix table failed for strict close, foreign-holder release, and the detached dry-run hint. One scope-loss instruction now points to verified implicit discovery or a UTF-8 path or symlink and names any completed step. Producer facts survive and cleanup-only advice is structurally linked to its scope. The pinned-nightly subset passed all 918 tests with zero uncovered changed lines, functions, regions, or branch spans against origin/main. The linked stable run, formatting, Clippy, changelog, and all 48 byte comparisons against d77b983 passed. The external coverage target was removed. The full remote coverage union remains for PR #301."
+  "2026-12-22T19:55:16.016Z",codex-sol,"Round 7: red tests reproduced the nested relative-operand and terminal-close guidance, lossy packet recovery, and SDK context leak. The revised wording recommends renaming the affected directory. Exact path admission covers packet budget, packet cursor, and assurance commands. The SDK stale-lease advice groups the cleanup and preview without adding fields. CLI output retains its existing split steps."
+  "2026-12-22T20:52:38.800Z",codex-sol,"Round 7 final verification passed. The CLI rename test preserves nested relative file operands and restores the terminal guarded update. The expanded table checks explicit and implicit discovery from both directory levels, without lossy paths. Packet budget retry, budget summary, packet cursor and assurance discovery share exact tracker argument admission. The published lease formatter puts dry-run advice in the cleanup sentence. Both native SDK refusal variants expose only documented fields, and all 56 ordinary and newline path byte comparisons against d77b983 passed. The pinned-nightly subset passed 920 tests with zero uncovered changed lines, functions, regions or branches against origin/main. The linked stable run, fmt, Clippy and changelog check passed. The external coverage target was removed. Remote coverage union remains for PR #301. Lock acquisition was not changed."
 files[43]{path,scope}:
   .github/workflows/ci.yml,project
   docs/COMPATIBILITY.md,project
@@ -106,7 +108,7 @@ files[43]{path,scope}:
   tests/support/read_output_unit.rs,project
   tests/support/refusal_unit.rs,project
   tests/support/search_unit.rs,project
-tests[32]:
+tests[33]:
   - command: cargo test -j 2 --locked --all-features --lib close_reports_foreign_claims_and_binds_terminal_retries
     scope: project
     provenance:
@@ -354,6 +356,13 @@ tests[32]:
     provenance:
       author: codex-sol
       created_at: "2026-12-22T19:30:15.386Z"
+      source_kind: local_mutation
+      source_ref: fix/oracle-refresh
+  - command: cargo test -j 2 --locked --all-features --lib -- packet_recovery_never_exports_lossy_tracker_paths stale_lease_sdk_context_has_only_documented_fields
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-22T20:43:46.465Z"
       source_kind: local_mutation
       source_ref: fix/oracle-refresh
 docs[3]{path,scope,note}:
