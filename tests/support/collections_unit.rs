@@ -1285,7 +1285,11 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
     let item = workspace.pm_root().join("tasks/sample-one.toon");
     let history = workspace.pm_root().join("history/sample-one.jsonl");
     let before = (std::fs::read(&item)?, std::fs::read(&history)?);
-    for (key, path, append_stable) in [("docs", "guide.md", false), ("files", "source.rs", true)] {
+    for (key, path, append_stable, message) in [
+        ("docs", "guide.md", false, "Link rationale"),
+        ("files", "source.rs", true, "Link rationale"),
+        ("files", "source.rs", false, "Link rationale\nSecond line"),
+    ] {
         let options = CollectionOptions {
             author: "fixture".to_owned(),
             add: ["first", "second", "third"]
@@ -1296,7 +1300,7 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
             force: true,
             append_stable,
             full_history: true,
-            message: Some("Link rationale".to_owned()),
+            message: Some(message.to_owned()),
             ..CollectionOptions::default()
         };
         let Err(PmRustError::CommandRefusal { context, .. }) =
@@ -1336,7 +1340,7 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
         expected.extend([
             "--full-history",
             "--message",
-            "Link rationale",
+            message,
             "--author",
             "fixture",
         ]);
@@ -1358,6 +1362,14 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
             workspace.artifact_project_root()
         );
         assert_eq!(json!(&native_retry[6..]), json!(&expected[2..]));
+        if message.contains('\n') {
+            assert!(context["recovery"].get("suggested_retry").is_none());
+            assert!(
+                context["next_steps"][0]
+                    .as_str()
+                    .is_some_and(|step| { step.contains("--note-conflict append or replace") })
+            );
+        }
 
         let Err(PmRustError::CommandRefusal { context, .. }) =
             workspace.collection_for_cli("sample-one", key, &options, directory.path())

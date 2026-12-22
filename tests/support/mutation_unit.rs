@@ -5573,6 +5573,32 @@ fn terminal_retry_preserves_evidence_and_existing_fields() -> Result<(), Box<dyn
     Ok(())
 }
 
+/// Closure retains the completion fact when its exact tracker command is withheld.
+#[cfg(target_os = "linux")]
+#[test]
+fn close_completion_omits_unrepresentable_tracker_advice() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let parent = tempfile::tempdir()?;
+    for name in [
+        OsStr::new("line\nbreak"),
+        OsStr::from_bytes(b"selected-\xff"),
+    ] {
+        let (directory, _) = root("{}")?;
+        let project = parent.path().join(name);
+        fs::rename(directory.keep(), &project)?;
+        let workspace = crate::Workspace::discover(&project)?;
+        workspace.create(request())?;
+        let result = workspace.close(closure_request())?;
+        let receipt = result.close_receipt.ok_or("close receipt")?;
+        assert_eq!(receipt["status"], "closed");
+        assert_eq!(receipt["completion"]["source"], "close_time");
+        assert_eq!(receipt["completion"]["timestamp"], TS);
+        assert!(receipt["completion"].get("hint").is_none());
+    }
+    Ok(())
+}
+
 /// Closure ownership and predecessor cleanup preserve strict and advisory governance.
 #[test]
 fn closure_ownership_and_predecessor_storage() -> Result<(), Box<dyn std::error::Error>> {
@@ -7866,6 +7892,30 @@ fn update_guard_precedes_journal_recovery_under_lock() -> Result<(), Box<dyn std
         resolution: Some(" first\nsecond ".to_owned()),
         ..UpdateOptions::default()
     };
+    for (id, hash, code) in [
+        ("sample-unit", "not-a-hash", Some("expect_hash_invalid")),
+        ("sample-missing", initial.after_hash.as_str(), None),
+    ] {
+        let rejected = workspace.update_with_options(
+            UpdateItem {
+                id: id.to_owned(),
+                ..update.clone()
+            },
+            &UpdateOptions {
+                expect_hash: Some(hash.to_owned()),
+                ..UpdateOptions::default()
+            },
+        );
+        match rejected {
+            Err(PmRustError::CommandRefusal { context, .. }) if code.is_some() => {
+                assert_eq!(context["code"].as_str(), code);
+            }
+            Err(PmRustError::ItemNotFound { id: missing }) if code.is_none() => {
+                assert_eq!(missing, id);
+            }
+            other => return Err(format!("unexpected guarded update result: {other:?}").into()),
+        }
+    }
     let written = workspace.update_with_options(update.clone(), &options)?;
     assert_eq!(written.item.metadata.extra["resolution"], "first\nsecond");
     let journal = pending_cross_operation_journal(&pm_root, "comment")?;
@@ -7887,7 +7937,7 @@ fn update_guard_precedes_journal_recovery_under_lock() -> Result<(), Box<dyn std
         exit_code: 4,
         context,
         ..
-    }) = workspace.update_with_options(update, &options)
+    }) = workspace.update_with_options(update.clone(), &options)
     else {
         return Err("expected revision conflict".into());
     };
@@ -7899,6 +7949,18 @@ fn update_guard_precedes_journal_recovery_under_lock() -> Result<(), Box<dyn std
         serde_json::json!(["resolution"])
     );
     assert_eq!(snapshot()?, before);
+
+    fs::write(pm_root.join("history/sample-unit.jsonl"), "{malformed}\n")?;
+    let corrupt = snapshot()?;
+    let Err(PmRustError::CommandRefusal { context, .. }) =
+        crate::refusal::with_cli_projection(|| workspace.update_with_options(update, &options))
+    else {
+        return Err("expected a stale guard even with unreadable history".into());
+    };
+    assert_eq!(context["code"], "item_revision_conflict");
+    assert!(context.get("details").is_none());
+    assert!(context.get("examples").is_none());
+    assert_eq!(snapshot()?, corrupt);
     Ok(())
 }
 

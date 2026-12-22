@@ -1115,6 +1115,7 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
     let mut payload = serde_json::json!({
         "recovery": {
             "attempted_command": "pm update item-a",
+            "suggested_retry": "pm update item-a --status open",
             "normalized_args": ["update", "item-a"],
             "provided_fields": ["--token-budget"],
             "new_evidence": {"command": "external inspection", "argv": ["inspection"],
@@ -1645,6 +1646,36 @@ fn packet_recovery_receipts_preserve_verified_evidence() -> Result<(), Box<dyn s
         assert!(text.contains("minimum_token_budget:"));
         assert!(text.contains("suggested_retry: pm retry"));
         assert!(!text.contains("attempted_command:"));
+    }
+    for (recovery, retry_line) in [
+        (
+            serde_json::json!({
+                "token_budget":{"requested_tokens":1,"feasible_tokens":123},
+                "suggested_retry_args":["item","deps","sample-one","--format","context","--token-budget","123"],
+                "fallback_candidates":[{"source":"relationship_summary","reason":"Bounded counts"}]
+            }),
+            Some("  suggested_retry: "),
+        ),
+        (
+            serde_json::json!({
+                "token_budget":{"requested_tokens":1,"feasible_tokens":123},
+                "fallback_candidates":[{"source":"relationship_summary","reason":"Bounded counts"}]
+            }),
+            None,
+        ),
+    ] {
+        let payload = serde_json::json!({"code":"invalid_argument_value","title":"Budget floor","recovery":recovery});
+        let mut output = Vec::new();
+        super::write_cursor_refusal_to(&mut output, &payload)?;
+        let text = String::from_utf8(output)?;
+        assert_eq!(
+            text.lines()
+                .find(|line| line.starts_with("  suggested_retry:")),
+            retry_line
+        );
+        assert!(text.contains("feasible_token_budget: 123"));
+        assert!(text.contains("relationship_summary (Bounded counts)"));
+        assert!(!text.contains("next_best_command:"));
     }
     let context = serde_json::json!({"code":"invalid_query_cursor","recovery":{"suggested_retry":"pm retry","suggested_retry_args":["deps","a"]}});
     let payload = super::command_error_json(
@@ -2595,21 +2626,63 @@ fn positional_close_text_cannot_select_recovery_workspace() {
 
 /// String-only producers retain their contract shape while inheriting the selected scope.
 #[test]
-fn string_only_recovery_retains_scope_without_inventing_arguments() {
-    let mut payload = serde_json::json!({"code":"command_failed","recovery":{"suggested_retry":"pm history sample-one --strict-exit --json --verify"}});
-    super::preserve_refusal_scope(
-        &mut payload,
-        &[
-            "--pm-path".to_owned(),
-            "other".to_owned(),
-            "history".to_owned(),
-        ],
-    );
-    assert_eq!(
-        payload["recovery"]["suggested_retry"],
-        "pm --pm-path other history sample-one --strict-exit --json --verify"
-    );
-    assert!(payload["recovery"].get("suggested_retry_args").is_none());
+fn string_only_recovery_retains_scope_without_inventing_arguments()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join(".agents/pm");
+    fs::create_dir_all(&root)?;
+    fs::write(root.join("settings.json"), "{}")?;
+    let error = run(<Cli as clap::Parser>::try_parse_from([
+        "pm-rust",
+        "--pm-path",
+        directory.path().to_str().ok_or("tracker path")?,
+        "history",
+        "sample-one",
+        "--strict-exit",
+        "--json",
+    ])?)
+    .err()
+    .ok_or("expected strict history refusal")?;
+    let error = error.downcast::<pm_rust::PmRustError>()?;
+    let pm_rust::PmRustError::CommandRefusal {
+        detail,
+        context,
+        exit_code,
+    } = *error
+    else {
+        return Err("expected command refusal".into());
+    };
+    let args = ["history", "sample-one", "--strict-exit", "--json"].map(str::to_owned);
+    let source = super::command_error_json(&detail, &context, &args, exit_code);
+    assert!(source["recovery"]["suggested_retry"].is_string());
+    for path in ["other", "line\nbreak"] {
+        let raw = [
+            "--pm-path",
+            path,
+            "history",
+            "sample-one",
+            "--strict-exit",
+            "--json",
+        ]
+        .map(str::to_owned);
+        let mut payload = source.clone();
+        super::preserve_refusal_scope(&mut payload, &raw);
+        let retry = payload["recovery"].get("suggested_retry");
+        if path.contains('\n') {
+            assert!(retry.is_none());
+        } else {
+            assert_eq!(
+                retry.and_then(serde_json::Value::as_str),
+                Some("pm --pm-path other history sample-one --strict-exit --json --verify")
+            );
+        }
+        assert!(payload["recovery"].get("suggested_retry_args").is_none());
+        assert_eq!(
+            payload["recovery"]["normalized_args"],
+            serde_json::json!(raw)
+        );
+    }
+    Ok(())
 }
 
 /// Long ownership provenance, structured details and pre-scoped retries retain human recovery.
@@ -4065,5 +4138,89 @@ fn close_scoped_recovery_examples_require_exact_scope() -> Result<(), Box<dyn st
             }
         }
     }
+    Ok(())
+}
+
+/// A real close refusal renders exact argv from a newline tracker with one retry hint.
+#[cfg(target_os = "linux")]
+#[test]
+fn scoped_close_refusals_keep_argv_and_readable_evidence() -> Result<(), Box<dyn std::error::Error>>
+{
+    use serde_json::json;
+
+    let directory = tempfile::tempdir()?;
+    let tracker = directory.path().join("line\nbreak/.agents/pm");
+    fs::create_dir_all(&tracker)?;
+    fs::write(
+        tracker.join("settings.json"),
+        r#"{"id_prefix":"sample-","item_format":"toon"}"#,
+    )?;
+    let workspace = pm_rust::Workspace::discover(&tracker)?;
+    workspace.create(serde_json::from_value(json!({
+        "id":"sample-one", "title":"Close fixture", "type":"Task", "author":"fixture"
+    }))?)?;
+    let mut close: pm_rust::CloseItem = serde_json::from_value(json!({
+        "id":"sample-one","reason":"Done","author":"fixture","validate_close":"strict"
+    }))?;
+    let raw = [
+        "--pm-path",
+        tracker.to_str().ok_or("tracker path")?,
+        "close",
+        "sample-one",
+        "--validate-close",
+        "strict",
+        "Done",
+    ]
+    .map(str::to_owned);
+    let args = super::published_read_arguments(&raw);
+    let Err(pm_rust::PmRustError::CommandRefusal {
+        detail,
+        context,
+        exit_code,
+    }) = workspace.close(close.clone())
+    else {
+        return Err("expected strict close refusal".into());
+    };
+    assert_eq!(context["code"], "close_validation_missing_fields");
+    let source = super::command_error_json(&detail, &context, &args, exit_code);
+    let mut scoped = source.clone();
+    super::preserve_refusal_scope(&mut scoped, &raw);
+    let complete = super::complete_refusal(&source, &raw);
+    for payload in [&scoped, &complete] {
+        assert!(payload["recovery"].get("suggested_retry").is_none());
+        assert_eq!(
+            payload["recovery"]["suggested_retry_args"][1],
+            tracker.to_str().ok_or("tracker path")?
+        );
+        let mut output = Vec::new();
+        super::write_cursor_refusal_to(&mut output, payload)?;
+        let text = String::from_utf8(output)?;
+        assert_eq!(
+            text.matches("recovery.suggested_retry_args").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("missing: --resolution"));
+    }
+
+    close.fields.validate_close = Some("off".to_owned());
+    workspace.close(close.clone())?;
+    let Err(pm_rust::PmRustError::CommandRefusal {
+        detail,
+        context,
+        exit_code,
+    }) = workspace.close(close)
+    else {
+        return Err("expected terminal close refusal".into());
+    };
+    assert_eq!(exit_code, 4);
+    let args = ["close", "sample-one", "--validate-close", "off", "Done"].map(str::to_owned);
+    let payload = super::command_error_json(&detail, &context, &args, exit_code);
+    let mut output = Vec::new();
+    super::write_command_refusal_to(&mut output, &detail, &context, &args, &payload, None)?;
+    let text = String::from_utf8(output)?;
+    assert!(text.contains("already terminal"));
+    assert!(text.contains("provided_fields: --validate-close"));
+    assert!(text.contains("missing: --resolution"));
     Ok(())
 }
