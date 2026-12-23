@@ -7836,7 +7836,8 @@ fn writer_file_age_keeps_unknown_future_and_exact_ttl() {
     assert!(!writer_file_expired(Ok(UNIX_EPOCH), now, ttl));
     assert!(writer_file_expired(
         Ok(UNIX_EPOCH),
-        now + Duration::from_nanos(1),
+        // Windows stores system time in steps of 100 nanoseconds.
+        now + Duration::from_micros(1),
         ttl
     ));
     assert!(!writer_file_expired(
