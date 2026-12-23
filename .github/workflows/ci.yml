@@ -200,6 +200,13 @@ jobs:
     - name: Clippy
       run: cargo clippy --locked --all-targets --all-features -- -D warnings
       if: needs.changes.outputs.code == 'true'
+    # Code behind cfg(windows) and cfg(target_os) compiles only for its platform.
+    # Clippy needs no linker, so Linux can check it before the Deep run does.
+    - name: Clippy for Windows and macOS
+      run: |
+        cargo clippy --locked --all-targets --all-features --target x86_64-pc-windows-gnu -- -D warnings
+        cargo clippy --locked --all-targets --all-features --target aarch64-apple-darwin -- -D warnings
+      if: needs.changes.outputs.code == 'true'
     - name: Complete private source documentation
       env:
         RUSTDOCFLAGS: --document-private-items -D missing-docs

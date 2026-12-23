@@ -2,16 +2,20 @@ id: pm-rust-m1fg
 title: Windows release gate fails Clippy pedantic on Windows-only code
 description: "The Deep release windows-latest job runs just release-check. Its cargo clippy -D warnings with clippy::pedantic rejects code that only compiles on Windows: sync_replacement in src/mutation.rs (unnecessary_wraps, because the non-Unix branch always returns Ok) and two format! calls with uninlined arguments in tests/support/collections_unit.rs. Linux Clippy never compiles that code, so only the Windows Deep job sees it. It failed on main 588a943 and f4f825d."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[3]: ci,clippy,windows
 created_at: "2026-12-09T00:59:11.865Z"
-updated_at: "2026-12-09T00:59:11.865Z"
+updated_at: "2026-12-23T19:37:07.863Z"
 deadline: "2026-12-11T00:59:11.865Z"
-assignee: claude-orchestrator
+closed_at: "2026-12-23T19:37:07.831Z"
+completed_at: "2026-12-23T19:37:07.831Z"
 author: claude-orchestrator
 estimated_minutes: 30
 acceptance_criteria: cargo +1.90.0 clippy --locked --all-targets --all-features --target x86_64-pc-windows-gnu -- -D warnings passes; it fails with the three CI errors when the change is reverted; Linux Clippy and fmt still pass.
+resolution: The allowance and inlined format arguments are on main.
+expected_result: Windows Clippy passes.
+actual_result: Clippy for x86_64-pc-windows-gnu passes with -D warnings.
 comments[1]{created_at,author,text}:
   "2026-12-09T00:59:11.865Z",claude-orchestrator,"Reproduced locally with the Windows target: three errors without the fix, clean with it."
 files[2]{path,scope}:
@@ -19,4 +23,5 @@ files[2]{path,scope}:
   tests/support/collections_unit.rs,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   cargo +1.90.0 clippy --locked --all-targets --all-features --target x86_64-pc-windows-gnu -- -D warnings,project,1500,claude-orchestrator,"2026-12-09T00:59:11.865Z",local_mutation,fix/windows-clippy-pedantic
+close_reason: Fixed on main since 2026-12-09; Clippy for the Windows target passes and now runs on every pull request.
 body: "Fix: allow unnecessary_wraps only for non-Unix on sync_replacement (the Unix branch can fail), and inline the two format! arguments."
