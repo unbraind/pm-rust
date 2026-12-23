@@ -4397,7 +4397,7 @@ fn ownership_preset_precedence_and_lock_payload_clock() -> Result<(), Box<dyn st
 }
 
 #[test]
-/// Structural lock faults and Windows diagnostic read refusals preserve state.
+/// Structural lock faults stay I/O errors, and a held Windows lock stays contention.
 fn ownership_lock_filesystem_faults_remain_faults() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, pm_root) = root(&settings("sample-", "toon", 1800))?;
     create_item(&pm_root, request())?;
@@ -4430,8 +4430,9 @@ fn ownership_lock_filesystem_faults_remain_faults() -> Result<(), Box<dyn std::e
         drop(held);
         assert!(matches!(
             result,
-            Err(PmRustError::Io { path, source })
-                if path == lock && source.raw_os_error() == Some(32)
+            Err(PmRustError::OwnershipRefusal { context, .. })
+                if context["code"] == "lock_conflict"
+                    && context["recovery"]["retry_after_ms"] == 250
         ));
         assert_eq!(fs::read(&item)?, before_item);
         assert_eq!(fs::read(&history)?, before_history);
