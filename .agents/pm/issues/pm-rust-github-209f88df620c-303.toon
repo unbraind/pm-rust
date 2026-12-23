@@ -3,16 +3,20 @@ title: The SDK's stale-lock cleanup step does not name the tracker
 description: "GH issue #303: https://github.com/unbraind/pm-rust/issues/303 · author @unbraind · created 2026-12-22T22:36:06Z · updated 2026-12-22T22:36:20Z"
 type: Issue
 pm_format_version: 4
-status: in_progress
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#303","github_author:unbraind"
 created_at: "2026-12-22T22:36:06Z"
-updated_at: "2026-12-23T13:21:12.760Z"
+updated_at: "2026-12-23T13:27:18.719Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-23T13:27:18.693Z"
+completed_at: "2026-12-23T13:27:18.693Z"
 author: pm-github
-deferred_fields[3]{field,reason}:
-  acceptance_criteria,Imported from GitHub issue #303. Required fields can be filled after triage.
-  deadline,Imported from GitHub issue #303. Required fields can be filled after triage.
-  estimated_minutes,Imported from GitHub issue #303. Required fields can be filled after triage.
+estimated_minutes: 120
+acceptance_criteria: The SDK step names the tracker whenever its path is exactly representable; the CLI output stays byte-identical; the step parses with parse_recovery_command.
+resolution: The shared stale lock refusal adds the tracker scope once.
+expected_result: Running the suggested step cleans the reported tracker.
+actual_result: The step parses with parse_recovery_command and the CLI output is unchanged byte for byte.
 comments[4]{created_at,author,text}:
   "2026-12-23T13:03:34.962Z",codex-sol,"Plan: construct cleanup with tracker scope in the SDK, keep the CLI scope spelling and output, and verify the cleanup argv with the recovery parser."
   "2026-12-23T13:10:06.177Z",codex-sol,The new SDK tests failed on origin/main with an unscoped cleanup step for both an ordinary tracker and a raw Unix path. The shared lock refusal now builds the cleanup argv from the selected workspace scope.
@@ -28,6 +32,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   CARGO_BUILD_JOBS=2 cargo test --locked --test cli_dispatch sdk_stale_lock_cleanup,project,codex-sol,"2026-12-23T13:10:14.057Z",local_mutation,fix/exact-recovery-steps
 docs[1]{path,scope}:
   docs/COMPATIBILITY.md,project
+close_reason: "Fixed the cleanup step for SDK callers: it names the tracker that holds the expired lock."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-22T22:36:06Z"
