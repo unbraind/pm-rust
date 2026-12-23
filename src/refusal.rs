@@ -21,17 +21,9 @@ pub const ARGUMENT_LOSS_STEP: &str = "An original argument needed by this recove
 /// Optional preview advice for the stale-lock cleanup command.
 pub const STALE_LOCK_PREVIEW: &str = "Add --dry-run to preview cleanup.";
 
-/// Builds the full stale-lock step and its command-free manual alternative.
+/// GC's explanation appended to the command-free manual cleanup step.
 #[doc(hidden)]
-#[must_use]
-pub fn manual_stale_lock_cleanup(path: &str) -> (String, String) {
-    let manual =
-        format!("Remove {path} from the selected tracker once its owner is confirmed gone.");
-    let full = format!(
-        "{manual} pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed."
-    );
-    (full, manual)
-}
+pub const STALE_LOCK_GC_SUFFIX: &str = " pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed.";
 
 thread_local! {
     /// Private credential spans retained only for the current CLI invocation.

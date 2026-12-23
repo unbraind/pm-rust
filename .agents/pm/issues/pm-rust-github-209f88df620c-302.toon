@@ -7,7 +7,7 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-rust#302","github_author:unbraind"
 created_at: "2026-12-22T22:36:02Z"
-updated_at: "2026-12-23T14:30:42.943Z"
+updated_at: "2026-12-23T15:47:30.396Z"
 deadline: "2026-12-24T00:00:00.000Z"
 closed_at: "2026-12-23T13:27:16.194Z"
 completed_at: "2026-12-23T13:27:16.194Z"
@@ -17,13 +17,14 @@ acceptance_criteria: A retry is shown only when every argument is exactly repres
 resolution: Recovery is built from the original operating system arguments through one exactness check.
 expected_result: No refusal suggests a changed path.
 actual_result: 58 representable cases match the binary from main byte for byte; the new regressions fail on main and pass here.
-comments[6]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-23T13:03:33.254Z",codex-sol,"Plan: preserve native arguments through refusal construction, reject lossy retry and invocation output, and compare the representable controls with origin/main."
   "2026-12-23T13:09:57.797Z",codex-sol,The new CLI regression reproduced the lossy artifact directory in all four recovery fields on origin/main. The path table also checks raw tracker paths and both separate and attached options.
   "2026-12-23T13:14:26.612Z",codex-sol,"The linked refusal tests passed, including 58 byte comparisons with the origin/main binary. Unix fixtures verify separate and attached raw path options, and a literal replacement character remains replayable when it was supplied as valid UTF-8. Published pm 2026.12.20 rejects the native artifact directory option as unknown and still records the lossy path in normalized_args."
   "2026-12-23T13:21:10.124Z",codex-sol,"Final checks passed with two Cargo build jobs. The linked comparison used a baseline binary built from origin/main at afc07d1. Targeted Linux refusal tests, cargo fmt --check, cargo clippy --locked --all-targets --all-features -- -D warnings, and the repository changelog check passed. The full suite and native Windows and macOS runs remain for CI."
   "2026-12-23T14:01:29.378Z",codex-sol,"Round 2 review: the pre-fix CLI run reproduced the missing owner-confirmation step for a stale lock with a raw artifact directory. Recovery filtering now distinguishes instructions from references in manual advice. The explicit control-character tracker test reaches the existing readable cleanup fallback. All 12 targeted ordinary tests and 7 instrumented tests passed. Pinned-nightly LLVM coverage found no uncovered line, region, or branch outcome in the changed refusal filter or stale-lock cleanup function. Formatting, Clippy, and the changelog check passed. The full suite and native Windows and macOS jobs were not run locally."
   "2026-12-23T14:30:42.941Z",codex-sol,"Round 3: restored the fail-closed recovery detector from 2373bea. The stale-lock producer supplies both the original wording and the command-free owner check. The omission path substitutes the owner check only for the exact generated step, then filters all advice. The unfamiliar lead-in regression failed before the fix and passed afterward. Targeted tests, scoped nightly branch coverage, formatting, Clippy, and the changelog check passed. The full suite and native Windows and macOS runs remain for CI."
+  "2026-12-23T15:47:30.394Z",codex-sol,"Round 4: the omission path strips only the constant GC explanation suffix and then applies the fail-closed filter. Quick shard target commands were identical in the two PR runs. The parsed CLI fixture now exercises both removal flags in the unit copy with the directory-error coverage. The full quick coverage recipe hit the local time cap before completing both shards and the repository-wide union. The focused report found a complete compiled copy for each affected function. The three native union fixtures passed. Targeted tests, formatting, Clippy, and the changelog check passed."
 files[5]{path,scope}:
   src/collections.rs,project
   src/command_line.rs,project

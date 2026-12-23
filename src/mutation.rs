@@ -3580,8 +3580,10 @@ fn stale_ownership_lock_refusal(
     {
         crate::refusal::stale_lock_cleanup_steps(pm_root)
     } else {
-        let (full, _) = crate::refusal::manual_stale_lock_cleanup(&path);
-        vec![full]
+        let gc_note = crate::refusal::STALE_LOCK_GC_SUFFIX;
+        vec![format!(
+            "Remove {path} from the selected tracker once its owner is confirmed gone.{gc_note}"
+        )]
     };
     steps.push(RETRY_STALE_LOCK.to_owned());
     ownership_refusal(

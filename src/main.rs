@@ -2197,27 +2197,25 @@ fn retain_unscoped_value(key: &str, value: &mut serde_json::Value) -> bool {
 
 /// Removes scoped commands and argv without losing the producer's facts or manual steps.
 fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
-    if payload["code"] == "stale_lock_requires_override"
-        && let Some(path) = payload["details"]["lock_path"].as_str()
+    for step in payload
+        .get_mut("next_steps")
+        .and_then(serde_json::Value::as_array_mut)
+        .into_iter()
+        .flatten()
     {
-        // Replace the exact step built for this receipt before filtering all advice.
-        let (full, manual) = refusal::manual_stale_lock_cleanup(path);
-        if let Some(step) = payload
-            .get_mut("next_steps")
-            .and_then(serde_json::Value::as_array_mut)
-            .into_iter()
-            .flatten()
-            .find(|step| step.as_str() == Some(full.as_str()))
+        if let Some(advice) = step
+            .as_str()
+            .and_then(|text| text.strip_suffix(refusal::STALE_LOCK_GC_SUFFIX))
         {
-            *step = manual.into();
+            *step = advice.into();
         }
     }
-    if let Some(fields) = payload.as_object_mut() {
+    payload.as_object_mut().into_iter().for_each(|fields| {
         fields.retain(|key, value| {
             !matches!(key.as_str(), "recovery" | "examples" | "next_steps")
                 || retain_unscoped_value(key, value)
         });
-    }
+    });
 }
 
 /// Preserves ordinary command refusals and the published unhandled-error envelope.

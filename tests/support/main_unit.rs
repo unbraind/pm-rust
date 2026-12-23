@@ -323,7 +323,7 @@ fn owned_published_argument_streams() {
     }
 }
 
-/// New command dispatchers persist real collections and propagate read/mutation failures.
+#[expect(clippy::too_many_lines, reason = "shared workspace fixture")]
 #[test]
 fn search_and_collection_dispatch_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     use clap::Parser as _;
@@ -396,6 +396,31 @@ fn search_and_collection_dispatch_boundaries() -> Result<(), Box<dyn std::error:
         workspace.get("sample-a")?.metadata.extra["files"][0]["path"],
         "src/lib.rs"
     );
+    for (command, flag, value, collection) in [
+        ("files", "--remove", "src/lib.rs", "files"),
+        ("test", "--remove-index", "1", "tests"),
+    ] {
+        run(Cli::try_parse_from([
+            "pm-rust",
+            "--workspace",
+            directory.path().to_str().ok_or("invalid path")?,
+            command,
+            "sample-a",
+            flag,
+            value,
+            "--author",
+            "fixture",
+        ])?)?;
+        assert!(
+            workspace
+                .get("sample-a")?
+                .metadata
+                .extra
+                .get(collection)
+                .and_then(serde_json::Value::as_array)
+                .is_none_or(Vec::is_empty)
+        );
+    }
     let page = workspace.search("rust", &pm_rust::SearchOptions::default())?;
     assert!(super::write_search_to(&mut WriteFailure, &page, true).is_err());
     let unavailable = fs::canonicalize(directory.path().join("absent-cwd"));
