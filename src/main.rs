@@ -2127,59 +2127,46 @@ fn write_command_refusal_to(
     }
 }
 
-/// Identifies a command or recovery-field reference offered for execution.
-fn is_recovery_instruction(text: &str) -> bool {
+/// Detects invocations in advice, including embedded commands and links to command fields.
+fn contains_recovery_command(text: &str) -> bool {
     static CLI: std::sync::OnceLock<clap::Command> = std::sync::OnceLock::new();
-    // These lead-ins introduce the invocation in our prose steps. Only the
-    // subject of the step can be an instruction, even when later prose names a command.
-    const INTRODUCTIONS: &[&str] = &[
-        "Run the suggested ",
-        "Run ",
-        "Retry as ",
-        "Use ",
-        "To stop requiring reasons, run: ",
-        "For non-terminal reassignment, prefer ",
-        "Verify the filters or run ",
-        "Add keyword terms alongside the inline filters, or use ",
-        "Take the item first with a coordinated ",
-        "Without it, record the evidence with ",
-    ];
-    let text = text.trim_start();
-    let subject = INTRODUCTIONS
-        .iter()
-        .find_map(|prefix| text.strip_prefix(prefix))
-        .unwrap_or(text);
-    let mut words = subject
-        .trim_start_matches(['"', '\'', '`'])
-        .split_whitespace()
-        .map(|word| word.trim_end_matches([',', '.', '"', '\'', '`']));
-    match words.next().unwrap_or_default() {
-        "pm" | "pm-rust" => {
-            let verb = words.next().unwrap_or_default();
-            verb.starts_with('-')
-                || matches!(
-                    verb,
-                    "<command>"
-                        | "config"
-                        | "contracts"
-                        | "gc"
-                        | "health"
-                        | "history-repair"
-                        | "item"
-                        | "next"
-                        | "restore"
-                        | "search/list"
-                )
-                || CLI
-                    .get_or_init(<Cli as clap::CommandFactory>::command)
-                    .find_subcommand(verb)
-                    .is_some()
+    let mut words = text
+        .split(|ch: char| ch.is_whitespace() || "\"'`([{,:".contains(ch))
+        .filter(|word| !word.is_empty())
+        .peekable();
+    while let Some(word) = words.next() {
+        if matches!(word, "pm" | "pm-rust")
+            && words.peek().is_some_and(|verb| {
+                let cli = CLI.get_or_init(<Cli as clap::CommandFactory>::command);
+                verb.starts_with('-')
+                    || matches!(
+                        *verb,
+                        "<command>"
+                            | "config"
+                            | "contracts"
+                            | "gc"
+                            | "health"
+                            | "history-repair"
+                            | "item"
+                            | "next"
+                            | "restore"
+                            | "search/list"
+                    )
+                    || cli.find_subcommand(verb).is_some()
+            })
+        {
+            return true;
         }
-        "recovery.suggested_retry"
-        | "recovery.suggested_retry_args"
-        | "recovery.next_best_command" => true,
-        _ => false,
+        if matches!(
+            word.trim_end_matches(['.', ')', ']']),
+            "recovery.suggested_retry"
+                | "recovery.suggested_retry_args"
+                | "recovery.next_best_command"
+        ) {
+            return true;
+        }
     }
+    false
 }
 
 /// Drops replay values recursively while keeping independent facts and their original order.
@@ -2189,7 +2176,7 @@ fn retain_unscoped_value(key: &str, value: &mut serde_json::Value) -> bool {
             !(key == "command"
                 || key.ends_with("_command")
                 || key == "suggested_retry"
-                || is_recovery_instruction(text))
+                || contains_recovery_command(text))
         }
         serde_json::Value::Array(values) => {
             if key == "argv" || key.ends_with("_args") {
@@ -2210,6 +2197,21 @@ fn retain_unscoped_value(key: &str, value: &mut serde_json::Value) -> bool {
 
 /// Removes scoped commands and argv without losing the producer's facts or manual steps.
 fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
+    if payload["code"] == "stale_lock_requires_override"
+        && let Some(path) = payload["details"]["lock_path"].as_str()
+    {
+        // Replace the exact step built for this receipt before filtering all advice.
+        let (full, manual) = refusal::manual_stale_lock_cleanup(path);
+        if let Some(step) = payload
+            .get_mut("next_steps")
+            .and_then(serde_json::Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .find(|step| step.as_str() == Some(full.as_str()))
+        {
+            *step = manual.into();
+        }
+    }
     if let Some(fields) = payload.as_object_mut() {
         fields.retain(|key, value| {
             !matches!(key.as_str(), "recovery" | "examples" | "next_steps")

@@ -3580,9 +3580,8 @@ fn stale_ownership_lock_refusal(
     {
         crate::refusal::stale_lock_cleanup_steps(pm_root)
     } else {
-        vec![format!(
-            "Remove {path} from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed."
-        )]
+        let (full, _) = crate::refusal::manual_stale_lock_cleanup(&path);
+        vec![full]
     };
     steps.push(RETRY_STALE_LOCK.to_owned());
     ownership_refusal(

@@ -6237,21 +6237,32 @@ fn stale_lock_advice_preserves_manual_cleanup() -> Result<(), Box<dyn std::error
     fs::write(&lock, serde_json::to_vec(&lease)?)?;
     let artifact = fixture.path().join(OsStr::from_bytes(b"work-\xff"));
     fs::create_dir(&artifact)?;
-    let output = recovery_probe(
-        Path::new(env!("CARGO_BIN_EXE_pm-rust")),
-        fixture.path(),
-        Some(OsStr::new(".")),
-        &[
-            "files",
-            "sample-cli",
-            "--add",
-            "path=a.rs,note=x",
-            "--author=cli-agent",
-            "--json",
-        ],
-        Some(artifact.as_os_str()),
-        false,
-    )?;
+    let probe = |directory: &Path| {
+        recovery_probe(
+            Path::new(env!("CARGO_BIN_EXE_pm-rust")),
+            fixture.path(),
+            Some(OsStr::new(".")),
+            &[
+                "files",
+                "sample-cli",
+                "--add",
+                "path=a.rs,note=x",
+                "--author=cli-agent",
+                "--json",
+            ],
+            Some(directory.as_os_str()),
+            false,
+        )
+    };
+    let exact = probe(fixture.path())?;
+    assert_eq!(exact.status.code(), Some(4), "{exact:?}");
+    let exact: serde_json::Value = serde_json::from_slice(&exact.stderr)?;
+    assert_eq!(
+        exact["next_steps"][0],
+        "Remove locks/sample-cli.lock from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed.",
+        "{exact}"
+    );
+    let output = probe(&artifact)?;
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     let text = String::from_utf8(output.stderr)?;
     let receipt: serde_json::Value = serde_json::from_str(&text)?;
@@ -6262,7 +6273,11 @@ fn stale_lock_advice_preserves_manual_cleanup() -> Result<(), Box<dyn std::error
     );
     assert_eq!(
         receipt["next_steps"][1],
-        "Remove locks/sample-cli.lock from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed.",
+        "Remove locks/sample-cli.lock from the selected tracker once its owner is confirmed gone.",
+        "{text}"
+    );
+    assert!(
+        !receipt["next_steps"].to_string().contains("pm gc"),
         "{text}"
     );
     assert!(
