@@ -2,21 +2,21 @@ id: pm-rust-windows-recovery-coverage
 title: Cover native recovery refusals on Windows
 description: Windows Deep on 514d5dd passes its tests and fails strict coverage on recovery paths exercised only by Unix fixtures. This is a new regression after the earlier platform coverage repair.
 type: Issue
-status: in_progress
+pm_format_version: 2
+status: open
 priority: 1
 tags[3]: ci,coverage,windows
 created_at: "2026-12-23T22:22:49.963Z"
-updated_at: "2026-12-23T22:50:16.253Z"
-assignee: codex-sol
-claim_principal: codex-sol
+updated_at: "2026-12-23T22:52:39.082Z"
 author: codex-sol
 acceptance_criteria: "Exercise the missing recovery paths with native Windows path and sharing inputs, preserve macOS coverage, and verify affected Linux targets plus cross-target Clippy and documentation."
-comments[5]{created_at,author,text}:
+comments[6]{created_at,author,text}:
   "2026-12-23T22:22:53.885Z",codex-sol,Use in-memory native strings for missing recovery branches whenever the operation already accepts a path independently of storage. Audit unreadable lock and identity behavior before deciding whether a branch needs a Windows test or a platform guard.
   "2026-12-23T22:28:06.176Z",codex-sol,The Windows report includes incomplete function copies and one-sided branches in addition to lines. Keep legacy Unix permission-denial reclamation and compile that state only on Unix. Windows sharing and pending-delete errors remain contention through both ownership and session diagnostics. Test exactness with native in-memory path values and retain a real NTFS close dispatch fixture. APFS does not need to store malformed names for the new unit tests.
   "2026-12-23T22:36:28.697Z",codex-sol,"A real exclusive Windows handle now exercises the first incumbent identity open directly. That open obtains file type and native identity from one handle and uses the reparse-point flag so a link is rejected based on its own metadata. The first Linux run reached 683 passing library tests while the unrelated exhaustive context budget sweep continued. Stop that run and use the repository quick depth for the affected targets, then run focused recovery coverage."
   "2026-12-23T22:44:59.653Z",codex-sol,"Linux, Windows MSVC, Windows GNU and Apple Silicon macOS Clippy passed with warnings denied. Private-item rustdoc and all 13 CI documentation contract tests passed. Removing only the exact tracker guard in the close projector made the focused Linux regression fail because it emitted a lossy completion hint. Restoring the guard made it pass. The Windows sharing and symlink fixtures compiled. Native runtime and coverage on Windows and macOS remain to be verified."
   "2026-12-23T22:50:16.253Z",codex-sol,All 19 focused Linux tests passed under nightly branch instrumentation. Comparing the Windows gap JSON against the current source showed a hit for every comparable uncovered region and missing branch side named in the incomplete-function records. The duplicate-target and revision examples now have direct portable tests. The relocated close scope guard also passed its negative control. The Windows-only identity open and sharing paths await native Deep runtime.
+  "2026-12-23T22:52:36.881Z",codex-sol,"The linked quick-depth run passed 684 library, 93 binary, 96 CLI dispatch and 9 lock differential cases before the 900-second linked timeout interrupted mutation_contract. Running mutation_contract alone through the tracker passed all 29 cases. The final focused run passed 19 tests with branch instrumentation, including the two additional revision and duplicate-target assertions. Final Linux, Windows MSVC, Windows GNU and Apple Silicon macOS Clippy passed. Native Windows Deep coverage and macOS runtime coverage are pending."
 files[12]{path,scope}:
   src/lib.rs,project
   src/main.rs,project
@@ -30,7 +30,7 @@ files[12]{path,scope}:
   tests/support/native_path.rs,project
   tests/support/orientation_packet_unit.rs,project
   tests/support/refusal_unit.rs,project
-tests[6]:
+tests[7]:
   - command: CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 CARGO_TARGET_DIR=target PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 cargo test --locked --all-features --bin pm-rust withheld_lock_retry_names_only_the_operation_and_flags
     scope: project
     provenance:
@@ -56,12 +56,14 @@ tests[6]:
       source_ref: fix/windows-recovery-coverage
   - command: CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 CARGO_TARGET_DIR=target PM_TEST_DEPTH=quick PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_NODE_CLI=tests/oracle/node_modules/@unbrained/pm-cli PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo test --locked --all-features --no-fail-fast --lib --bin pm-rust --test cli_dispatch --test mutation_contract --test lock_reclaim_differential
     scope: project
-    timeout_seconds: 900
+    timeout_seconds: 1200
     provenance:
       author: codex-sol
       created_at: "2026-12-23T22:36:30.224Z"
       source_kind: local_mutation
       source_ref: fix/windows-recovery-coverage
+    updated_by: codex-sol
+    updated_at: "2026-12-23T22:52:35.427Z"
   - command: CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 CARGO_TARGET_DIR=target PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 cargo test --locked --all-features --bin pm-rust close_scope_projection_withholds_unrenderable_completion_hint
     scope: project
     provenance:
@@ -75,6 +77,14 @@ tests[6]:
     provenance:
       author: codex-sol
       created_at: "2026-12-23T22:49:00.799Z"
+      source_kind: local_mutation
+      source_ref: fix/windows-recovery-coverage
+  - command: CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2 CARGO_TARGET_DIR=target PM_TEST_DEPTH=quick PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_NODE_CLI=tests/oracle/node_modules/@unbrained/pm-cli PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo test --locked --all-features --test mutation_contract
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-23T22:52:01.250Z"
       source_kind: local_mutation
       source_ref: fix/windows-recovery-coverage
 docs[3]{path,scope}:
