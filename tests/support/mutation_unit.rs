@@ -6203,6 +6203,67 @@ fn forced_receipt_lock_acquisition_uses_timestamp_expiry() -> Result<(), Box<dyn
     Ok(())
 }
 
+/// Valid JSON beyond the decoded value limits cannot prove that a lease is stale.
+#[test]
+fn acquisition_preserves_receipts_beyond_json_value_limits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let path = pm_root.join("locks/sample-unit.lock");
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let nested = format!("{}0{}", "[".repeat(150), "]".repeat(150));
+    for extension in ["1e999", nested.as_str()] {
+        for created in [TS, "2000-01-01T00:00:00Z"] {
+            let raw = format!(
+                r#"{{"id":"sample-unit","owner":"incumbent","pid":0,"created_at":"{created}","ttl_seconds":1800,"extension":{extension}}}"#
+            );
+            assert!(serde_json::from_str::<Value>(&raw).is_err());
+            assert!(serde_json::from_str::<&serde_json::value::RawValue>(&raw).is_ok());
+            fs::write(&path, &raw)?;
+            assert!(matches!(
+                acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, true, TS),
+                Err(PmRustError::LockConflict { id }) if id == "sample-unit"
+            ));
+            assert_eq!(fs::read_to_string(&path)?, raw);
+        }
+    }
+    Ok(())
+}
+
+/// A missing lock directory leaves the reclamation attempt retryable.
+#[test]
+fn acquisition_reports_missing_lock_directory_as_contention()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let locks = pm_root.join("locks");
+    let path = locks.join("sample-unit.lock");
+    assert!(matches!(
+        create_or_reclaim_lock(&path, "{}", "sample-unit", 1800, true, TS),
+        Err(PmRustError::LockConflict { id }) if id == "sample-unit"
+    ));
+    assert!(!locks.exists());
+    Ok(())
+}
+
+/// A nonregular incumbent is an I/O fault after the exclusive create finds it.
+#[cfg(unix)]
+#[test]
+fn acquisition_propagates_incumbent_symlink_io_fault() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-unit.lock");
+    let target = pm_root.join("fixture");
+    fs::write(&target, b"preserve the target")?;
+    std::os::unix::fs::symlink(&target, &path)?;
+    assert!(matches!(
+        acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, true, TS),
+        Err(PmRustError::Io { path: failed, source })
+            if failed == path && source.kind() == ErrorKind::InvalidInput
+    ));
+    assert_eq!(fs::read_link(path)?, target);
+    assert_eq!(fs::read(target)?, b"preserve the target");
+    Ok(())
+}
+
 /// A failed recovery audit must retain the incumbent lock and all item bytes.
 #[cfg(target_os = "linux")]
 #[test]
@@ -6243,8 +6304,17 @@ fn dead_owner_recovery_requires_a_durable_intent() -> Result<(), Box<dyn std::er
         fs::read_dir(pm_root.join("locks/recoveries.retained"))?.count(),
         1
     );
+    assert!(confirmed_dead_owner(&owner));
     let guard = acquire_lock(&pm_root, "sample-unit", "alpha", &locks(1_800), false, 0)?;
-    assert_eq!(fs::read_dir(pm_root.join("locks/recoveries"))?.count(), 1);
+    let replacement: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(replacement["owner"], "alpha");
+    assert_ne!(replacement["token"], owner["token"]);
+    let mut records = fs::read_dir(pm_root.join("locks/recoveries"))?;
+    let audit = records.next().ok_or("missing recovery audit")??;
+    assert!(records.next().is_none());
+    let audit: Value = serde_json::from_slice(&fs::read(audit.path())?)?;
+    assert_eq!(audit["event"], "owner_dead_recovery_attempt");
+    assert_eq!(audit["lock"], owner);
     drop(guard);
     Ok(())
 }

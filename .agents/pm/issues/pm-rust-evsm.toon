@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[3]: differential,locking,oracle
 created_at: "2026-12-22T19:46:02.894Z"
-updated_at: "2026-12-22T22:27:08.518Z"
+updated_at: "2026-12-23T05:57:41.420Z"
 deadline: "2026-12-29T19:46:02.894Z"
 author: pi-glm
 estimated_minutes: 240
@@ -15,7 +15,7 @@ severity: high
 repro_steps: "1. Initialize a scratch tracker, create one item and claim it. 2. Replace locks/<id>.lock with a receipt whose created_at is 2000-01-01T00:00:00Z and ttl_seconds is 1 (id matches, pid 0, owner fixture). 3. Run pm-rust update <id> --title X --author a and the published pm update with the same arguments and compare the exit codes."
 expected_result: pm-rust update reclaims the expired lock and exits 0 exactly like the published CLI; no native mutation reclaims a lock the published CLI would respect.
 actual_result: "pm-rust update exits 4 with lock_conflict; the published CLI reclaims and exits 0. claim, release and close already agree."
-comments[9]{created_at,author,text}:
+comments[12]{created_at,author,text}:
   "2026-12-22T19:46:02.894Z",pi-glm,"Reproduced against the installed published CLI: update, comment and create refuse an expired receipt that the published CLI reclaims; claim, release and close already agree."
   "2026-12-22T21:22:11.821Z",pi-glm,Resuming after an interrupted session. Shared lock acquisition now uses receipt age for every item writer. Differential table still disagrees with the published CLI on the first writer; race history order is not byte-stable. Continuing from those two failures.
   "2026-12-22T21:23:51.516Z",pi-agent,Reusing the existing issue and completing the interrupted lock-policy comparison against published pm-cli 2026.12.20. I will verify the shared writer behavior and leave the issue open for review.
@@ -25,15 +25,19 @@ comments[9]{created_at,author,text}:
   "2026-12-22T21:58:30.125Z",pi-agent,Updated existing lock-contention fixtures to use valid fresh receipts. Their old malformed receipts now take the publisher's stale path. Added coverage for removal refusal after incumbent identity changes and for invalid settings before collection lock acquisition. The native decision stays conservative for legacy timestamps or JSON representations it cannot safely interpret.
   "2026-12-22T22:14:37.517Z",pi-agent,"Verified against published pm-cli 2026.12.20. Both expiry and receipt-shape groups, both owner-evidence groups through the linked pm test run, explicit force and preset cases, the exact published TTL boundary, and the two-writer race passed. Each backend recorded one recovery audit and two hash-linked comment events with both comments in the item. Nightly branch coverage for changed production code is 87/87 lines, 24/24 functions, 186/186 regions, and 30/30 branch outcomes. Binary tests (82), cli_dispatch (76), mutation_contract (29), parity_1021_contract (14), fmt, Clippy, and changelog check passed. The full library check is running in four bounded groups."
   "2026-12-22T22:27:07.763Z",pi-agent,"Final verification passed. The full library suite ran in four groups (179, 175, 126, and 183 tests), for 663 passing tests. The ranked-claim test uses a valid fresh receipt to keep its contention assertion. The final crate and all-target Clippy and fmt checks passed. The temporary revert reproduced lock_conflict on native update and the restored change passed the differential. The local three-way merge preview against fix/oracle-refresh succeeded for src/mutation.rs. Reopen and delete are published-only. Native acquisition remains conservative for legacy timestamps and JSON representations it cannot safely interpret."
-files[7]{path,scope}:
+  "2026-12-23T04:46:48.070Z",pi-agent,"Round 2 after the oracle merge. Both ownership tests pass with a complete fresh contention receipt, a directory at the lock path as the real I/O fault, and an explicit strict refusal plus forced takeover for the 0xff receipt. Added real unit cases for JSON value limits and a symlink incumbent I/O fault, and strengthened the dead-owner audit assertions. Both binaries preserve fresh receipts with 1e999 or 150 levels of nesting. Published pm-cli 2026.12.20 reclaims the corresponding expired receipts under minimal governance. Native acquisition retains them with lock_conflict. This round preserves the conservative production behavior."
+  "2026-12-23T05:16:56.968Z",pi-agent,"The final nightly library coverage run passed 679 tests. The repository coverage-gap report and direct per-function inspection show one complete compiled copy of create_or_reclaim_lock, with zero uncovered regions and branch outcomes. The absent-directory fixture exercised the retryable observation failure. The symlink fixture exercised the distinct I/O failure. The dead-owner recovery check verifies the replacement lease and retained audit receipt."
+  "2026-12-23T05:57:39.221Z",pi-agent,"Round 2 verification finished. The ownership contract passed directly and through the linked PM test. All lock, claim, release, concurrency and ownership suites passed against the pinned oracle where applicable. Resumed unfinished cases in bounded batches after the claim/release, collection and orientation commands reached their time limits. All 679 library tests passed at CI depth. The nightly report has one complete compiled create_or_reclaim_lock copy with 92 of 92 regions and 16 of 16 branch outcomes covered. Formatting, all-target Clippy and the changelog check passed. The local identity-audit case was outside this verification run as directed."
+files[8]{path,scope}:
   src/cli.rs,project
   src/mutation.rs,project
   tests/lock_reclaim_differential.rs,project
   tests/mutation_contract.rs,project
+  tests/ownership_contract.rs,project
   tests/parity_1021_contract.rs,project
   tests/support/mutation_unit.rs,project
   tests/support/selection_unit.rs,project
-tests[4]:
+tests[6]:
   - command: cargo +1.90.0 test -j 2 --test mutation_contract
     scope: project
     provenance:
@@ -63,6 +67,22 @@ tests[4]:
     provenance:
       author: pi-agent
       created_at: "2026-12-22T21:43:00.211Z"
+      source_kind: local_mutation
+      source_ref: fix/update-reclaims-expired-lock
+  - command: cargo test -j 3 --locked --test ownership_contract -- --test-threads=3
+    scope: project
+    timeout_seconds: 450
+    provenance:
+      author: pi-agent
+      created_at: "2026-12-23T04:46:51.244Z"
+      source_kind: local_mutation
+      source_ref: fix/update-reclaims-expired-lock
+  - command: cargo +nightly-2026-08-06 llvm-cov --lib --branch --all-features --locked --json -j 3 -- --test-threads=3
+    scope: project
+    timeout_seconds: 450
+    provenance:
+      author: pi-agent
+      created_at: "2026-12-23T04:46:52.683Z"
       source_kind: local_mutation
       source_ref: fix/update-reclaims-expired-lock
 docs[2]{path,scope}:
