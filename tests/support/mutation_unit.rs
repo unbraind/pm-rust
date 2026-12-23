@@ -166,9 +166,15 @@ fn locator_fallback_keeps_the_filename_boundary() -> Result<(), Box<dyn std::err
 }
 
 #[cfg(unix)]
+type IncumbentReader = fn(&Path) -> std::io::Result<Vec<u8>>;
+
+#[cfg(unix)]
 std::thread_local! {
     /// Records successful real directory flushes on this test thread.
     pub(super) static SYNCED_PARENTS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Injects an incumbent data read fault after real metadata has been observed.
+    pub(super) static INCUMBENT_READ: std::cell::Cell<IncumbentReader> =
+        const { std::cell::Cell::new(|path| fs::read(path)) };
 }
 
 #[cfg(target_os = "linux")]
@@ -3808,6 +3814,58 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
     Ok(())
 }
 
+/// Force does not authorize removal when an exclusive handle appears at recheck.
+#[cfg(windows)]
+#[test]
+fn acquisition_and_recheck_preserve_exclusively_held_receipts()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-held.lock");
+    let raw = r#"{"id":"sample-held","pid":0,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1}"#;
+    fs::write(&path, raw)?;
+    let incumbent = observe_incumbent(&path)?;
+    let held = OpenOptions::new().read(true).share_mode(0).open(&path)?;
+    assert!(matches!(
+        acquire_lock_attempt(&pm_root, "sample-held", "peer", 1800, true, TS),
+        Err(PmRustError::LockConflict { id }) if id == "sample-held"
+    ));
+    assert!(matches!(
+        replace_incumbent(&path, "replacement", "sample-held", &incumbent),
+        Err(PmRustError::LockConflict { id }) if id == "sample-held"
+    ));
+    drop(held);
+    assert_eq!(fs::read_to_string(path)?, raw);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn incumbent_device_failure_preserves_the_io_error() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-device.lock");
+    let raw = r#"{"id":"sample-device","pid":0,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1}"#;
+    fs::write(&path, raw)?;
+    let incumbent = observe_incumbent(&path)?;
+    let reader = INCUMBENT_READ.replace(|_| Err(rustix::io::Errno::IO.into()));
+    let acquisition = acquire_lock_attempt(&pm_root, "sample-device", "peer", 1800, true, TS);
+    let recheck = replace_incumbent(&path, "replacement", "sample-device", &incumbent);
+    INCUMBENT_READ.set(reader);
+    let code = rustix::io::Errno::IO.raw_os_error();
+    for result in [acquisition, recheck] {
+        assert!(matches!(
+            result,
+            Err(PmRustError::Io { path: failed, source })
+                if failed == path && source.raw_os_error() == Some(code)
+        ));
+    }
+    assert_eq!(fs::read_to_string(path)?, raw);
+    Ok(())
+}
+
 #[test]
 fn invalid_utf8_is_an_unparseable_receipt() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, pm_root) = root("{}")?;
@@ -6475,7 +6533,7 @@ fn stale_owner_disappearance_is_contention_not_a_write_failure()
     fs::create_dir(&path)?;
     assert!(matches!(
         remove_incumbent(&path, "sample-vanished", &incumbent),
-        Err(PmRustError::LockConflict { .. })
+        Err(PmRustError::Io { path: failed, .. }) if failed == path
     ));
     Ok(())
 }
@@ -7726,6 +7784,39 @@ fn writer_lock_expiry_uses_a_strict_millisecond_boundary() {
             expected,
             "{created}"
         );
+    }
+}
+
+#[test]
+fn writer_lock_timestamp_formats_preserve_fresh_receipts() {
+    let now = "2026-12-23T05:10:00Z";
+    for (created, expired) in [
+        ("2026-13-01T00:00:00Z", true),
+        ("not a date 7x", true),
+        ("not a date 7\u{2003}x", true),
+        ("Dec 23, 2026 05:00:00 GMT", false),
+        ("Dec 23, 2026 04:00:00 GMT", true),
+        ("12/23/2999 05:00:00 UTC", false),
+        ("12/23/2000 04:00:00 Z", true),
+        ("2999-12-23T05:00:00", false),
+        ("2000-12-23T04:00:00", true),
+        ("+002026-12-23T05:00:00Z", false),
+        ("+002026-12-23T04:00:00Z", true),
+        ("(comment 99) Jan 1, 2999", false),
+        ("Jan 1, 25", false),
+        ("Feb 31, 2999 05:00:00 GMT", false),
+    ] {
+        let receipt = serde_json::json!({"created_at":created});
+        assert_eq!(
+            writer_receipt_expired(&receipt, now, 1800),
+            expired,
+            "{created}"
+        );
+    }
+    for month in [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ] {
+        assert!(!invalid_lock_timestamp(&format!("2999 {month} 01")));
     }
 }
 

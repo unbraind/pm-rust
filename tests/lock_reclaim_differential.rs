@@ -572,18 +572,73 @@ fn explicit_override_and_builtin_presets() -> TestResult {
     for (preset, required) in [("default", true), ("strict", true), ("minimal", false)] {
         fixture.compare(&WRITERS[0], &expired, preset, required, false)?;
     }
-    // A native create request cannot override policy where published create
-    // provides no override. The compatibility flag leaves the receipt intact.
-    let root = fixture.tracker("custom", true)?;
-    let lock = expired.plant(root.path(), "sample-new")?;
+    Ok(())
+}
+
+#[test]
+fn native_create_respects_stale_lock_override() -> TestResult {
+    let Some(fixture) = Fixture::new()? else {
+        return Ok(());
+    };
+    let root = fixture.tracker("strict", true)?;
+    let writer = &WRITERS[2];
+    let row = Receipt::new("expired create lease", &lease(EXPIRED), true);
+    let lock = row.plant(root.path(), writer.id)?;
     let incumbent = fs::read(&lock)?;
-    let mut args = WRITERS[2].args.to_vec();
-    args.extend(["--author", "alpha", "--force-stale-lock"]);
+    let mut args = writer.args.to_vec();
+    args.extend(["--author", "alpha"]);
     assert_output(
         &fixture.command(true, root.path(), &args).output()?,
         Decision::Override,
     );
-    assert_eq!(fs::read(lock)?, incumbent);
+    assert_eq!(fs::read(&lock)?, incumbent);
+    args.push("--force-stale-lock");
+    assert_output(
+        &fixture.command(true, root.path(), &args).output()?,
+        Decision::Reclaim,
+    );
+    assert!(!lock.exists());
+    assert!(
+        root.path()
+            .join(".agents/pm/tasks/sample-new.toon")
+            .is_file()
+    );
+    Ok(())
+}
+
+/// The oracle's Date.parse classifications use years far from the live wall clock.
+#[test]
+fn receipt_timestamp_formats_match_published_claim() -> TestResult {
+    let Some(fixture) = Fixture::new()? else {
+        return Ok(());
+    };
+    let claim = Writer {
+        args: &["claim", ID],
+        native_command: "claim",
+        native_force: "--force",
+        id: ID,
+    };
+    for (timestamp, expired) in [
+        ("2026-13-01T00:00:00Z", true),
+        ("not a date 7x", true),
+        ("Dec 23, 2999 05:00:00 GMT", false),
+        ("Dec 23, 2000 04:00:00 GMT", true),
+        ("2999-12-23T05:00:00", false),
+        ("2000-12-23T04:00:00", true),
+        ("+002999-12-23T05:00:00Z", false),
+        ("+002000-12-23T04:00:00Z", true),
+        ("12/23/2999 05:00:00 GMT", false),
+        ("12/23/2000 04:00:00 GMT", true),
+    ] {
+        let row = Receipt::new(timestamp, &lease(timestamp), expired);
+        for (preset, required, force) in [
+            ("minimal", false, false),
+            ("strict", true, false),
+            ("strict", true, true),
+        ] {
+            fixture.compare(&claim, &row, preset, required, force)?;
+        }
+    }
     Ok(())
 }
 
