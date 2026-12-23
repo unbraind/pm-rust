@@ -3280,6 +3280,13 @@ fn assert_close_stale_release_recovery(
         let mut expired: serde_json::Value = serde_json::from_str(raw)?;
         expired["created_at"] = serde_json::json!(created);
         fs::write(path, expired.to_string())?;
+        if created == "unknown" {
+            // Without a readable date the lease expires by file age.
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
+        }
         let identity = AuthorIdentity::resolve(Some("alpha"), None, &BTreeMap::new());
         let Some(pm_rust::PmRustError::CommandRefusal {
             detail,
