@@ -5834,3 +5834,487 @@ fn prepare_recovery_fixture(
     }
     Ok(())
 }
+
+/// Holds the same item lock across refusal probes so any replay would target it.
+fn seed_recovery_lock(
+    root: &std::path::Path,
+    expired: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let locks = root.join(".agents/pm/locks");
+    fs::create_dir_all(&locks)?;
+    let created = if expired {
+        "2000-01-01T00:00:00Z".to_owned()
+    } else {
+        time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?
+    };
+    fs::write(
+        locks.join("sample-cli.lock"),
+        serde_json::to_vec(&serde_json::json!({
+            "id": "sample-cli", "owner": "fixture", "pid": std::process::id(),
+            "created_at": created, "ttl_seconds": 1800, "token": "fixture-lock"
+        }))?,
+    )?;
+    Ok(())
+}
+
+fn recovery_probe(
+    binary: &std::path::Path,
+    cwd: &std::path::Path,
+    scope: Option<&std::ffi::OsStr>,
+    args: &[&str],
+    artifact: Option<&std::ffi::OsStr>,
+    attached: bool,
+) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new(binary);
+    command
+        .current_dir(cwd)
+        .env(
+            "PM_COMMAND_SHELL",
+            if cfg!(windows) { "cmd" } else { "posix" },
+        )
+        .env("PM_LOCK_WAIT_MS", "0")
+        .env("PM_TELEMETRY_DISABLED", "1")
+        .env("PM_SENTRY_DISABLED", "1");
+    let path_option = |command: &mut Command, name: &str, path: &std::ffi::OsStr| {
+        if attached {
+            let mut argument = std::ffi::OsString::from(format!("{name}="));
+            argument.push(path);
+            command.arg(argument);
+        } else {
+            command.arg(name).arg(path);
+        }
+    };
+    if let Some(scope) = scope {
+        path_option(&mut command, "--pm-path", scope);
+    }
+    command.args(args);
+    if let Some(artifact) = artifact {
+        path_option(&mut command, "--artifact-cwd", artifact);
+    }
+    command.output()
+}
+
+const RETRY_PATH_CASES: &[(&[&str], bool)] = &[
+    (
+        &["create", "--id=sample-cli", "--title=Retry", "--type=Task"],
+        false,
+    ),
+    (&["update", "sample-cli", "--title=Retry", "--json"], false),
+    (&["comment", "sample-cli", "Retry"], false),
+    (&["claim", "sample-cli", "--json"], false),
+    (&["release", "sample-cli", "--json"], false),
+    (&["start-task", "sample-cli", "--json"], false),
+    (&["pause-task", "sample-cli", "--json"], false),
+    (
+        &[
+            "close",
+            "sample-cli",
+            "Retry",
+            "--validate-close=off",
+            "--json",
+        ],
+        false,
+    ),
+    (
+        &["files", "sample-cli", "--add", "path=a.rs,note=x", "--json"],
+        true,
+    ),
+    (
+        &["docs", "sample-cli", "--add", "path=a.md,note=x", "--json"],
+        true,
+    ),
+    (
+        &["test", "sample-cli", "--add", "command=fixture", "--json"],
+        true,
+    ),
+    (
+        &[
+            "item",
+            "files",
+            "sample-cli",
+            "--add",
+            "path=a.rs,note=x",
+            "--json",
+        ],
+        true,
+    ),
+    (
+        &[
+            "item",
+            "docs",
+            "sample-cli",
+            "--add",
+            "path=a.md,note=x",
+            "--json",
+        ],
+        true,
+    ),
+    (
+        &[
+            "item",
+            "test",
+            "sample-cli",
+            "--add",
+            "command=fixture",
+            "--json",
+        ],
+        true,
+    ),
+];
+
+const READ_RETRY_CASES: &[(&[&str], &str)] = &[
+    (
+        &["history", "sample-cli", "--strict-exit", "--json"],
+        "invalid_argument_value",
+    ),
+    (
+        &["context", "--section=invalid", "--json"],
+        "invalid_argument_value",
+    ),
+    (
+        &["search", "fixture", "--type", "bad-type", "--json"],
+        "invalid_argument_value",
+    ),
+    (
+        &[
+            "deps",
+            "sample-cli",
+            "--format=context",
+            "--cursor=invalid-cursor",
+            "--json",
+        ],
+        "invalid_query_cursor",
+    ),
+    (
+        &[
+            "item",
+            "deps",
+            "sample-cli",
+            "--format=context",
+            "--cursor=invalid-cursor",
+            "--json",
+        ],
+        "invalid_query_cursor",
+    ),
+    (
+        &["assurance", "show", "gate", "sample-missing", "--json"],
+        "invalid_argument_value",
+    ),
+];
+
+/// Every native path operand of a retry is checked, including an attached option.
+#[cfg(unix)]
+#[test]
+fn retry_refusals_require_exact_path_arguments() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
+
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    seed_recovery_lock(fixture.path(), false)?;
+    let ordinary = fixture.path().as_os_str();
+    let raw_tracker = fixture.path().join(OsStr::from_bytes(b"tracker-\xff"));
+    std::os::unix::fs::symlink(fixture.path(), &raw_tracker)?;
+    let raw_artifact = fixture.path().join(OsStr::from_bytes(b"work-\xff"));
+    fs::create_dir(&raw_artifact)?;
+    let binary = Path::new(env!("CARGO_BIN_EXE_pm-rust"));
+
+    for &(args, artifact) in RETRY_PATH_CASES {
+        let mut args = args.to_vec();
+        args.push("--author=cli-agent");
+        for attached in [false, true] {
+            let mut paths = vec![(
+                raw_tracker.as_os_str(),
+                artifact.then_some(ordinary),
+                "tracker path",
+            )];
+            if artifact {
+                paths.push((ordinary, Some(raw_artifact.as_os_str()), "argument"));
+            }
+            for (scope, cwd, reason) in paths {
+                let output =
+                    recovery_probe(binary, fixture.path(), Some(scope), &args, cwd, attached)?;
+                assert_retry_omitted(output, &args, 4, "lock_conflict", reason)?;
+            }
+        }
+    }
+    for &(args, code) in READ_RETRY_CASES {
+        for attached in [false, true] {
+            let output = recovery_probe(
+                binary,
+                fixture.path(),
+                Some(raw_tracker.as_os_str()),
+                args,
+                None,
+                attached,
+            )?;
+            assert_retry_omitted(output, args, 2, code, "tracker path")?;
+        }
+    }
+    let output = recovery_probe(
+        binary,
+        fixture.path(),
+        Some(ordinary),
+        &[
+            "files",
+            "sample-cli",
+            "--add",
+            "path=a.rs,note=x",
+            "--author=cli-agent",
+        ],
+        Some(raw_artifact.as_os_str()),
+        false,
+    )?;
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let text = String::from_utf8(output.stderr)?;
+    assert!(text.contains("UTF-8") && !text.contains('\u{fffd}') && !text.contains("pm-rust "));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn assert_retry_omitted(
+    output: std::process::Output,
+    args: &[&str],
+    exit: i32,
+    code: &str,
+    reason: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(output.status.code(), Some(exit), "{args:?} {output:?}");
+    let text = String::from_utf8(output.stderr)?;
+    let payload: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(payload["code"], code, "{args:?} {text}");
+    assert!(!text.contains('\u{fffd}'), "{args:?} {text}");
+    for key in [
+        "attempted_command",
+        "normalized_args",
+        "next_best_command",
+        "suggested_retry",
+        "suggested_retry_args",
+    ] {
+        assert!(payload["recovery"].get(key).is_none(), "{args:?} {text}");
+    }
+    assert!(payload.get("examples").is_none(), "{args:?} {text}");
+    assert!(
+        text.contains(reason) && text.contains("UTF-8"),
+        "{args:?} {text}"
+    );
+    Ok(())
+}
+
+fn compare_recovery_probe(
+    run: impl Fn(&std::path::Path) -> std::io::Result<std::process::Output>,
+    baseline: Option<&std::path::Path>,
+    args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    let actual = run(std::path::Path::new(env!("CARGO_BIN_EXE_pm-rust")))?;
+    if let Some(baseline) = baseline {
+        let expected = run(baseline)?;
+        assert_eq!(actual.status, expected.status, "{args:?}");
+        assert_eq!(actual.stdout, expected.stdout, "{args:?}");
+        assert!(
+            actual.stderr == expected.stderr,
+            "{args:?}\norigin/main: {}\ncurrent: {}",
+            String::from_utf8_lossy(&expected.stderr),
+            String::from_utf8_lossy(&actual.stderr),
+        );
+    }
+    Ok(actual)
+}
+
+/// Exact argv and cleanup survive the normal renderer, with optional origin/main byte comparison.
+#[test]
+fn retry_refusals_preserve_representable_output() -> Result<(), Box<dyn std::error::Error>> {
+    use std::ffi::OsStr;
+
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    seed_recovery_lock(fixture.path(), false)?;
+    let artifact = fixture.path().join("work space-\u{fffd}");
+    fs::create_dir(&artifact)?;
+    let baseline = std::env::var_os("PM_RUST_BASELINE_BINARY")
+        .map(std::path::absolute)
+        .transpose()?;
+    let probe = |scope, args: &[&str], artifact, attached| {
+        compare_recovery_probe(
+            |binary| recovery_probe(binary, fixture.path(), scope, args, artifact, attached),
+            baseline.as_deref(),
+            args,
+        )
+    };
+    for &(args, has_artifact) in RETRY_PATH_CASES {
+        let mut args = args.to_vec();
+        args.push("--author=cli-agent");
+        for attached in [false, true] {
+            let artifact = has_artifact.then_some(artifact.as_os_str());
+            let output = probe(Some(OsStr::new(".")), &args, artifact, attached)?;
+            assert_eq!(output.status.code(), Some(4), "{args:?} {output:?}");
+            let refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+            assert_eq!(refusal["code"], "lock_conflict", "{args:?} {refusal}");
+            let retry = refusal["recovery"]["suggested_retry_args"]
+                .as_array()
+                .ok_or("retry argv")?;
+            if has_artifact {
+                let artifact = artifact
+                    .and_then(OsStr::to_str)
+                    .ok_or("representable artifact path")?;
+                assert!(
+                    retry
+                        .iter()
+                        .any(|arg| arg == artifact || arg == &format!("--artifact-cwd={artifact}")),
+                    "{args:?} {refusal}"
+                );
+            }
+        }
+    }
+    for &(args, code) in READ_RETRY_CASES {
+        for attached in [false, true] {
+            let output = probe(Some(OsStr::new(".")), args, None, attached)?;
+            assert_eq!(output.status.code(), Some(2), "{args:?} {output:?}");
+            let refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+            assert_eq!(refusal["code"], code, "{args:?} {refusal}");
+            assert!(
+                refusal["recovery"]["suggested_retry"].is_string()
+                    || refusal["examples"].as_array().is_some_and(|examples| {
+                        examples.iter().any(|example| {
+                            example
+                                .as_str()
+                                .is_some_and(|text| text.starts_with("pm --pm-path "))
+                        })
+                    }),
+                "{args:?} {refusal}"
+            );
+        }
+    }
+
+    seed_recovery_lock(fixture.path(), true)?;
+    for args in [
+        &["claim", "sample-cli"][..],
+        &["release", "sample-cli"][..],
+        &["close", "sample-cli", "Done", "--validate-close=off"][..],
+    ] {
+        for scope in [
+            None,
+            Some(OsStr::new(".")),
+            Some(fixture.path().as_os_str()),
+        ] {
+            for json in [false, true] {
+                let mut args = args.to_vec();
+                args.push("--author=cli-agent");
+                if json {
+                    args.push("--json");
+                }
+                let output = probe(scope, &args, None, false)?;
+                assert_eq!(output.status.code(), Some(4), "{args:?} {output:?}");
+                if json {
+                    let refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+                    assert_eq!(refusal["code"], "stale_lock_requires_override", "{refusal}");
+                    let step = refusal["next_steps"][0].as_str().ok_or("cleanup step")?;
+                    let parsed = pm_rust::parse_recovery_command(step).ok_or("cleanup argv")?;
+                    let mut expected = vec!["pm"];
+                    if let Some(scope) = scope {
+                        expected.extend(["--pm-path", scope.to_str().ok_or("tracker scope")?]);
+                    }
+                    expected.extend(["gc", "--scope", "locks"]);
+                    assert_eq!(parsed, expected);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// All three SDK entry points give cleanup scoped to the workspace from a different cwd.
+#[test]
+fn sdk_stale_lock_cleanup_names_selected_tracker() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    seed_recovery_lock(fixture.path(), true)?;
+    check_sdk_stale_lock_cleanup(fixture.path(), None)
+}
+
+#[cfg(unix)]
+#[test]
+fn sdk_stale_lock_cleanup_omits_unrepresentable_tracker() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    seed_recovery_lock(fixture.path(), true)?;
+    let container = tempfile::tempdir()?;
+    let mut project = fixture.keep();
+    for (name, reason) in [
+        (OsStr::from_bytes(b"tracker-\xff"), "UTF-8"),
+        (OsStr::new("tracker-with\nnewline"), "control character"),
+    ] {
+        let renamed = container.path().join(name);
+        fs::rename(project, &renamed)?;
+        check_sdk_stale_lock_cleanup(&renamed, Some(reason))?;
+        project = renamed;
+    }
+    Ok(())
+}
+
+fn check_sdk_stale_lock_cleanup(
+    project: &std::path::Path,
+    omission: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = pm_rust::Workspace::discover(project)?;
+    let request = pm_rust::OwnershipItem {
+        id: "sample-cli".to_owned(),
+        author: "cli-agent".to_owned(),
+        timestamp: None,
+        message: None,
+        force: false,
+        if_available: false,
+        provenance_role: None,
+    };
+    let close = pm_rust::CloseItem {
+        reason: "Done".to_owned(),
+        fields: pm_rust::CloseFields {
+            validate_close: Some("off".to_owned()),
+            ..Default::default()
+        },
+        force_stale_lock: false,
+        id: request.id.clone(),
+        author: request.author.clone(),
+        timestamp: None,
+        provenance_role: None,
+    };
+    for result in [
+        workspace.claim(&request).map(|_| ()),
+        workspace.release(&request).map(|_| ()),
+        workspace.close(close).map(|_| ()),
+    ] {
+        let Err(pm_rust::PmRustError::OwnershipRefusal { context, .. }) = result else {
+            return Err(format!("expected SDK lock refusal, got {result:?}").into());
+        };
+        assert_eq!(context["code"], "stale_lock_requires_override", "{context}");
+        let step = context["next_steps"][0]
+            .as_str()
+            .ok_or("cleanup guidance")?;
+        if let Some(reason) = omission {
+            assert!(step.contains(reason), "{context}");
+            assert!(
+                !context.to_string().contains("gc --scope locks"),
+                "{context}"
+            );
+            assert!(!context.to_string().contains("Add --dry-run"), "{context}");
+        } else {
+            let parsed = pm_rust::parse_recovery_command(step).ok_or("cleanup argv")?;
+            assert_eq!(parsed.first().map(String::as_str), Some("pm"));
+            assert_eq!(
+                parsed.get(1).map(String::as_str),
+                Some("--pm-path"),
+                "{parsed:?}"
+            );
+            let path = std::path::Path::new(parsed.get(2).ok_or("cleanup tracker")?);
+            assert!(path.is_absolute(), "{}", path.display());
+            assert_eq!(
+                pm_rust::Workspace::discover(path)?.pm_root(),
+                workspace.pm_root()
+            );
+            assert_eq!(&parsed[3..], ["gc", "--scope", "locks"]);
+        }
+    }
+    assert!(workspace.pm_root().join("locks/sample-cli.lock").is_file());
+    Ok(())
+}

@@ -1,6 +1,9 @@
-//! Credential projection shared by every native command refusal.
+//! Recovery guidance and credential projection for native command refusals.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use serde_json::Value;
 #[cfg(test)]
@@ -13,12 +16,66 @@ const REDACTED: &str = "[redacted]";
 pub const RESTORE: &str = "URL credentials in this invocation were replaced with [redacted]; restore them before replaying any command shown here.";
 /// Shared advice when an exact tracker argument cannot be shown.
 pub const SCOPE_LOSS_STEP: &str = "The tracker path needed by this recovery cannot be encoded as UTF-8. Give the affected directory a UTF-8 name to get the omitted commands.";
+/// Shared advice when the original invocation includes a non-UTF-8 operand.
+pub const ARGUMENT_LOSS_STEP: &str = "An original argument needed by this recovery cannot be encoded as UTF-8. Give the affected path a UTF-8 name and retry with the updated argument.";
 /// Optional preview advice for the stale-lock cleanup command.
 pub const STALE_LOCK_PREVIEW: &str = "Add --dry-run to preview cleanup.";
 
 thread_local! {
     /// Private credential spans retained only for the current CLI invocation.
     static CLI_USERINFO: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    static CLI_TRACKER: std::cell::RefCell<RecoveryTracker> = const { std::cell::RefCell::new(RecoveryTracker::Workspace) };
+}
+
+enum RecoveryTracker {
+    Workspace,
+    Implicit,
+    Explicit(PathBuf),
+}
+
+/// Preserves the CLI's explicit tracker spelling for advice produced during dispatch.
+#[doc(hidden)]
+pub fn with_cli_tracker<T>(explicit: Option<PathBuf>, run: impl FnOnce() -> T) -> T {
+    struct Restore(RecoveryTracker);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CLI_TRACKER.replace(std::mem::replace(&mut self.0, RecoveryTracker::Workspace));
+        }
+    }
+    let _restore = Restore(
+        CLI_TRACKER.replace(explicit.map_or(RecoveryTracker::Implicit, RecoveryTracker::Explicit)),
+    );
+    run()
+}
+
+/// Builds cleanup argv once, using the workspace root for SDK calls.
+pub(crate) fn stale_lock_cleanup_steps(root: &Path) -> Vec<String> {
+    CLI_TRACKER.with_borrow(|scope| {
+        let selected = match scope {
+            RecoveryTracker::Workspace => Some(root),
+            RecoveryTracker::Implicit => None,
+            RecoveryTracker::Explicit(path) => Some(path.as_path()),
+        };
+        let Some(mut args) = crate::command_line::exact_tracker_args(selected.unwrap_or(root))
+        else {
+            return vec![SCOPE_LOSS_STEP.to_owned()];
+        };
+        if selected.is_none() {
+            args.clear();
+        }
+        args.extend(["gc", "--scope", "locks"].map(str::to_owned));
+        let command = match crate::replay_command("pm", &args) {
+            Some(command) => command,
+            None if matches!(scope, RecoveryTracker::Workspace) => {
+                return vec![
+                    "The tracker path contains a control character that cannot be carried by a cleanup command. Remove the expired lease manually in this workspace."
+                        .to_owned(),
+                ];
+            }
+            None => "Run gc with --scope on the same tracker using the original operands.".to_owned(),
+        };
+        vec![command, STALE_LOCK_PREVIEW.to_owned()]
+    })
 }
 
 /// Runs the CLI renderer with private enrollment for copies in command recovery.

@@ -1160,7 +1160,7 @@ fn unscoped_partial_close_fallback_respects_completed_work() {
     }));
 }
 
-/// A non-UTF-8 argument is published lossily inside the normal cursor refusal.
+/// Lossy diagnostics keep the cursor refusal shape before final recovery projection.
 #[cfg(any(unix, windows))]
 #[test]
 fn non_utf8_arguments_publish_the_cursor_refusal_envelope() {
@@ -3292,7 +3292,13 @@ fn assert_close_stale_release_recovery(
             detail,
             exit_code,
             context,
-        }) = super::release_after_close(workspace, request, identity).err()
+        }) = super::refusal::with_cli_tracker(
+            super::Invocation::parse(scoped_args)
+                .scope()
+                .map(std::path::PathBuf::from),
+            || super::release_after_close(workspace, request, identity),
+        )
+        .err()
         else {
             return Err("expected a stale-lock release refusal after close".into());
         };
