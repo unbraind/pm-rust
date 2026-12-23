@@ -1391,20 +1391,18 @@ fn create_or_reclaim_lock(
     // it before this read runs.
     let incumbent =
         observe_incumbent(path).map_err(|source| observation_error(path, id, source))?;
-    let receipt = match &incumbent.bytes {
+    let (receipt, exceeds_limits) = match &incumbent.bytes {
         Some(bytes) => {
             let text = String::from_utf8_lossy(bytes);
             let receipt = serde_json::from_str::<Value>(&text);
-            // A decoding limit is insufficient evidence of expiry: the publisher
-            // can read JSON beyond serde_json's number or nesting limits.
-            if receipt.is_err()
-                && serde_json::from_str::<&serde_json::value::RawValue>(&text).is_ok()
-            {
-                return Err(PmRustError::LockConflict { id: id.to_owned() });
-            }
-            receipt
+            let exceeds_limits = receipt.is_err()
+                && serde_json::from_str::<&serde_json::value::RawValue>(&text).is_ok();
+            (receipt, exceeds_limits)
         }
-        None => Err(serde_json::Error::io(ErrorKind::PermissionDenied.into())),
+        None => (
+            Err(serde_json::Error::io(ErrorKind::PermissionDenied.into())),
+            false,
+        ),
     };
     let valid_receipt = lock_receipt_warning(&receipt).is_none();
     let entry = receipt.as_ref().unwrap_or(&Value::Null);
@@ -1423,13 +1421,22 @@ fn create_or_reclaim_lock(
         record_dead_owner(path, entry)?;
         return replace_incumbent(path, raw, id, &incumbent);
     }
-    if !valid_receipt || writer_receipt_expired(entry, timestamp, ttl) {
-        if force_stale {
-            return replace_incumbent(path, raw, id, &incumbent);
-        }
-        return Err(stale_ownership_lock_refusal(id, &receipt, timestamp));
+    let stale = !(valid_receipt || exceeds_limits)
+        || writer_receipt_expired(entry, timestamp, ttl).unwrap_or_else(|| {
+            // File age gives live locks an entire TTL and lets unparseable receipts expire.
+            writer_file_expired(
+                incumbent.identity.metadata.modified(),
+                SystemTime::now(),
+                ttl,
+            )
+        });
+    if !stale {
+        return Err(PmRustError::LockConflict { id: id.to_owned() });
     }
-    Err(PmRustError::LockConflict { id: id.to_owned() })
+    if force_stale {
+        return replace_incumbent(path, raw, id, &incumbent);
+    }
+    Err(stale_ownership_lock_refusal(id, &receipt, timestamp))
 }
 
 /// Retains the incumbent identity and any readable bytes.
@@ -1502,108 +1509,22 @@ fn remove_incumbent(path: &Path, id: &str, incumbent: &IncumbentLock) -> Result<
     finish_lock_removal(path, id, fs::remove_file(path))
 }
 
-/// Applies the writer TTL in milliseconds, using a strict greater-than test.
-fn writer_receipt_expired(entry: &Value, timestamp: &str, ttl_seconds: u64) -> bool {
-    let created = entry["created_at"].as_str().unwrap_or_default();
-    if let Some(created) = parse_lock_timestamp(created) {
-        let now = claim_activity::parse_stored_timestamp(timestamp).unwrap_or_default();
-        return i128::from(now - created) > i128::from(ttl_seconds) * 1_000;
-    }
-    invalid_lock_timestamp(created)
+/// Applies the writer TTL in milliseconds when the receipt supplies an age.
+fn writer_receipt_expired(entry: &Value, timestamp: &str, ttl_seconds: u64) -> Option<bool> {
+    let created = claim_activity::parse_stored_timestamp(entry["created_at"].as_str()?)?;
+    let now = claim_activity::parse_stored_timestamp(timestamp).unwrap_or_default();
+    Some(i128::from(now - created) > i128::from(ttl_seconds) * 1_000)
 }
 
-/// Handles the published ISO grammar and common Date.parse legacy receipts.
-fn parse_lock_timestamp(value: &str) -> Option<i64> {
-    claim_activity::parse_stored_timestamp(value).or_else(|| {
-        use jiff::fmt::strtime::BrokenDownTime;
-        use jiff::tz::TimeZone;
-
-        const DATES: &[&str] = &[
-            "%b %d, %Y",
-            "%B %d, %Y",
-            "%b %d %Y",
-            "%B %d %Y",
-            "%d %b %Y",
-            "%d %B %Y",
-            "%a %b %d %Y",
-            "%m/%d/%Y",
-            "%Y/%m/%d",
-            "%m-%d-%Y",
-            "%Y-%m-%d",
-        ];
-        const CLOCKS: &[&str] = &[" %T%.f", " %H:%M", " %I:%M:%S %p", " %I:%M %p", ""];
-        let value = crate::orientation::trim_control(value);
-        let zone_free = value
-            .strip_suffix(" GMT")
-            .or_else(|| value.strip_suffix(" UTC"))
-            .or_else(|| value.strip_suffix(" Z"));
-        let (text, zone) =
-            zone_free.map_or_else(|| (value, TimeZone::system()), |text| (text, TimeZone::UTC));
-        DATES
-            .iter()
-            .find_map(|date| {
-                CLOCKS.iter().find_map(|clock| {
-                    let parsed = BrokenDownTime::parse(format!("{date}{clock}"), text).ok()?;
-                    let civil = parsed.to_datetime().ok()?;
-                    // Legacy short years have an engine-specific century pivot.
-                    // Keep those receipts unless the shared parser resolved them.
-                    (civil.year() >= 100).then_some(civil)
-                })
-            })
-            .and_then(|civil| zone.to_ambiguous_timestamp(civil).compatible().ok())
-            .map(jiff::Timestamp::as_millisecond)
-    })
-}
-
-/// Recognizes invalid dates without discarding a plausible legacy Date.parse value.
-fn invalid_lock_timestamp(value: &str) -> bool {
-    // V8 ignores leading words and parenthesized comments. After the first
-    // number, an unknown keyword (including an ISO T when ISO parsing failed)
-    // is invalid. Keep ambiguous legacy punctuation and numeric layouts.
-    let prefix = value.split('(').next().unwrap_or_default();
-    let Some(digit) = prefix.find(|character: char| character.is_ascii_digit()) else {
-        return !value.bytes().any(|byte| byte.is_ascii_digit());
-    };
-    prefix[digit..]
-        .split(|character: char| {
-            character < 'A' || character.is_whitespace() || character == '\u{feff}'
-        })
-        .filter(|word| !word.is_empty())
-        .any(|word| {
-            let word = word.to_ascii_lowercase();
-            !matches!(
-                word.as_str(),
-                "am" | "pm"
-                    | "ut"
-                    | "utc"
-                    | "gmt"
-                    | "z"
-                    | "est"
-                    | "edt"
-                    | "cst"
-                    | "cdt"
-                    | "mst"
-                    | "mdt"
-                    | "pst"
-                    | "pdt"
-            ) && !matches!(
-                word.get(..3),
-                Some(
-                    "jan"
-                        | "feb"
-                        | "mar"
-                        | "apr"
-                        | "may"
-                        | "jun"
-                        | "jul"
-                        | "aug"
-                        | "sep"
-                        | "oct"
-                        | "nov"
-                        | "dec"
-                )
-            )
-        })
+fn writer_file_expired(
+    modified: std::io::Result<SystemTime>,
+    now: SystemTime,
+    ttl_seconds: u64,
+) -> bool {
+    modified
+        .ok()
+        .and_then(|modified| now.duration_since(modified).ok())
+        .is_some_and(|age| age > Duration::from_secs(ttl_seconds))
 }
 
 /// Rejects malformed lock receipts before inspecting same-host original-process death.
@@ -1620,7 +1541,7 @@ fn confirmed_dead_owner(value: &Value) -> bool {
         })
         && value["created_at"]
             .as_str()
-            .and_then(parse_lock_timestamp)
+            .and_then(claim_activity::parse_stored_timestamp)
             .is_some()
         && crate::lock_owner::inspect(value) == "dead"
 }
@@ -3623,7 +3544,7 @@ pub(crate) const RETRY_STALE_LOCK: &str = "Remove the expired lease, then retry 
 fn gc_can_remove_lock(receipt: &Value, timestamp: &str) -> bool {
     let created = receipt["created_at"]
         .as_str()
-        .and_then(parse_lock_timestamp);
+        .and_then(claim_activity::parse_stored_timestamp);
     let now = claim_activity::parse_stored_timestamp(timestamp);
     created
         .zip(now)

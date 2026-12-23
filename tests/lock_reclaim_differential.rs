@@ -94,7 +94,7 @@ impl Receipt {
             fs::File::options()
                 .write(true)
                 .open(&path)?
-                .set_times(fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))?;
+                .set_modified(std::time::UNIX_EPOCH)?;
         }
         #[cfg(unix)]
         if self.file == FixtureFile::Unreadable {
@@ -136,15 +136,9 @@ fn cases() -> TestResult<Vec<Receipt>> {
             &long_receipt,
             true,
         ),
-        Receipt::new("undated", &lease("not-a-date"), true),
         Receipt::new("missing PID", &missing_pid, true),
         Receipt::new("invalid token", &bad_token, true),
         Receipt::raw("malformed", b"{".to_vec(), true),
-        Receipt::raw(
-            "valid JSON beyond Rust number limits",
-            format!("{{\"ignored\":1e999,{}", &lease(FRESH).to_string()[1..]).into_bytes(),
-            false,
-        ),
     ];
     #[cfg(unix)]
     let mut rows = rows;
@@ -606,9 +600,9 @@ fn native_create_respects_stale_lock_override() -> TestResult {
     Ok(())
 }
 
-/// The oracle's Date.parse classifications use years far from the live wall clock.
+/// The published CLI treats an invalid date as stale immediately. Rust waits for the file TTL.
 #[test]
-fn receipt_timestamp_formats_match_published_claim() -> TestResult {
+fn aged_fallback_receipts_match_published_claim() -> TestResult {
     let Some(fixture) = Fixture::new()? else {
         return Ok(());
     };
@@ -618,19 +612,18 @@ fn receipt_timestamp_formats_match_published_claim() -> TestResult {
         native_force: "--force",
         id: ID,
     };
-    for (timestamp, expired) in [
-        ("2026-13-01T00:00:00Z", true),
-        ("not a date 7x", true),
-        ("Dec 23, 2999 05:00:00 GMT", false),
-        ("Dec 23, 2000 04:00:00 GMT", true),
-        ("2999-12-23T05:00:00", false),
-        ("2000-12-23T04:00:00", true),
-        ("+002999-12-23T05:00:00Z", false),
-        ("+002000-12-23T04:00:00Z", true),
-        ("12/23/2999 05:00:00 GMT", false),
-        ("12/23/2000 04:00:00 GMT", true),
+    let nested = format!("{}0{}", "[".repeat(150), "]".repeat(150));
+    for (name, timestamp, extension) in [
+        ("invalid month", "2026-13-01T00:00:00Z", "null"),
+        ("invalid text", "not a date 7x", "null"),
+        ("old named date", "Dec 23, 2000 05:00:00 GMT", "null"),
+        ("number limit", EXPIRED, "1e999"),
+        ("nesting limit", EXPIRED, nested.as_str()),
     ] {
-        let row = Receipt::new(timestamp, &lease(timestamp), expired);
+        let json = lease(timestamp).to_string();
+        let bytes = format!("{{\"extension\":{extension},{}", &json[1..]).into_bytes();
+        let mut row = Receipt::raw(name, bytes, true);
+        row.file = FixtureFile::OldMtime;
         for (preset, required, force) in [
             ("minimal", false, false),
             ("strict", true, false),

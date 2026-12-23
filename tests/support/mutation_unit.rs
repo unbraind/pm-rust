@@ -6261,27 +6261,65 @@ fn forced_receipt_lock_acquisition_uses_timestamp_expiry() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Valid JSON beyond the decoded value limits cannot prove that a lease is stale.
+/// Receipts without a readable age use file age under every governance mode.
 #[test]
-fn acquisition_preserves_receipts_beyond_json_value_limits()
+fn acquisition_uses_mtime_for_receipts_without_a_readable_age()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, pm_root) = root("{}")?;
-    let path = pm_root.join("locks/sample-unit.lock");
-    fs::create_dir_all(pm_root.join("locks"))?;
     let nested = format!("{}0{}", "[".repeat(150), "]".repeat(150));
-    for extension in ["1e999", nested.as_str()] {
-        for created in [TS, "2000-01-01T00:00:00Z"] {
+    for (preset, required, force) in [
+        ("minimal", false, false),
+        ("strict", true, false),
+        ("strict", true, true),
+    ] {
+        let (_directory, pm_root) = root(&format!(
+            r#"{{"governance":{{"preset":"{preset}","force_required_for_stale_lock":{required}}},"locks":{{"ttl_seconds":1800}}}}"#
+        ))?;
+        let settings = read_settings(&pm_root)?;
+        let path = pm_root.join("locks/sample-unit.lock");
+        fs::create_dir_all(pm_root.join("locks"))?;
+        for (created, extension) in [
+            ("2026-13-01T00:00:00Z", "null"),
+            ("not a date 7x", "null"),
+            ("Dec 23, 2026 05:00:00 GMT", "null"),
+            (TS, "1e999"),
+            (TS, nested.as_str()),
+        ] {
             let raw = format!(
                 r#"{{"id":"sample-unit","owner":"incumbent","pid":0,"created_at":"{created}","ttl_seconds":1800,"extension":{extension}}}"#
             );
-            assert!(serde_json::from_str::<Value>(&raw).is_err());
+            assert_eq!(
+                serde_json::from_str::<Value>(&raw).is_ok(),
+                extension == "null"
+            );
             assert!(serde_json::from_str::<&serde_json::value::RawValue>(&raw).is_ok());
-            fs::write(&path, &raw)?;
-            assert!(matches!(
-                acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, true, TS),
-                Err(PmRustError::LockConflict { id }) if id == "sample-unit"
-            ));
-            assert_eq!(fs::read_to_string(&path)?, raw);
+            for (mtime, expired) in [(SystemTime::now(), false), (UNIX_EPOCH, true)] {
+                fs::write(&path, &raw)?;
+                fs::File::options()
+                    .write(true)
+                    .open(&path)?
+                    .set_modified(mtime)?;
+                let result = acquire_lock(&pm_root, "sample-unit", "fixture", &settings, force, 0);
+                if !expired {
+                    assert!(
+                        matches!(result, Err(PmRustError::LockConflict { .. })),
+                        "fresh {created} / {extension} / {preset} / force={force}"
+                    );
+                } else if required && !force {
+                    assert!(matches!(
+                        result,
+                        Err(PmRustError::OwnershipRefusal { context, .. })
+                            if context["code"] == "stale_lock_requires_override"
+                    ));
+                } else {
+                    let lock = result?;
+                    let receipt: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                    assert_eq!(receipt["owner"], "fixture");
+                    drop(lock);
+                    assert!(!path.exists());
+                    continue;
+                }
+                assert_eq!(fs::read_to_string(&path)?, raw);
+            }
         }
     }
     Ok(())
@@ -7281,7 +7319,7 @@ fn item_acquisition_recognizes_an_aliased_session_lease() -> Result<(), Box<dyn 
     Ok(())
 }
 
-/// An undated shared receipt is expired for every writer and is replaced under force.
+/// An old undated shared receipt requires an override and is replaced under force.
 #[test]
 fn unusable_shared_receipt_is_expired_and_replaced_under_force()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -7292,6 +7330,10 @@ fn unusable_shared_receipt_is_expired_and_replaced_under_force()
     receipt["created_at"] = serde_json::json!("unknown");
     let raw = serde_json::to_vec(&receipt)?;
     fs::write(path, &raw)?;
+    fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(UNIX_EPOCH)?;
     let refused = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, false, TS)
         .err()
         .ok_or("expected undated receipt refusal")?;
@@ -7772,11 +7814,10 @@ fn sdk_close_ended_owner_cannot_release_or_pause_replacement()
 fn writer_lock_expiry_uses_a_strict_millisecond_boundary() {
     let now = "2026-08-22T10:00:00.001Z";
     for (created, expected) in [
-        ("2026-08-22T09:59:59.002Z", false),
-        ("2026-08-22T09:59:59.001Z", false),
-        ("2026-08-22T09:59:59.000Z", true),
-        ("not-a-date", true),
-        ("January 1, 2999", false),
+        ("2026-08-22T09:59:59.002Z", Some(false)),
+        ("2026-08-22T09:59:59.001Z", Some(false)),
+        ("2026-08-22T09:59:59.000Z", Some(true)),
+        ("not-a-date", None),
     ] {
         let receipt = serde_json::json!({"created_at":created});
         assert_eq!(
@@ -7785,39 +7826,29 @@ fn writer_lock_expiry_uses_a_strict_millisecond_boundary() {
             "{created}"
         );
     }
+    assert_eq!(writer_receipt_expired(&Value::Null, now, 1), None);
 }
 
 #[test]
-fn writer_lock_timestamp_formats_preserve_fresh_receipts() {
-    let now = "2026-12-23T05:10:00Z";
-    for (created, expired) in [
-        ("2026-13-01T00:00:00Z", true),
-        ("not a date 7x", true),
-        ("not a date 7\u{2003}x", true),
-        ("Dec 23, 2026 05:00:00 GMT", false),
-        ("Dec 23, 2026 04:00:00 GMT", true),
-        ("12/23/2999 05:00:00 UTC", false),
-        ("12/23/2000 04:00:00 Z", true),
-        ("2999-12-23T05:00:00", false),
-        ("2000-12-23T04:00:00", true),
-        ("+002026-12-23T05:00:00Z", false),
-        ("+002026-12-23T04:00:00Z", true),
-        ("(comment 99) Jan 1, 2999", false),
-        ("Jan 1, 25", false),
-        ("Feb 31, 2999 05:00:00 GMT", false),
-    ] {
-        let receipt = serde_json::json!({"created_at":created});
-        assert_eq!(
-            writer_receipt_expired(&receipt, now, 1800),
-            expired,
-            "{created}"
-        );
-    }
-    for month in [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ] {
-        assert!(!invalid_lock_timestamp(&format!("2999 {month} 01")));
-    }
+fn writer_file_age_keeps_unknown_future_and_exact_ttl() {
+    let ttl = 10;
+    let now = UNIX_EPOCH + Duration::from_secs(ttl);
+    assert!(!writer_file_expired(Ok(UNIX_EPOCH), now, ttl));
+    assert!(writer_file_expired(
+        Ok(UNIX_EPOCH),
+        now + Duration::from_nanos(1),
+        ttl
+    ));
+    assert!(!writer_file_expired(
+        Ok(now + Duration::from_secs(1)),
+        now,
+        ttl
+    ));
+    assert!(!writer_file_expired(
+        Err(std::io::Error::other("missing file age")),
+        now,
+        ttl
+    ));
 }
 
 #[test]
