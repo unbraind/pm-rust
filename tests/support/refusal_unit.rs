@@ -271,3 +271,34 @@ fn stored_holder_projection_preserves_command_spelling_and_warns_about_altered_e
     );
     assert_eq!(payload["next_steps"][0], RESTORE);
 }
+
+/// SDK and explicit CLI trackers use distinct manual cleanup advice for control characters.
+#[cfg(any(unix, windows))]
+#[test]
+fn stale_lock_cleanup_withholds_unrepresentable_scope_in_memory() {
+    let raw = std::path::PathBuf::from(crate::test_native_path::non_utf8_component());
+    let control = std::path::Path::new("selected\ntracker");
+    let ordinary = std::path::Path::new("ordinary");
+    assert_eq!(
+        super::stale_lock_cleanup_steps(&raw),
+        [super::SCOPE_LOSS_STEP]
+    );
+    let sdk = super::stale_lock_cleanup_steps(control);
+    assert_eq!(sdk.len(), 1);
+    assert!(sdk[0].contains("control character"));
+    assert!(sdk[0].contains("Remove the expired lease manually in this workspace."));
+    let cli = super::with_cli_tracker(Some(control.to_path_buf()), || {
+        super::stale_lock_cleanup_steps(ordinary)
+    });
+    assert_eq!(
+        cli,
+        [
+            "Run gc with --scope on the same tracker using the original operands.",
+            super::STALE_LOCK_PREVIEW,
+        ]
+    );
+    assert_eq!(
+        super::with_cli_tracker(None, || super::stale_lock_cleanup_steps(control)),
+        ["pm gc --scope locks", super::STALE_LOCK_PREVIEW]
+    );
+}

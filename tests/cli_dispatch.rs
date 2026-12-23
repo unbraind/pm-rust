@@ -13,6 +13,10 @@ use tempfile::TempDir;
 #[path = "support/published_cli.rs"]
 mod published_cli;
 
+#[cfg(any(target_os = "linux", windows))]
+#[path = "support/native_path.rs"]
+mod test_native_path;
+
 /// Builds a tracker fixture and returns its workspace directory.
 fn workspace() -> Result<TempDir, Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
@@ -4743,20 +4747,19 @@ fn revision_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dy
 }
 
 /// Success and both types of refusal must not synthesize lossy close commands either.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn close_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dyn std::error::Error>> {
-    use std::os::unix::ffi::OsStrExt as _;
     let parent = tempfile::tempdir()?;
     let fixture = workspace()?;
     seed_item(&fixture)?;
-    let raw = std::ffi::OsStr::from_bytes(b"selected-\xff");
-    fs::rename(fixture.keep(), parent.path().join(raw))?;
+    let raw = test_native_path::non_utf8_component();
+    fs::rename(fixture.keep(), parent.path().join(&raw))?;
     for (mode, exit) in [("strict", 2), ("warn", 0), ("warn", 4)] {
         let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
             .current_dir(parent.path())
             .arg("--pm-path")
-            .arg(raw)
+            .arg(&raw)
             .args([
                 "close",
                 "sample-cli",

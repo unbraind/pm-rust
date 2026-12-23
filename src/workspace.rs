@@ -167,6 +167,13 @@ impl Workspace {
         }
     }
 
+    /// Simulates snapshot recovery from a native source name independent of the test filesystem.
+    #[cfg(all(test, any(unix, windows)))]
+    pub(crate) fn with_test_query_root(mut self, query_root: PathBuf) -> Self {
+        self.session_query_identity = Some(query_root);
+        self
+    }
+
     /// Returns the canonical tracker root.
     #[must_use]
     pub fn pm_root(&self) -> &Path {

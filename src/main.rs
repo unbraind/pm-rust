@@ -58,6 +58,10 @@ fn write_session_page_to(
 #[path = "../tests/support/main_unit.rs"]
 mod tests;
 
+#[cfg(all(test, any(unix, windows)))]
+#[path = "../tests/support/native_path.rs"]
+mod test_native_path;
+
 /// Checks stdin with bounded admission and renders a compact receipt or typed refusal.
 fn run_adapter_check(
     reader: &mut dyn std::io::Read,
@@ -731,9 +735,7 @@ fn run_with_io(
                 },
             )?;
             let mut receipt = result.close_receipt.unwrap_or_default();
-            if cli.workspace.to_str().is_some() {
-                project_close_receipt_scope(&mut receipt, &raw_invocation());
-            }
+            project_close_receipt_scope(&mut receipt, &raw_invocation(), &cli.workspace);
             if fields.release_assignment {
                 let release = release_after_close(
                     &workspace,
@@ -861,7 +863,10 @@ fn write_search_to(
 }
 
 /// Projects successful closure guidance through the actual invocation scope.
-fn project_close_receipt_scope(receipt: &mut serde_json::Value, raw: &[String]) {
+fn project_close_receipt_scope(receipt: &mut serde_json::Value, raw: &[String], workspace: &Path) {
+    if workspace.to_str().is_none() {
+        return;
+    }
     let scope = invocation_scope(raw);
     if let Some(values) = receipt["follow_up"]["suggested_command_args"].as_array() {
         let mut args = values
@@ -1476,6 +1481,8 @@ fn run_cli() -> ExitCode {
                     identity_source,
                     &error.to_string(),
                     &args,
+                    &raw,
+                    &tracker_scope,
                 );
                 return ExitCode::from(2);
             }
@@ -1943,6 +1950,8 @@ fn write_identity_refusal(
     source: &str,
     detail: &str,
     args: &[String],
+    raw: &[String],
+    scope: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut safe_args = args.to_vec();
     let supplied = Invocation::parse(args)
@@ -1980,23 +1989,21 @@ fn write_identity_refusal(
         args.first().map_or("command", String::as_str)
     };
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":2});
-    let raw = raw_invocation();
-    let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)), &raw);
     let mut scoped = payload.clone();
-    if recovery_omission(Some(&scope)).is_none() {
-        preserve_refusal_scope(&mut scoped, &raw);
+    if recovery_omission(Some(scope)).is_none() {
+        preserve_refusal_scope(&mut scoped, raw);
     } else {
         remove_unscoped_recovery(&mut scoped);
     }
     let orientation = current_orientation_refusal(&payload);
-    let mut payload = complete_scoped_refusal(&payload, &raw, Some(&scope));
+    let mut payload = complete_scoped_refusal(&payload, raw, Some(scope));
     let other_arguments_redacted =
         payload["recovery"]["normalized_args"] != scoped["recovery"]["normalized_args"];
     let mut steps = payload["next_steps"]
         .as_array_mut()
         .map_or_else(Vec::new, std::mem::take);
     steps.retain(|step| step != refusal::RESTORE);
-    if refusal::invocation_carries_credentials(&raw) {
+    if refusal::invocation_carries_credentials(raw) {
         steps.insert(0, serde_json::json!(format!("URL credentials in this invocation were replaced with [redacted]. Those in {setting} caused this refusal, so do not restore them: give {setting} a value without URL credentials, and restore any other redacted credentials before replaying.")));
     } else if other_arguments_redacted {
         steps.insert(0, serde_json::json!(format!("Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted].")));
