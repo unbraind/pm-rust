@@ -73,3 +73,42 @@ test('Cargo target shards rebuild mapping and restore only shard hits at unchang
       assert.deepEqual(merged.data[0].files, combined.data[0].files, 'rebuilding all targets preserves exact per-file hits');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+// jq belongs to the coverage merge job, not to the prerequisites of crash-check.
+test('coverage gap report distinguishes split copies from never-executed code',
+  { skip: process.env.PM_TEST_COVERAGE_MERGE !== 'required' }, () => {
+  const filename = 'src/fixture.rs';
+  const condition = [2, 6, 2, 14];
+  const left = [3, 5, 3, 6];
+  const right = [5, 5, 5, 6];
+  const absent = [10, 5, 10, 6];
+  const region = (span: number[], count: number) => [...span, count, 0, 0, 0];
+  const branch = (span: number[], yes: number, no: number) => [...span, yes, no, 0, 0, 4];
+  const instance = (name: string, yes: number, no: number) => ({
+    name, filenames: [filename],
+    regions: [region([1, 1, 7, 2], 1), region(left, yes), region(right, no)],
+    branches: [branch(condition, yes, no)],
+  });
+  const input = {
+    data: [{
+      functions: [
+        instance('left_copy', 1, 0),
+        instance('right_copy', 0, 1),
+        { name: 'uncalled', filenames: [filename], regions: [region(absent, 0)], branches: [] },
+      ],
+      files: [{ filename, summary: { regions: { notcovered: 2 }, branches: { notcovered: 1 } }, branches: [] }],
+    }],
+  };
+  const report = () => JSON.parse(execFileSync('jq', ['-f', 'scripts/coverage-gaps.jq'], {
+    input: JSON.stringify(input), encoding: 'utf8',
+  }));
+  assert.deepEqual(report(), [{
+    file: filename, regions: [absent], branches: [],
+    incomplete_functions: [{
+      line: 1, column: 1, copies: 2,
+      best_copy: { name: 'left_copy', regions: [right], branches: [{ span: condition, side: 'no' }] },
+    }],
+  }]);
+  input.data[0].functions.push(instance('complete_copy', 1, 1));
+  assert.deepEqual(report(), [{ file: filename, regions: [absent], branches: [] }]);
+});

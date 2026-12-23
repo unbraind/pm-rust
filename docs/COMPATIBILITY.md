@@ -1,7 +1,7 @@
 # Compatibility contract
 
 The current `pm-rust` slice is a native read-and-mutate compatibility
-implementation for the published `pm` 2026.12.5 workspace format. Read flag boundaries and remaining
+implementation for the published `pm` 2026.12.20 workspace format. Read flag boundaries and remaining
 command gaps are enumerated in [the parity matrix](CLI_PARITY_2026_10_2.md).
 
 ## Supported
@@ -44,8 +44,8 @@ environment-detected harnesses and the bounded Codex/Claude local probes
 described in [the search and collections contract](NATIVE_SEARCH_COLLECTIONS.md).
 Close requires a non-empty closing
 summary because the published default governance policy does. Update accepts
-only whole-field replacements of title, description, status, priority, tags,
-and body. Adding a command
+whole-field replacements of title, description, status, priority, tags, body,
+resolution, expected result and actual result. Adding a command
 before its safety and differential fixtures exist is treated as a compatibility
 failure, not progress.
 
@@ -76,7 +76,7 @@ TOON v4.1 distinguishes the encoder's numeric-like grammar from numeric decoding
 `05` remains a quoted string even though the decoder also accepts it unquoted
 as a string; `0.` is unquoted and stays a string. The previous decoder probe
 depended on 0.5's lenient number parsing and is unsuitable for 0.6.1. Strict
-document decoding remains enforced. The live 2026.12.5 oracle compares complete
+document decoding remains enforced. The live 2026.12.20 oracle compares complete
 item and history bytes for scalar fields, tag arrays and tabular comment cells;
 the original golden list envelopes and mutation fixtures remain unchanged.
 See [the upgrade and candidate assessment](TOON_UPGRADE_2026_10_9.md).
@@ -84,10 +84,65 @@ See [the upgrade and candidate assessment](TOON_UPGRADE_2026_10_9.md).
 ## Published CLI oracle
 
 The differential, benchmark, and crash harnesses use the exact published
-`@unbrained/pm-cli@2026.12.5` package. The bounded Linux comparison covers
+`@unbrained/pm-cli@2026.12.20` package. The bounded Linux comparison covers
 claim evidence and release after close, scoped refusal guidance, workflow
 progress and static extension health, and list continuation replay. The
 historical matrix and platform reports above retain their original dates.
+
+Resumed list, context and keyword search pages retain `has_more` alongside
+the continuation contract. The flag is true when the producer reports more
+rows or intent compaction supplies a new cursor. A final page reports
+`has_more: false`, even when the producer omits `next_cursor`.
+
+When `--output-limit` cuts a list or search page, an existing producer
+cursor moves to the last row delivered. If the cursor cannot be moved,
+`applied_bound.recovery` gives the CLI, SDK and MCP limit needed to recover
+the selected rows. On an `--output-cursor` replay this limit covers only
+the remaining rows. The recovery fields count toward the output budget.
+Bounded triage omits this hint because changing the limit can change the
+selection. Explicit `--output-budget unbounded` allows the hint.
+
+A close that clears a claim held by another principal reports
+`claim_released:<id>:<assignee>` and `released_claim` with the previous
+assignee and principal, including when `--force` is set. Strict ownership
+still refuses that close unless `--force` is present. An already-terminal
+close refusal binds its evidence update with `--expect-hash` of the revision
+it observed. The retry preserves supplied values for missing fields and
+keeps values starting with a dash attached to their flag, as in
+`--actual-result=--literal`. Stored evidence stays intact. See the
+[2026.12.20 oracle refresh task](../.agents/pm/tasks/pm-rust-oracle-1220.toon).
+
+Native `update` and `Workspace::update_with_options` accept a revision guard
+for the item being updated. Pass its `item_hash` as `--expect-hash` or
+`UpdateOptions::expect_hash`. The locked writer checks the document before
+replaying any journal and again against the update's before-image. A stale
+guard returns `item_revision_conflict` (exit 4). The single-item interface
+also accepts `<id>=<item_hash>` for that same item.
+
+The printed `pm get` commands require the published pm CLI. Use
+`pm get <id> --fields item_hash --json` in the same tracker. Native
+`pm-rust get` accepts neither flag and cannot yet return `item_hash`.
+The [native revision read](../.agents/pm/tasks/pm-rust-native-get-item-hash.toon)
+is tracked separately.
+
+An initially stale guard leaves pending journals alone. If recovery completes
+an earlier write and advances the revision, the second check reports that
+write and declines the requested update. Update receipts count each changed
+field once, including a replacement of multiple tags, and exclude the
+automatic `updated_at` change.
+
+Native refusals record the attempt in `recovery.attempted_command`. The
+readable diagnostic keeps line breaks and cleans other control characters for
+terminal display. The exact values are in `recovery.normalized_args`.
+Recovery advice is shown as a shell command only when it can be reproduced
+exactly. Otherwise, use `recovery.suggested_retry_args` in JSON when available
+or follow the manual steps for the same tracker. An explicit UTF-8 tracker
+alias remains usable. Recovery omits any record or command that needs a path
+that cannot be encoded as UTF-8. Give the affected directory a UTF-8 name to
+get the omitted commands. If a refusal reports that a step already completed,
+continue with the failed step only.
+Redaction drops a retry and its arguments together if it changes either one.
+Masking only a stored note leaves clean repair choices available.
 
 Native context accepts multiple section choices as repeated `--section` flags.
 The published CLI also accepts several space-separated choices under a single

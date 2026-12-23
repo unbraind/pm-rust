@@ -1061,14 +1061,16 @@ fn context_static_extension_contract() -> TestResult {
         &args,
     );
     manifest["priority"] = json!(2);
-    manifest["pm_min_version"] = json!("2026.8.1");
     manifest["capabilities"] = json!(["commands", "schema"]);
-    fs::write(path.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
-    compare(
-        &oracle(&driver, root.path(), &args)?,
-        &native(root.path(), &args)?,
-        &args,
-    );
+    for minimum in ["2026.12.6", pm_rust::COMPATIBLE_PM_VERSION, "2026.8.1"] {
+        manifest["pm_min_version"] = json!(minimum);
+        fs::write(path.join("manifest.json"), serde_json::to_vec(&manifest)?)?;
+        compare(
+            &oracle(&driver, root.path(), &args)?,
+            &native(root.path(), &args)?,
+            &args,
+        );
+    }
     // A project copy shadows global; a matching offline observation applies
     // only to its own installed revision and never triggers a network check.
     let project = root.path().join(".agents/pm");
@@ -3588,12 +3590,33 @@ fn context_control_whitespace_matches_current_oracle() -> TestResult {
         ("--activity-limit", "\u{feff}1", 0),
         ("--activity-limit", "\u{0085}1", 2),
         ("--section", "\u{0085}activity", 2),
+        ("--activity-limit", "one\ttwo\r\nthree\nfour", 2),
     ] {
         for encoding in [&[][..], &["--json"]] {
             let mut args = vec!["context", flag, value];
             args.extend(encoding);
             let expected = oracle(&driver, root.path(), &args)?;
             assert_eq!(expected.status.code(), Some(code));
+            compare(&expected, &native(root.path(), &args)?, &args);
+        }
+    }
+    // Windows file names cannot hold these characters.
+    if cfg!(unix) {
+        let tracker = "tracker\twith\r\ncharacters";
+        assert!(
+            oracle(
+                &driver,
+                root.path(),
+                &["--pm-path", tracker, "init", "sample-", "--defaults"]
+            )?
+            .status
+            .success()
+        );
+        for encoding in [&[][..], &["--json"]] {
+            let mut args = vec!["--pm-path", tracker, "context", "--activity-limit", "x"];
+            args.extend(encoding);
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert_eq!(expected.status.code(), Some(2));
             compare(&expected, &native(root.path(), &args)?, &args);
         }
     }

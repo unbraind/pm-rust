@@ -310,29 +310,7 @@ fn finalize(
     if let Some(fingerprint) = continuation.filter(|_| {
         result.get("budget_exceeded").is_none() && result.get("output_budget_exceeded").is_none()
     }) {
-        let mut map = result.as_object().cloned().unwrap_or_default();
-        for key in [
-            "applied_limit",
-            "completeness",
-            "context_intent",
-            "count",
-            "filters",
-            "has_more",
-            "now",
-            "omission_receipt",
-            "projection",
-            "row_contract",
-            "sorting",
-            "total",
-            "truncated",
-        ] {
-            map.shift_remove(key);
-        }
-        map.insert(
-            "continuation_contract".to_owned(),
-            json!({"fingerprint":fingerprint,"metadata":"reference","restore_with":"omit --after"}),
-        );
-        result.value = Value::Object(map);
+        crate::pagination::project_continuation(&mut result.value, fingerprint);
     }
     read_output::apply_bound(result, requested, "list", binding)
 }

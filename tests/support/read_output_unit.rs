@@ -332,6 +332,7 @@ fn amount_limit_rebases_only_advertised_producer_boundaries()
         assert_eq!(cursor["snapshot"], "snap");
         assert_eq!(result["count"], 2);
         assert_eq!(result["applied_limit"], 5);
+        assert!(result["applied_bound"].get("recovery").is_none());
         assert_eq!(result["read_output"]["within_budget"], true);
         assert_eq!(result["read_output"]["rows_compacted"], false);
         assert!(result.get("output_budget_truncation").is_none());
@@ -339,7 +340,68 @@ fn amount_limit_rebases_only_advertised_producer_boundaries()
         assert!(terminal["next_cursor"].is_null());
         assert_eq!(terminal["has_more"], true);
         assert_eq!(terminal["truncated"], true);
+        assert_eq!(terminal["applied_bound"]["restore_with"], "recovery");
+        assert_eq!(
+            terminal["applied_bound"]["recovery"],
+            json!({
+                "cli":"--output-limit 5", "sdk":{"outputLimit":5}, "mcp":{"outputLimit":5}
+            })
+        );
     }
+    Ok(())
+}
+
+/// A reissue covers the selected suffix, without skipping rows behind an unusable cursor.
+#[test]
+fn output_limit_recovery_uses_the_uncapped_suffix() -> Result<(), Box<dyn std::error::Error>> {
+    for command in ["list", "search"] {
+        let mut source = envelope(5, 0);
+        let cursor = crate::pagination::encode(&json!({
+            "v":1, "c":command, "p":"items", "o":1, "n":5,
+            "f":crate::pagination::collection(&source["items"])
+        }));
+        let mut options = ListOptions {
+            output_cursor: Some(cursor),
+            output_limit: Some("2".to_owned()),
+            ..Default::default()
+        };
+        source["next_cursor"] = json!(crate::pagination::encode(
+            &json!({"version":1,"fingerprint":"fp","after_id":"other","after_index":4})
+        ));
+        let page = super::apply_command(source.clone().into(), &options, command)?;
+        assert_eq!(page["items"][0]["id"], "demo-0001");
+        assert_eq!(page["applied_bound"]["recovery"]["cli"], "--output-limit 4");
+        assert_eq!(
+            page.get("next_cursor"),
+            (command == "list").then_some(&Value::Null)
+        );
+        options.output_limit =
+            Some(page["applied_bound"]["recovery"]["sdk"]["outputLimit"].to_string());
+        let restored = super::apply_command(source.clone().into(), &options, command)?;
+        assert_eq!(
+            restored["items"].as_array().ok_or("restored rows")?,
+            &source["items"].as_array().ok_or("source")?[1..]
+        );
+        assert!(restored.get("applied_bound").is_none());
+    }
+    let options = ListOptions {
+        output_limit: Some("2".to_owned()),
+        ..Default::default()
+    };
+    let single = super::apply_command(
+        json!({"id":"gate"}).into(),
+        &ListOptions {
+            full: true,
+            ..options.clone()
+        },
+        "assurance",
+    )?;
+    assert!(single.get("items").is_none());
+    let other = super::apply_command(envelope(5, 0).into(), &options, "assurance")?;
+    assert_eq!(
+        other["applied_bound"],
+        json!({"kind":"output_limit","source":"explicit","value":2})
+    );
     Ok(())
 }
 

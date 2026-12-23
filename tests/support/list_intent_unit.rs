@@ -96,6 +96,26 @@ fn both_receipts_stabilize_after_projection_changes() {
     );
 }
 
+/// Compact continuations keep the producer flag and acknowledge a cursor created by compaction.
+#[test]
+fn continuation_reports_remaining_rows() -> Result<(), Box<dyn std::error::Error>> {
+    for (flag, cursor, more) in [
+        (false, None, false),
+        (true, None, true),
+        (false, Some("rebased"), true),
+    ] {
+        let page = super::finalize(
+            json!({"items":[],"has_more":flag,"next_cursor":cursor}).into(),
+            &ListOptions::default(),
+            Some("fp"),
+            None,
+        )?;
+        assert_eq!(page["has_more"], more);
+        assert_eq!(page["next_cursor"], json!(cursor));
+    }
+    Ok(())
+}
+
 /// Compaction on a final page rebases the preceding cursor and preserves counts.
 #[test]
 fn final_page_budget_rebases_from_the_source_index() {
@@ -211,6 +231,27 @@ fn legacy_list_intent_feasibility_preserves_published_projection() {
         // proof-behavior
         assert!(feasible > 0 && infeasible > 0);
     }
+}
+
+/// Increasing the amount alone cannot restore rows selected by a bounded intent.
+#[test]
+fn output_limit_recovery_respects_intent_selection() -> Result<(), Box<dyn std::error::Error>> {
+    for budget in [None, Some("10000"), Some("unbounded")] {
+        let options = ListOptions {
+            intent: Some("triage".to_owned()),
+            output_limit: Some("1".to_owned()),
+            output_budget: budget.map(str::to_owned),
+            ..Default::default()
+        };
+        let source = json!({"items":[{"id":"a"},{"id":"b"}],"count":2,"total":2,"has_more":false,"next_cursor":null});
+        let page = super::deliver(source.into(), &options, &options, Some(10000), None)?;
+        assert_eq!(page["applied_bound"]["value"], 1);
+        assert_eq!(
+            page["applied_bound"].get("recovery").is_some(),
+            budget == Some("unbounded")
+        );
+    }
+    Ok(())
 }
 
 /// Final dimensional clipping cannot turn an infeasible full declaration into a feasible one.

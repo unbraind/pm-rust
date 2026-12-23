@@ -1285,7 +1285,11 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
     let item = workspace.pm_root().join("tasks/sample-one.toon");
     let history = workspace.pm_root().join("history/sample-one.jsonl");
     let before = (std::fs::read(&item)?, std::fs::read(&history)?);
-    for (key, path, append_stable) in [("docs", "guide.md", false), ("files", "source.rs", true)] {
+    for (key, path, append_stable, message) in [
+        ("docs", "guide.md", false, "Link rationale"),
+        ("files", "source.rs", true, "Link rationale"),
+        ("files", "source.rs", false, "Link rationale\nSecond line"),
+    ] {
         let options = CollectionOptions {
             author: "fixture".to_owned(),
             add: ["first", "second", "third"]
@@ -1296,7 +1300,7 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
             force: true,
             append_stable,
             full_history: true,
-            message: Some("Link rationale".to_owned()),
+            message: Some(message.to_owned()),
             ..CollectionOptions::default()
         };
         let Err(PmRustError::CommandRefusal { context, .. }) =
@@ -1336,7 +1340,7 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
         expected.extend([
             "--full-history",
             "--message",
-            "Link rationale",
+            message,
             "--author",
             "fixture",
         ]);
@@ -1358,6 +1362,14 @@ fn sdk_note_conflict_retry_preserves_the_request() -> TestResult {
             workspace.artifact_project_root()
         );
         assert_eq!(json!(&native_retry[6..]), json!(&expected[2..]));
+        if message.contains('\n') {
+            assert!(context["recovery"].get("suggested_retry").is_none());
+            assert!(
+                context["next_steps"][0]
+                    .as_str()
+                    .is_some_and(|step| { step.contains("--note-conflict append or replace") })
+            );
+        }
 
         let Err(PmRustError::CommandRefusal { context, .. }) =
             workspace.collection_for_cli("sample-one", key, &options, directory.path())
@@ -2009,7 +2021,7 @@ fn sdk_note_conflict_checks_non_utf8_retry_paths_in_memory() -> TestResult {
             assert_eq!(
                 context["next_steps"],
                 json!([
-                    "Run the repair from the original directory with the same tracker selected. The tracker or invocation path cannot be encoded as UTF-8 retry arguments."
+                    "Repeat files on the same tracker from the original directory with the original --add inputs and choose --note-conflict append or replace. The tracker or invocation path cannot be encoded as UTF-8 retry arguments."
                 ])
             );
         }
@@ -2238,6 +2250,46 @@ fn project_alias_removal_preserves_internal_directory_symlinks() -> TestResult {
         assert_eq!(receipt["mutation_receipt"]["removed_count"], 1);
         assert_eq!(receipt["files"][0]["path"], expected);
         assert_eq!(receipt["count"], 1);
+    }
+    Ok(())
+}
+
+/// Credentials in the stored note must not suppress either clean repair choice.
+#[test]
+fn clean_note_retry_survives_stored_note_redaction() -> TestResult {
+    let (directory, workspace) = tracker()?;
+    let root = directory.path();
+    let mut options = CollectionOptions {
+        author: "fixture".into(),
+        add: vec!["path=source.rs,note=https://stored:synthetic-marker@example.invalid".into()],
+        ..Default::default()
+    };
+    workspace.collection("sample-one", "files", &options, root)?;
+    options.add = vec!["path=source.rs,note=incoming".into()];
+    for result in [
+        workspace.collection("sample-one", "files", &options, root),
+        workspace.collection_for_cli("sample-one", "files", &options, root),
+    ] {
+        let Err(PmRustError::CommandRefusal {
+            detail, context, ..
+        }) = result
+        else {
+            return Err("expected a note conflict".into());
+        };
+        assert!(!detail.contains("synthetic-marker"));
+        assert!(!context.to_string().contains("synthetic-marker"));
+        let commands = note_repair_commands(&context)?;
+        assert_eq!(
+            context["recovery"]["suggested_retry_args"],
+            json!(commands[0][1..])
+        );
+        assert_eq!(
+            context["recovery"]["suggested_retry"],
+            context["next_steps"][0]
+        );
+        for args in commands {
+            assert!(args.contains(&options.add[0]));
+        }
     }
     Ok(())
 }

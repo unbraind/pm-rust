@@ -598,10 +598,6 @@ fn close_dispatch_closes_once_and_refuses_repeats() -> Result<(), Box<dyn std::e
 )]
 fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    use rustix::fs::Mode;
-    use std::io::Write as _;
-    use std::process::Stdio;
-
     let caller = workspace()?;
     let selected = workspace()?;
     seed_item(&caller)?;
@@ -610,14 +606,8 @@ fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
     let scope = root.to_str().ok_or("selected tracker path")?;
     let item = root.join("tasks/sample-cli.toon");
     let history = root.join("history/sample-cli.jsonl");
-    let resumed = serde_json::json!({
-        "version":1, "id":"sample-cli", "item_type":"Task",
-        "item_bytes":fs::read_to_string(&item)?, "history_bytes":fs::read_to_string(&history)?,
-    });
-    // Close reads this already-committed create journal under the item lock.
-    let journal = root.join("runtime/transactions/create-sample-cli.json");
-    rustix::fs::mkfifoat(rustix::fs::CWD, &journal, Mode::RUSR | Mode::WUSR)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
         .current_dir(caller.path())
         .env("PM_LOCK_WAIT_MS", "0")
         .args([
@@ -629,36 +619,8 @@ fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
             "--author=cli-agent",
             "--release-assignment",
             "--json",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let interposed = (|| -> Result<fs::File, Box<dyn std::error::Error>> {
-        let mut journal_writer = wait_for_fifo_reader(&mut child, &journal)?;
-        // Pause release when its resolved identity reads session attribution,
-        // after close has published and dropped its gate.
-        let session = root.join("runtime/session.json");
-        rustix::fs::mkfifoat(rustix::fs::CWD, &session, Mode::RUSR | Mode::WUSR)?;
-        journal_writer.write_all(resumed.to_string().as_bytes())?;
-        drop(journal_writer);
-        let mut attribution = wait_for_fifo_reader(&mut child, &session)?;
-        if !fs::read_to_string(&item)?.contains("status: closed") {
-            return Err("release reached session attribution before close committed".into());
-        }
-        let gate = fs::File::options()
-            .read(true)
-            .write(true)
-            .open(root.join("locks/sample-cli.lock.gate-lease"))?;
-        gate.try_lock()?;
-        attribution.write_all(b"{}")?;
-        Ok(gate)
-    })();
-    if interposed.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    let _gate = interposed?;
-    let output = wait_for_child_output(child, "close with contended release")?;
+        ]);
+    let output = interpose_close_release(&mut command, &root, false)?;
     assert_eq!(
         output.status.code(),
         Some(4),
@@ -726,6 +688,65 @@ fn close_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
         }
     }
     Ok(())
+}
+
+/// Pauses close at recovery, then interposes a lock after close commits.
+#[cfg(target_os = "linux")]
+fn interpose_close_release(
+    command: &mut Command,
+    root: &std::path::Path,
+    stale: bool,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    use rustix::fs::Mode;
+    use std::{io::Write as _, process::Stdio};
+    let item = root.join("tasks/sample-cli.toon");
+    let history = root.join("history/sample-cli.jsonl");
+    let resumed = serde_json::json!({
+        "version":1, "id":"sample-cli", "item_type":"Task",
+        "item_bytes":fs::read_to_string(&item)?, "history_bytes":fs::read_to_string(&history)?,
+    });
+    // Close reads this already-committed create journal under the item lock.
+    let journal = root.join("runtime/transactions/create-sample-cli.json");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &journal, Mode::RUSR | Mode::WUSR)?;
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let interposed = (|| -> Result<Option<fs::File>, Box<dyn std::error::Error>> {
+        let mut journal_writer = wait_for_fifo_reader(&mut child, &journal)?;
+        // Pause release when its resolved identity reads session attribution,
+        // after close has published and dropped its gate.
+        let session = root.join("runtime/session.json");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &session, Mode::RUSR | Mode::WUSR)?;
+        journal_writer.write_all(resumed.to_string().as_bytes())?;
+        drop(journal_writer);
+        let mut attribution = wait_for_fifo_reader(&mut child, &session)?;
+        if !fs::read_to_string(&item)?.contains("status: closed") {
+            return Err("release reached session attribution before close committed".into());
+        }
+        let gate = if stale {
+            fs::write(
+                root.join("locks/sample-cli.lock"),
+                r#"{"created_at":"2000-01-01T00:00:00Z","ttl_seconds":1,"id":"sample-cli","pid":0,"owner":"fixture"}"#,
+            )?;
+            None
+        } else {
+            let gate = fs::File::options()
+                .read(true)
+                .write(true)
+                .open(root.join("locks/sample-cli.lock.gate-lease"))?;
+            gate.try_lock()?;
+            Some(gate)
+        };
+        attribution.write_all(b"{}")?;
+        Ok(gate)
+    })();
+    if interposed.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _gate = interposed?;
+    wait_for_child_output(child, "close with contended release")
 }
 
 /// Bounded writer acquisition for a known child filesystem read.
@@ -848,10 +869,6 @@ fn assert_partial_inspection_scope(
 #[test]
 fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    use rustix::fs::{CWD, Mode, mkfifoat};
-    use std::io::Write as _;
-    use std::process::Stdio;
-
     let caller = workspace()?;
     let tracker = workspace()?;
     seed_item(&tracker)?;
@@ -861,13 +878,8 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
     )?;
     let root = tracker.path().join(".agents/pm");
     let scope = root.to_str().ok_or("selected tracker path")?;
-    let first = root.join("runtime/session.json");
-    let second = root.join("runtime/release-session.json");
-    fs::remove_file(&first)?;
-    for path in [&first, &second] {
-        mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR)?;
-    }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
         .current_dir(caller.path())
         .env("PM_LOCK_WAIT_MS", "0")
         .args([
@@ -879,30 +891,8 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
             "--force",
             "--author=cli-agent",
             "--json",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let interposed = (|| -> Result<fs::File, Box<dyn std::error::Error>> {
-        let mut before_update = wait_for_fifo_reader(&mut child, &first)?;
-        fs::rename(&second, &first)?;
-        before_update.write_all(b"{}")?;
-        drop(before_update);
-        let mut before_release = wait_for_fifo_reader(&mut child, &first)?;
-        let gate = fs::File::options()
-            .read(true)
-            .write(true)
-            .open(root.join("locks/sample-cli.lock.gate-lease"))?;
-        gate.try_lock()?;
-        before_release.write_all(b"{}")?;
-        Ok(gate)
-    })();
-    if interposed.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    let _gate = interposed?;
-    let output = wait_for_child_output(child, "pause with contended release")?;
+        ]);
+    let output = interpose_pause_release(&mut command, &root)?;
     assert_eq!(
         output.status.code(),
         Some(4),
@@ -925,14 +915,51 @@ fn pause_release_contention_reports_only_release_recovery() -> Result<(), Box<dy
     Ok(())
 }
 
+/// Holds the gate after a pause update commits and before its release.
+#[cfg(target_os = "linux")]
+fn interpose_pause_release(
+    command: &mut Command,
+    root: &std::path::Path,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{io::Write as _, process::Stdio};
+    let first = root.join("runtime/session.json");
+    let second = root.join("runtime/release-session.json");
+    fs::remove_file(&first)?;
+    for path in [&first, &second] {
+        mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR)?;
+    }
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let interposed = (|| -> Result<fs::File, Box<dyn std::error::Error>> {
+        let mut before_update = wait_for_fifo_reader(&mut child, &first)?;
+        fs::rename(&second, &first)?;
+        before_update.write_all(b"{}")?;
+        drop(before_update);
+        let mut before_release = wait_for_fifo_reader(&mut child, &first)?;
+        let gate = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(root.join("locks/sample-cli.lock.gate-lease"))?;
+        gate.try_lock()?;
+        before_release.write_all(b"{}")?;
+        Ok(gate)
+    })();
+    if interposed.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _gate = interposed?;
+    wait_for_child_output(child, "pause with contended release")
+}
+
 /// Interposes contention after the forced claim commits while the status step prepares.
 #[cfg(target_os = "linux")]
 #[test]
 fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    use rustix::fs::{CWD, Mode, mkfifoat};
-    use std::{io::Write as _, process::Stdio};
-
     let caller = workspace()?;
     let tracker = workspace()?;
     seed_item(&tracker)?;
@@ -942,6 +969,46 @@ fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn 
     )?;
     let root = tracker.path().join(".agents/pm");
     let scope = root.to_str().ok_or("selected tracker path")?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
+        .current_dir(caller.path())
+        .env("PM_LOCK_WAIT_MS", "0")
+        .args([
+            "--pm-path",
+            scope,
+            "start-task",
+            "sample-cli",
+            "--force",
+            "--author=cli-agent",
+            "--json",
+        ]);
+    let output = interpose_claim_status(&mut command, &root)?;
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(receipt["code"], "lock_conflict");
+    assert_eq!(receipt["recovery"]["completed_step"], "claim");
+    assert_partial_inspection_scope(&receipt, scope)?;
+    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
+    assert!(receipt["recovery"].get("suggested_retry").is_none());
+    let stored = fs::read_to_string(root.join("tasks/sample-cli.toon"))?;
+    assert!(stored.contains("status: open") && stored.contains("assignee: cli-agent"));
+    Ok(())
+}
+
+/// Interposes a gate after the forced claim and before its status update.
+#[cfg(target_os = "linux")]
+fn interpose_claim_status(
+    command: &mut Command,
+    root: &std::path::Path,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{io::Write as _, process::Stdio};
     let first = root.join("runtime/session.json");
     let second = root.join("runtime/start-session.json");
     fs::remove_file(&first)?;
@@ -954,18 +1021,7 @@ fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn 
         .write(true)
         .open(root.join("locks/session-state.lock.gate-lease"))?;
     session_gate.try_lock()?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
-        .current_dir(caller.path())
-        .env("PM_LOCK_WAIT_MS", "0")
-        .args([
-            "--pm-path",
-            scope,
-            "start-task",
-            "sample-cli",
-            "--force",
-            "--author=cli-agent",
-            "--json",
-        ])
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -988,23 +1044,7 @@ fn forced_start_contention_reports_only_status_recovery() -> Result<(), Box<dyn 
         let _ = child.wait();
     }
     let _item_gate = interposed?;
-    let output = wait_for_child_output(child, "start with contended status update")?;
-    assert_eq!(
-        output.status.code(),
-        Some(4),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.stdout.is_empty());
-    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
-    assert_eq!(receipt["code"], "lock_conflict");
-    assert_eq!(receipt["recovery"]["completed_step"], "claim");
-    assert_partial_inspection_scope(&receipt, scope)?;
-    assert!(receipt["recovery"].get("suggested_retry_args").is_none());
-    assert!(receipt["recovery"].get("suggested_retry").is_none());
-    let stored = fs::read_to_string(root.join("tasks/sample-cli.toon"))?;
-    assert!(stored.contains("status: open") && stored.contains("assignee: cli-agent"));
-    Ok(())
+    wait_for_child_output(child, "start with contended status update")
 }
 
 /// A future release timestamp refuses before close changes the item or its history.
@@ -1089,11 +1129,15 @@ fn non_utf8_workspace_argument_refuses_a_bad_cursor_without_panic()
     assert_eq!(payload["code"], "invalid_query_cursor");
     assert_eq!(payload["exit_code"], 2);
     assert_eq!(payload["refusal"]["exit_code"], 2);
-    let attempted = payload["recovery"]["attempted_command"]
-        .as_str()
-        .ok_or("missing attempted command")?;
-    assert!(attempted.contains("list"));
-    assert!(!attempted.contains("--workspace"));
+    assert!(payload["recovery"].get("attempted_command").is_none());
+    assert!(payload["recovery"].get("normalized_args").is_none());
+    assert_eq!(
+        payload["next_steps"][1],
+        "Repeat the original query without --after to obtain a fresh cursor."
+    );
+    assert!(payload["next_steps"][0].as_str().is_some_and(|step| {
+        step.contains("tracker path needed by this recovery cannot be encoded as UTF-8")
+    }));
     Ok(())
 }
 
@@ -3011,11 +3055,15 @@ fn note_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dyn st
         assert_eq!(output.status.code(), Some(4));
         let error: serde_json::Value = serde_json::from_slice(&output.stderr)?;
         assert_eq!(error["code"], "linked_artifact_note_conflict");
-        assert!(error.get("recovery").is_none(), "{error}");
+        assert!(
+            error["recovery"].get("attempted_command").is_none(),
+            "{error}"
+        );
+        assert!(error["recovery"].get("suggested_retry_args").is_none());
         assert!(
             error["next_steps"][0]
                 .as_str()
-                .is_some_and(|step| step.contains("UTF-8"))
+                .is_some_and(|step| step.contains("Give the affected directory a UTF-8 name"))
         );
         assert_eq!(
             error["next_steps"]
@@ -3752,7 +3800,10 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
                         !diagnostic.contains(['\x1b', '\x07', '\r']),
                         "{diagnostic:?}"
                     );
-                    assert!(diagnostic.contains(expected_text), "{diagnostic:?}");
+                    let (_, attempted) = diagnostic
+                        .split_once("  attempted_command: pm ")
+                        .ok_or("attempted command record")?;
+                    assert!(attempted.contains(expected_text), "{attempted:?}");
                 }
                 let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
                     .args(&prefix)
@@ -3772,6 +3823,34 @@ fn scoped_orientation_refusals_escape_rejected_controls() -> Result<(), Box<dyn 
             }
         }
     }
+    Ok(())
+}
+
+/// A history validation retry cannot be displayed through a control-bearing scope.
+#[cfg(unix)]
+#[test]
+fn scoped_history_validation_withholds_unrenderable_advice()
+-> Result<(), Box<dyn std::error::Error>> {
+    let parent = tempfile::tempdir()?;
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    let scope = "line\nbreak";
+    fs::rename(fixture.keep(), parent.path().join(scope))?;
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(parent.path())
+        .args([
+            "--pm-path",
+            scope,
+            "history",
+            "sample-cli",
+            "--strict-exit",
+            "--json",
+        ])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let payload: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert!(payload["recovery"].get("suggested_retry").is_none());
+    assert_eq!(payload["recovery"]["normalized_args"][1], scope);
     Ok(())
 }
 
@@ -3951,6 +4030,18 @@ fn search_recovery_skips_unusable_type_names() -> Result<(), Box<dyn std::error:
             );
         }
     }
+    let failure = pm_rust(
+        &workspace,
+        &[
+            "search",
+            "Dispatch\nfixture",
+            "--type=missing-type",
+            "--json",
+        ],
+    )?;
+    assert_eq!(failure.status.code(), Some(2));
+    let receipt: serde_json::Value = serde_json::from_slice(&failure.stderr)?;
+    assert_eq!(receipt["examples"][0], "pm search --help");
     Ok(())
 }
 
@@ -4229,6 +4320,1517 @@ fn list_shared_budget_preserves_the_cli_replay_prefix() -> Result<(), Box<dyn st
             );
             assert!(page.get("items").is_none());
         }
+    }
+    Ok(())
+}
+
+/// Cmd records the attempt with folded line endings and withholds such a command as advice.
+#[test]
+fn close_cmd_records_attempt_and_omits_lossy_retry() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    for terminal in [false, true] {
+        if terminal {
+            expect_ok(
+                &workspace,
+                &["close", "sample-cli", "First", "--author", "cli-agent"],
+            )?;
+        }
+        let evidence = "first\r\nsecond";
+        let args = [
+            "--pm-path",
+            ".agents/pm",
+            "close",
+            "sample-cli",
+            "Again",
+            "--resolution",
+            evidence,
+            "--validate-close",
+            "strict",
+            "--author",
+            "cli-agent",
+        ];
+        let run = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+            command
+                .current_dir(workspace.path())
+                .env("PM_COMMAND_SHELL", "cmd")
+                .args(args);
+            command
+        };
+        let output = run().arg("--json").output()?;
+        assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        let recovery = &payload["recovery"];
+        for argv in ["normalized_args", "suggested_retry_args"] {
+            assert!(
+                recovery[argv]
+                    .as_array()
+                    .ok_or("argv")?
+                    .iter()
+                    .any(|arg| arg == evidence)
+            );
+        }
+        assert!(
+            recovery["attempted_command"]
+                .as_str()
+                .ok_or("attempted command")?
+                .contains("first second")
+        );
+        assert!(recovery.get("suggested_retry").is_none());
+        let human = String::from_utf8(run().output()?.stderr)?;
+        assert!(
+            human
+                .lines()
+                .any(|line| line.contains("attempted_command:") && line.contains("first second"))
+        );
+        assert!(!human.contains("suggested_retry:") && !human.contains("Run: pm close"));
+    }
+    #[cfg(unix)]
+    {
+        let fixtures = tempfile::tempdir()?;
+        let selected = self::workspace()?;
+        seed_item(&selected)?;
+        set_legacy_holder(
+            &selected.path().join(".agents/pm/tasks/sample-cli.toon"),
+            "legacy-holder",
+        )?;
+        let scope = "line\nbreak";
+        fs::rename(selected.keep(), fixtures.path().join(scope))?;
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(fixtures.path())
+            .args([
+                "--pm-path",
+                scope,
+                "close",
+                "sample-cli",
+                "Done",
+                "--author=cli-agent",
+                "--json",
+            ])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert!(receipt["completion"].get("hint").is_none());
+        assert_eq!(
+            receipt["released_claim"]["previous_principal"],
+            "legacy-holder"
+        );
+        assert!(receipt["follow_up"].get("suggested_command").is_none());
+    }
+    Ok(())
+}
+
+/// Withhold any close command that would need display escapes, retaining exact JSON argv.
+#[test]
+fn close_human_escapes_controls_only_for_display() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    for terminal in [false, true] {
+        if terminal {
+            expect_ok(
+                &workspace,
+                &["close", "sample-cli", "First", "--author", "cli-agent"],
+            )?;
+        }
+        let evidence = "left\x1b[31m\x07\r\nmiddle\tend";
+        let args = [
+            "close",
+            "sample-cli",
+            "reason\x08!",
+            "--resolution",
+            evidence,
+            "--validate-close",
+            "strict",
+            "--author",
+            "cli-agent",
+        ];
+        let run = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+            command
+                .current_dir(workspace.path())
+                .env("PM_COMMAND_SHELL", "posix")
+                .args(args);
+            command
+        };
+        let output = run().output()?;
+        assert_eq!(output.status.code(), Some(if terminal { 4 } else { 2 }));
+        let text = String::from_utf8(output.stderr)?;
+        assert!(!text.chars().any(|ch| ch.is_control() && ch != '\n'));
+        assert!(
+            text.contains(concat!(r"left\x1b[31m\x07", "\nmiddle end")),
+            "{text}"
+        );
+        assert!(!text.contains("Run: pm close"));
+        assert!(text.contains("attempted_command:"));
+        assert!(!text.contains("suggested_retry:"));
+        assert!(text.contains("--json") && text.contains("recovery.suggested_retry_args"));
+        let payload: serde_json::Value =
+            serde_json::from_slice(&run().arg("--json").output()?.stderr)?;
+        assert!(
+            payload["recovery"]["attempted_command"]
+                .as_str()
+                .ok_or("attempted command")?
+                .contains(evidence)
+        );
+        assert!(payload["recovery"].get("suggested_retry").is_none());
+        for key in ["normalized_args", "suggested_retry_args"] {
+            assert!(
+                payload["recovery"][key]
+                    .as_array()
+                    .ok_or("argv")?
+                    .iter()
+                    .any(|arg| arg == evidence)
+            );
+        }
+    }
+    let open = self::workspace()?;
+    seed_item(&open)?;
+    let reason = "--decision\nfirst\rsecond\tthird\x07";
+    let output = pm_rust(
+        &open,
+        &[
+            "close",
+            "sample-cli",
+            "--author=cli-agent",
+            "--validate-close",
+            "strict",
+            "--",
+            reason,
+        ],
+    )?;
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8(output.stderr)?;
+    assert!(
+        text.contains(
+            r"provided_fields: --pm-path, --author, --validate-close, --, --decision\nfirst\rsecond\tthird\x07"
+        ),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// The published guard forms reach the CLI and stale conflicts retain usable history evidence.
+#[test]
+fn guarded_update_reports_validation_and_recorded_history() -> Result<(), Box<dyn std::error::Error>>
+{
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    let history = workspace.path().join(".agents/pm/history/sample-cli.jsonl");
+    let stored = fs::read_to_string(&history)?;
+    let first: serde_json::Value =
+        serde_json::from_str(stored.lines().next().ok_or("create record")?)?;
+    let hash = first["after_hash"].as_str().ok_or("created revision")?;
+    let mismatched = format!("sample-other={hash}");
+    let missing_id = format!("={hash}");
+    let non_hex = "g".repeat(64);
+    let conflicting = format!("{hash},{}", "0".repeat(64));
+    let good = format!("cli={hash}");
+    for (guard, code) in [
+        ("", "expect_hash_invalid"),
+        (&missing_id, "expect_hash_invalid"),
+        (&mismatched, "expect_hash_invalid"),
+        ("too-short", "expect_hash_invalid"),
+        (&non_hex, "expect_hash_invalid"),
+        (&conflicting, "expected_revision_duplicate"),
+    ] {
+        let output = pm_rust(
+            &workspace,
+            &[
+                "update",
+                "sample-cli",
+                "--title",
+                "Rejected",
+                "--expect-hash",
+                guard,
+                "--author=cli-agent",
+                "--json",
+            ],
+        )?;
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(refusal["code"], code, "{guard:?}");
+        assert_eq!(refusal["refusal"]["surface"], "update");
+    }
+
+    let stale = || {
+        pm_rust(
+            &workspace,
+            &[
+                "update",
+                "sample-cli",
+                "--title",
+                "Rejected",
+                "--expect-hash",
+                hash,
+                "--author=cli-agent",
+                "--json",
+            ],
+        )
+    };
+    // A direct edit can advance the document without appending a history row.
+    // The creation record is then the last occurrence of the rejected hash.
+    let path = workspace.path().join(".agents/pm/tasks/sample-cli.toon");
+    let original = fs::read_to_string(&path)?;
+    let mut document: serde_json::Value = toon_format::decode_default(&original)?;
+    document["title"] = serde_json::json!("External edit");
+    fs::write(&path, toon_format::encode_default(&document)?)?;
+    let output = stale()?;
+    assert_eq!(output.status.code(), Some(4));
+    let refused: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(refused["details"]["expected_revision_recorded"], true);
+    assert_eq!(refused["details"]["changes_since"], serde_json::json!([]));
+    fs::write(&path, original)?;
+
+    let accepted = pm_rust(
+        &workspace,
+        &[
+            "update",
+            "sample-cli",
+            "--title",
+            "New title",
+            "--body",
+            "New body",
+            "--expect-hash",
+            &good,
+            "--author=cli-agent",
+        ],
+    )?;
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert!(String::from_utf8(accepted.stdout)?.contains("changed_field_count:"));
+    add_invalid_recorded_patches(&history)?;
+    let conflict: serde_json::Value = serde_json::from_slice(&stale()?.stderr)?;
+    assert_eq!(conflict["details"]["expected_revision_recorded"], true);
+    let fields = conflict["details"]["changes_since"][0]["fields"]
+        .as_array()
+        .ok_or("change fields")?;
+    assert!(fields.iter().any(|field| field == "title"));
+    assert!(fields.iter().any(|field| field == "body"));
+    assert!(fields.iter().all(|field| field != "invalid-pointer"));
+
+    fs::write(&history, "{malformed}\n")?;
+    let output = stale()?;
+    assert_eq!(output.status.code(), Some(4));
+    let conflict: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert!(conflict.get("details").is_none());
+    Ok(())
+}
+
+/// Simulates importing a history stream with incomplete or invalid patches.
+fn add_invalid_recorded_patches(
+    history: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let updated = fs::read_to_string(history)?;
+    let mut records: Vec<serde_json::Value> = updated
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    let changes = records.last_mut().ok_or("update record")?["patch"]
+        .as_array_mut()
+        .ok_or("recorded patch")?;
+    changes.push(serde_json::json!({"op":"replace","path":"invalid-pointer"}));
+    changes.push(serde_json::json!({"op":"replace"}));
+    let imported = records
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
+    fs::write(history, imported)?;
+    Ok(())
+}
+
+/// A guarded update of a missing item refuses before attempting journal recovery.
+#[test]
+fn guarded_update_reports_missing_item() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    let output = pm_rust(
+        &workspace,
+        &[
+            "update",
+            "sample-missing",
+            "--title",
+            "Rejected",
+            "--expect-hash",
+            &"0".repeat(64),
+            "--author=cli-agent",
+        ],
+    )?;
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8(output.stderr)?.contains("sample-missing"));
+    Ok(())
+}
+
+/// A closed receipt stream does not undo a successful guarded update.
+#[test]
+fn guarded_update_reports_closed_stdout_after_commit() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    let selected = pm_rust::Workspace::discover(workspace.path())?;
+    let history = fs::read_to_string(selected.pm_root().join("history/sample-cli.jsonl"))?;
+    let created: serde_json::Value =
+        serde_json::from_str(history.lines().next().ok_or("create record")?)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(workspace.path())
+        .args([
+            "update",
+            "sample-cli",
+            "--title",
+            "Durable change",
+            "--expect-hash",
+            created["after_hash"].as_str().ok_or("created revision")?,
+            "--author=cli-agent",
+        ])
+        .stdout(closed_stdout()?)
+        .output()?;
+    assert!(!output.status.success(), "{output:?}");
+    assert_eq!(selected.get("sample-cli")?.metadata.title, "Durable change");
+    Ok(())
+}
+
+/// A lossy tracker spelling can point to an entirely different item with the same id.
+#[cfg(target_os = "linux")]
+#[test]
+fn revision_conflict_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::ffi::OsStrExt as _;
+    let parent = tempfile::tempdir()?;
+    let raw = std::ffi::OsStr::from_bytes(b"selected-\xff");
+    for path in [raw, std::ffi::OsStr::new("selected-\u{fffd}")] {
+        let fixture = workspace()?;
+        seed_item(&fixture)?;
+        fs::rename(fixture.keep(), parent.path().join(path))?;
+    }
+    let alias = std::ffi::OsStr::from_bytes(b"alias-\xff");
+    std::os::unix::fs::symlink("selected-\u{fffd}", parent.path().join(alias))?;
+    for (scope, json) in [(raw, true), (raw, false), (alias, true)] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+        command
+            .current_dir(parent.path())
+            .arg("--pm-path")
+            .arg(scope)
+            .args([
+                "update",
+                "sample-cli",
+                "--title",
+                "Rejected",
+                "--author=cli-agent",
+                "--expect-hash",
+                &"0".repeat(64),
+            ]);
+        if json {
+            command.arg("--json");
+        }
+        let output = command.output()?;
+        assert_eq!(output.status.code(), Some(4));
+        let text = String::from_utf8(output.stderr)?;
+        assert!(!text.contains('\u{fffd}'), "{text}");
+        assert!(
+            text.contains("tracker path needed by this recovery cannot be encoded as UTF-8"),
+            "{text}"
+        );
+        assert!(text.contains("--fields item_hash"), "{text}");
+        assert!(!text.contains("pm get") && !text.contains("pm --pm-path"));
+        if json {
+            let receipt: serde_json::Value = serde_json::from_str(&text)?;
+            assert_eq!(receipt["code"], "item_revision_conflict");
+            assert!(receipt["current_revision"].is_string());
+            assert_eq!(receipt["recovery"]["provided_fields"][0], "--title");
+            assert!(receipt["recovery"].get("attempted_command").is_none());
+            assert!(receipt["recovery"].get("normalized_args").is_none());
+        }
+    }
+    Ok(())
+}
+
+/// Success and both types of refusal must not synthesize lossy close commands either.
+#[cfg(target_os = "linux")]
+#[test]
+fn close_with_non_utf8_scope_withholds_replay() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let parent = tempfile::tempdir()?;
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    let raw = std::ffi::OsStr::from_bytes(b"selected-\xff");
+    fs::rename(fixture.keep(), parent.path().join(raw))?;
+    for (mode, exit) in [("strict", 2), ("warn", 0), ("warn", 4)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(parent.path())
+            .arg("--pm-path")
+            .arg(raw)
+            .args([
+                "close",
+                "sample-cli",
+                "Reason",
+                "--author=cli-agent",
+                "--validate-close",
+                mode,
+                "--json",
+            ])
+            .output()?;
+        assert_eq!(output.status.code(), Some(exit));
+        let receipt: serde_json::Value = serde_json::from_slice(if exit == 0 {
+            &output.stdout
+        } else {
+            &output.stderr
+        })?;
+        assert!(!receipt.to_string().contains('\u{fffd}'), "{receipt}");
+        let outcome = if exit == 0 { "follow_up" } else { "recovery" };
+        assert_eq!(receipt[outcome]["missing"][0], "--resolution");
+        assert!(receipt["completion"].get("hint").is_none());
+        assert!(receipt["follow_up"].get("suggested_command_args").is_none());
+        assert!(receipt["recovery"].get("suggested_retry_args").is_none());
+    }
+    Ok(())
+}
+
+/// Only the incoming note is needed for either repair, even with a private stored note.
+#[test]
+fn clean_note_retry_replays_after_cli_redaction() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    expect_ok(
+        &workspace,
+        &[
+            "files",
+            "sample-cli",
+            "--add",
+            "path=source.rs,note=https://stored:synthetic-marker@example.invalid",
+            "--author=fixture",
+        ],
+    )?;
+    for incoming in ["first\nsecond", "public"] {
+        let output = pm_rust(
+            &workspace,
+            &[
+                "files",
+                "sample-cli",
+                "--add",
+                "source.rs",
+                "--note",
+                incoming,
+                "--author=fixture",
+                "--json",
+            ],
+        )?;
+        assert_eq!(output.status.code(), Some(4));
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert!(!receipt.to_string().contains("synthetic-marker"));
+        let args: Vec<String> =
+            serde_json::from_value(receipt["recovery"]["suggested_retry_args"].clone())?;
+        assert!(args.contains(&incoming.to_owned()));
+        let steps = receipt["next_steps"].as_array().ok_or("steps")?;
+        assert!(!steps.iter().any(|step| step == pm_rust::refusal::RESTORE));
+        if incoming.contains('\n') {
+            assert!(receipt["recovery"].get("suggested_retry").is_none());
+            assert!(
+                steps
+                    .iter()
+                    .all(|step| !step.as_str().unwrap_or_default().starts_with("pm "))
+            );
+        } else {
+            let commands: Vec<_> = steps
+                .iter()
+                .filter_map(|step| step.as_str().filter(|s| s.starts_with("pm ")))
+                .collect();
+            assert_eq!(commands.len(), 2);
+            assert_eq!(receipt["recovery"]["suggested_retry"], commands[0]);
+            assert!(commands[1].contains("--note-conflict replace"));
+            let replay = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+                .current_dir(workspace.path())
+                .args(&args)
+                .output()?;
+            assert!(
+                replay.status.success(),
+                "{}",
+                String::from_utf8_lossy(&replay.stderr)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Contention keeps exact controls in argv and withholds credential-bearing retries.
+#[test]
+fn update_lock_preserves_safe_recovery_for_controls_and_credentials()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    let gate = fs::File::options().read(true).write(true).open(
+        fixture
+            .path()
+            .join(".agents/pm/locks/sample-cli.lock.gate-lease"),
+    )?;
+    gate.try_lock()?;
+    for (title, exact) in [
+        ("line one\nline two", true),
+        ("https://fixture:synthetic-token@example.invalid", false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(fixture.path())
+            .env("PM_LOCK_WAIT_MS", "0")
+            .args([
+                "update",
+                "sample-cli",
+                "--title",
+                title,
+                "--author=cli-agent",
+                "--json",
+            ])
+            .output()?;
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(receipt["code"], "lock_conflict");
+        assert!(receipt["recovery"].get("suggested_retry").is_none());
+        assert_eq!(
+            receipt["recovery"]["suggested_retry_args"]
+                .as_array()
+                .is_some_and(|args| args.iter().any(|arg| arg == title)),
+            exact
+        );
+        assert!(receipt["next_steps"][0].is_string());
+    }
+    Ok(())
+}
+
+/// Retry examples must follow the same tracker and omission rules as the argument bundle.
+#[cfg(target_os = "linux")]
+#[test]
+fn update_lock_recovery_never_offers_a_different_tracker() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::ffi::OsStrExt as _;
+    let parent = tempfile::tempdir()?;
+    for bytes in [b"scope-\xff".as_slice(), b"scope-\n"] {
+        let path = std::ffi::OsStr::from_bytes(bytes);
+        let fixture = workspace()?;
+        seed_item(&fixture)?;
+        let selected = parent.path().join(path);
+        fs::rename(fixture.keep(), &selected)?;
+        let gate = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(selected.join(".agents/pm/locks/sample-cli.lock.gate-lease"))?;
+        gate.try_lock()?;
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(parent.path())
+            .env("PM_LOCK_WAIT_MS", "0")
+            .arg("--pm-path")
+            .arg(path)
+            .args([
+                "update",
+                "sample-cli",
+                "--title",
+                "Retry",
+                "--json",
+                "--author=cli-agent",
+            ])
+            .output()?;
+        assert_eq!(output.status.code(), Some(4));
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(receipt["code"], "lock_conflict");
+        assert!(!receipt.to_string().contains('\u{fffd}'));
+        assert!(receipt["examples"].as_array().is_none_or(Vec::is_empty));
+        assert!(receipt["recovery"].get("suggested_retry").is_none());
+        assert_eq!(
+            receipt["recovery"]["suggested_retry_args"][1].as_str(),
+            path.to_str()
+        );
+    }
+    Ok(())
+}
+
+/// Covers recovery advice across the CLI's actual tracker and output boundaries.
+#[test]
+fn withheld_recovery_keeps_usable_guidance() -> Result<(), Box<dyn std::error::Error>> {
+    use std::ffi::OsStr;
+
+    let probe = tempfile::tempdir()?;
+    let scopes = [
+        OsStr::new("ordinary"),
+        #[cfg(not(windows))]
+        OsStr::new("line\nbreak"),
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt as _;
+            OsStr::from_bytes(b"non-utf8-\xff")
+        },
+    ];
+
+    let mut failures = Vec::new();
+    for scope in scopes {
+        match fs::create_dir(probe.path().join(scope)) {
+            Ok(()) => {}
+            // macOS filesystems can reject names that cannot be represented as UTF-8.
+            // The refusal scope is also exercised in memory on Unix and Windows.
+            Err(_) if cfg!(target_os = "macos") && scope.to_str().is_none() => continue,
+            Err(error) => return Err(error.into()),
+        }
+        for case in WITHHELD_RECOVERY_CASES {
+            for json in [false, true] {
+                let modes = if scope.to_str().is_none() {
+                    &[None, Some(""), Some("nested")][..]
+                } else {
+                    &[None][..]
+                };
+                for &directory in modes {
+                    if let Err(error) = check_withheld_recovery(scope, case, json, directory) {
+                        failures.push(format!(
+                            "{} {scope:?} dir={directory:?} json={json}: {error}",
+                            case.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+/// Renaming recovers commands without changing relative operands or the target item.
+#[cfg(target_os = "linux")]
+#[test]
+fn scope_loss_recovery_resolves_same_tracker() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    fs::create_dir(fixture.path().join("nested"))?;
+    let run = |project: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .current_dir(project.join("nested"))
+            .env("PM_COMMAND_SHELL", "posix")
+            .args(args)
+            .args(["--author=cli-agent", "--json"])
+            .output()
+    };
+    let files = ["files", "sample-cli", "--add", "path=source.rs,note=second"];
+    let added = run(
+        fixture.path(),
+        &["files", "sample-cli", "--add", "path=source.rs,note=first"],
+    )?;
+    assert!(added.status.success(), "{added:?}");
+    let closed = run(
+        fixture.path(),
+        &["close", "sample-cli", "--validate-close", "off", "Done"],
+    )?;
+    assert!(closed.status.success(), "{closed:?}");
+    let parent = tempfile::tempdir()?;
+    let project = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
+    let renamed = parent.path().join("selected");
+    fs::rename(fixture.keep(), &project)?;
+
+    let attempts = [
+        (&files[..], "linked_artifact_note_conflict"),
+        (&["close", "sample-cli", "Again"][..], "command_failed"),
+    ];
+    let mut before = Vec::new();
+    for (args, code) in attempts {
+        let output = run(&project, args)?;
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let text = String::from_utf8(output.stderr)?;
+        let receipt: serde_json::Value = serde_json::from_str(&text)?;
+        assert_eq!(receipt["code"], code, "{text}");
+        before.push((receipt, text));
+    }
+    fs::rename(&project, &renamed)?;
+    for ((args, _), (refused, text)) in attempts.into_iter().zip(before) {
+        let output = run(&renamed, args)?;
+        assert_eq!(output.status.code(), Some(4), "{output:?}");
+        let recovered: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(recovered["code"], refused["code"]);
+        assert_eq!(
+            recovered["recovery"]["missing"],
+            refused["recovery"]["missing"]
+        );
+        assert!(
+            refused["recovery"].get("suggested_retry_args").is_none(),
+            "{text}"
+        );
+        assert!(
+            text.contains("Give the affected directory a UTF-8 name"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("project directory") && !text.contains("symlink"),
+            "{text}"
+        );
+        let argv = recovered["recovery"]["suggested_retry_args"]
+            .as_array()
+            .ok_or("retry argv after rename")?;
+        if args[0] == "files" {
+            assert!(argv.iter().any(|arg| arg == "path=source.rs,note=second"));
+            assert_eq!(
+                recovered["details"]["conflicts"][0]["path"],
+                "nested/source.rs"
+            );
+            assert_eq!(recovered["details"], refused["details"]);
+        } else {
+            assert!(argv.iter().any(|arg| arg == "--expect-hash"));
+        }
+    }
+    Ok(())
+}
+
+/// An exact explicit alias can still scope recovery to a non-UTF-8 tracker.
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_utf8_alias_preserves_recovery_scope() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    expect_ok(
+        &fixture,
+        &[
+            "files",
+            "sample-cli",
+            "--add",
+            "path=source.rs,note=first",
+            "--author=cli-agent",
+        ],
+    )?;
+    let parent = tempfile::tempdir()?;
+    let project = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
+    fs::rename(fixture.keep(), &project)?;
+    let files = ["files", "sample-cli", "--add", "path=source.rs,note=second"];
+    let alias = parent.path().join("tracker-alias");
+    std::os::unix::fs::symlink(&project, &alias)?;
+    let alias_path = alias.to_str().ok_or("UTF-8 alias")?;
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(parent.path())
+        .env("PM_COMMAND_SHELL", "posix")
+        .args(["--pm-path", alias_path])
+        .args(files)
+        .args(["--author=cli-agent", "--json"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let alias_refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(
+        alias_refusal["recovery"]["suggested_retry_args"][1], alias_path,
+        "{alias_refusal}"
+    );
+    assert!(!String::from_utf8(output.stderr)?.contains('\u{fffd}'));
+    let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+        .current_dir(parent.path())
+        .arg(format!("--pm-path={alias_path}"))
+        .args(["assurance", "show", "gate", "missing", "--json"])
+        .output()?;
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let text = String::from_utf8(output.stderr)?;
+    assert!(!text.contains('\u{fffd}'));
+    let assurance: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(assurance["recovery"]["normalized_args"][1], alias_path);
+    assert!(assurance["recovery"].get("next_best_command").is_none());
+    assert_eq!(
+        assurance["next_steps"][0],
+        pm_rust::refusal::SCOPE_LOSS_STEP
+    );
+    Ok(())
+}
+
+struct WithheldRecoveryCase {
+    name: &'static str,
+    code: &'static str,
+    exit: i32,
+    args: &'static [&'static str],
+    manual: &'static [&'static str],
+    has_retry: bool,
+}
+
+const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
+    WithheldRecoveryCase {
+        name: "revision conflict",
+        code: "item_revision_conflict",
+        exit: 4,
+        args: &[
+            "update",
+            "sample-cli",
+            "--title",
+            "Changed",
+            "--expect-hash",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        ],
+        manual: &["get", "--fields item_hash", "update", "--expect-hash"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "note conflict",
+        code: "linked_artifact_note_conflict",
+        exit: 4,
+        args: &["files", "sample-cli", "--add", "path=source.rs,note=second"],
+        manual: &["files", "--add", "--note-conflict"],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "close evidence",
+        code: "close_validation_missing_fields",
+        exit: 2,
+        args: &[
+            "close",
+            "sample-cli",
+            "--validate-close",
+            "strict",
+            "Reason",
+        ],
+        manual: &[
+            "close",
+            "--resolution",
+            "--expected-result",
+            "--actual-result",
+        ],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "delimited close evidence",
+        code: "close_validation_missing_fields",
+        exit: 2,
+        args: &[
+            "close",
+            "sample-cli",
+            "--validate-close",
+            "strict",
+            "--",
+            "--resolution",
+        ],
+        manual: &[
+            "close",
+            "--resolution",
+            "--expected-result",
+            "--actual-result",
+        ],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "repeat close",
+        code: "command_failed",
+        exit: 4,
+        args: &["close", "sample-cli", "Again"],
+        manual: &[
+            "update",
+            "--resolution",
+            "--expected-result",
+            "--actual-result",
+            "--expect-hash",
+        ],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "release after close",
+        code: "release_claim_ended_by_close",
+        exit: 4,
+        args: &["release", "sample-cli", "--pause", "--force"],
+        manual: &["claim", "--force"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "duplicate target",
+        code: "duplicate_target_missing",
+        exit: 2,
+        args: &["close", "sample-cli", "--duplicate-of", "sample-missing"],
+        manual: &["close", "--duplicate-of"],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "duplicate target already duplicate",
+        code: "duplicate_target_is_duplicate",
+        exit: 2,
+        args: &["close", "sample-cli", "--duplicate-of", "sample-duplicate"],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "lock conflict",
+        code: "lock_conflict",
+        exit: 4,
+        args: &["update", "sample-cli", "--title", "Retry"],
+        manual: &["update", "--title"],
+        has_retry: true,
+    },
+    WithheldRecoveryCase {
+        name: "token budget",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--token-budget",
+            "100",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "token budget with no verified retry",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--token-budget",
+            "100",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "invalid identity",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &[
+            "update",
+            "sample-cli",
+            "--title",
+            "Refused",
+            "--author=https://fixture:synthetic-token@example.invalid",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "assurance discovery",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &["assurance", "show", "gate", "sample-missing"],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "direction with terminal controls",
+        code: "invalid_argument_value",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--direction",
+            "out\x1bgoing\x07",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "rejected packet cursor",
+        code: "invalid_query_cursor",
+        exit: 2,
+        args: &[
+            "deps",
+            "sample-cli",
+            "--format",
+            "context",
+            "--cursor",
+            "invalid-cursor",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "rejected cursor",
+        code: "invalid_query_cursor",
+        exit: 2,
+        args: &["list", "--after", "invalid-cursor"],
+        manual: &[],
+        has_retry: false,
+    },
+    WithheldRecoveryCase {
+        name: "repeat close with full evidence",
+        code: "command_failed",
+        exit: 4,
+        args: &["close", "sample-cli", "Again"],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
+        name: "close committed before stale release lock",
+        code: "stale_lock_requires_override",
+        exit: 4,
+        args: &[
+            "close",
+            "sample-cli",
+            "Done",
+            "--validate-close",
+            "off",
+            "--release-assignment",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
+        name: "close committed before busy release lock",
+        code: "lock_conflict",
+        exit: 4,
+        args: &[
+            "close",
+            "sample-cli",
+            "Done",
+            "--validate-close",
+            "off",
+            "--release-assignment",
+        ],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
+        name: "pause updated before release lock",
+        code: "lock_conflict",
+        exit: 4,
+        args: &["release", "sample-cli", "--pause", "--force"],
+        manual: &[],
+        has_retry: false,
+    },
+    #[cfg(target_os = "linux")]
+    WithheldRecoveryCase {
+        name: "claim committed before status lock",
+        code: "lock_conflict",
+        exit: 4,
+        args: &["start-task", "sample-cli", "--force"],
+        manual: &[],
+        has_retry: false,
+    },
+];
+
+fn check_withheld_recovery(
+    scope: &std::ffi::OsStr,
+    case: &WithheldRecoveryCase,
+    json: bool,
+    directory: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let output = run_scoped_refusal(scope, case, json, directory)?;
+    let text = String::from_utf8(output.stderr)?;
+    if output.status.code() != Some(case.exit) || !output.stdout.is_empty() {
+        return Err(format!("unexpected status {}: {text}", output.status).into());
+    }
+    if text.contains("scope_bound_step_offsets") {
+        return Err(format!("internal producer field in {}: {text}", case.name).into());
+    }
+    let structured = json
+        || matches!(
+            case.name,
+            "lock conflict"
+                | "duplicate target"
+                | "duplicate target already duplicate"
+                | "close committed before stale release lock"
+                | "close committed before busy release lock"
+        );
+    let receipt: serde_json::Value = if structured {
+        serde_json::from_str(&text)?
+    } else {
+        if !text.starts_with("Error: ") {
+            return Err("expected readable refusal".into());
+        }
+        serde_json::Value::Null
+    };
+    if structured && receipt["code"] != case.code {
+        return Err(format!("wrong refusal code: {text}").into());
+    }
+
+    if scope == "ordinary"
+        || matches!(
+            case.name,
+            "repeat close with full evidence" | "assurance discovery"
+        ) && scope.to_str().is_some()
+    {
+        return Ok(());
+    }
+    let steps = if structured {
+        receipt["next_steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        text.split_once("Next steps:\n")
+            .map_or("", |(_, steps)| {
+                steps.split("\n\n").next().unwrap_or_default()
+            })
+            .to_owned()
+    };
+    if steps.is_empty() || text.contains('\u{fffd}') {
+        return Err(format!("missing usable next steps: {text}").into());
+    }
+    for field in [
+        "next_best_command",
+        "suggested_retry",
+        "suggested_retry_args",
+        "normalized_args",
+    ] {
+        let reference = format!("recovery.{field}");
+        let names_field = text
+            .match_indices(&reference)
+            .any(|(index, _)| !text[index + reference.len()..].starts_with('_'));
+        if names_field
+            && (structured && receipt["recovery"].get(field).is_none()
+                || !structured && matches!(field, "next_best_command" | "suggested_retry"))
+        {
+            return Err(format!("dangling {reference}: {text}").into());
+        }
+    }
+    if scope.to_str().is_none() {
+        check_unscoped_facts(case, &receipt, &steps, &text)?;
+        if json {
+            check_unscoped_producer_facts(case, &receipt, &text)?;
+        }
+        return Ok(());
+    }
+    if case.manual.is_empty() {
+        return Ok(());
+    }
+    if case.has_retry
+        && let Some(scope) = scope.to_str()
+    {
+        if structured {
+            let args = receipt["recovery"]["suggested_retry_args"]
+                .as_array()
+                .ok_or("missing retry argv")?;
+            if !args.iter().any(|arg| arg == scope) {
+                return Err(format!("retry lost tracker scope: {text}").into());
+            }
+        } else if !text.contains("recovery.suggested_retry_args") {
+            return Err(format!("missing exact argv guidance: {text}").into());
+        }
+    } else if !steps.lines().any(|step| {
+        step.contains("the same tracker") && case.manual.iter().all(|word| step.contains(word))
+    }) {
+        return Err(format!("missing manual repair: {text}").into());
+    }
+    Ok(())
+}
+
+/// Compares path-independent facts with the same producer on an ordinary path.
+fn check_unscoped_producer_facts(
+    case: &WithheldRecoveryCase,
+    receipt: &serde_json::Value,
+    text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ordinary = run_scoped_refusal(std::ffi::OsStr::new("ordinary"), case, true, None)?;
+    let baseline: serde_json::Value = serde_json::from_slice(&ordinary.stderr)?;
+    for field in ["required", "why", "claimed_by"] {
+        // The revision producer already omits its inline command for a raw path.
+        let expected = if field == "required" && case.code == "item_revision_conflict" {
+            serde_json::json!(
+                "Re-read sample-cli, decide again against the current revision, then retry with --expect-hash <item_hash>."
+            )
+        } else {
+            baseline[field].clone()
+        };
+        if receipt[field] != expected
+            && !(field == "required" && case.name == "assurance discovery")
+        {
+            return Err(format!("changed producer fact {field}: {text}").into());
+        }
+    }
+    for field in [
+        "missing",
+        "token_budget",
+        "completed_step",
+        "retry_after_ms",
+    ] {
+        if receipt["recovery"][field] != baseline["recovery"][field] {
+            return Err(format!("changed recovery fact {field}: {text}").into());
+        }
+    }
+    Ok(())
+}
+
+fn check_unscoped_facts(
+    case: &WithheldRecoveryCase,
+    receipt: &serde_json::Value,
+    steps: &str,
+    text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let recovery = &receipt["recovery"];
+    let scope_help = "The tracker path needed by this recovery cannot be encoded as UTF-8.";
+    if steps.contains("Add --dry-run to preview cleanup.") {
+        return Err(format!("detached cleanup preview: {text}").into());
+    }
+    if steps.matches(scope_help).count() != 1
+        || !steps.contains("Give the affected directory a UTF-8 name")
+        || steps.contains("without the tracker option")
+        || steps.contains("UTF-8 path or symlink")
+    {
+        return Err(format!("missing or duplicated scope recovery: {text}").into());
+    }
+    let keeps_evidence = match case.name {
+        "close evidence" | "delimited close evidence" => {
+            steps.contains(
+                "Use --validate-close warn only when governance permits an evidenced exception.",
+            ) && case.manual.iter().all(|word| text.contains(word))
+                && (receipt.is_null() || recovery["missing"].is_array())
+        }
+        "release after close" => {
+            steps.contains("Ask other-agent to release or hand off sample-cli.")
+                && text.contains("other-agent")
+        }
+        "token budget" if receipt.is_null() => {
+            text.contains("requested_token_budget: 100")
+                && text.contains("feasible_token_budget:")
+                && text.contains(
+                    "relationship_summary (Inspect bounded counts separately from context rows.)",
+                )
+        }
+        "token budget" => {
+            recovery["token_budget"]["requested_tokens"] == 100
+                && recovery["token_budget"]["feasible_tokens"].is_u64()
+                && recovery["fallback_candidates"][0]["source"] == "relationship_summary"
+                && recovery["fallback_candidates"][0]["reason"].is_string()
+                && recovery["fallback_candidates"][0].get("command").is_none()
+        }
+        "token budget with no verified retry" if receipt.is_null() => {
+            text.contains("requested_token_budget: 100")
+                && text.contains("feasible_token_budget: unavailable")
+        }
+        "token budget with no verified retry" => {
+            recovery["token_budget"]["requested_tokens"] == 100
+                && recovery["token_budget"]["feasible_tokens"].is_null()
+        }
+        "close committed before busy release lock"
+        | "close committed before stale release lock" => {
+            steps.contains("The close step already completed. Continue with the failed step only.")
+                && !steps.contains("Repeat close")
+        }
+        "invalid identity" => steps.contains("Rerun with --author set to a plain name."),
+        "rejected packet cursor" => {
+            steps
+                .matches("Repeat the original query without --cursor")
+                .count()
+                == 1
+                && !steps.contains("DepsOptions::cursor")
+        }
+        "assurance discovery" => {
+            text.contains("assurance list gate") && text.contains("output budget")
+        }
+        "rejected cursor" => {
+            steps.contains("Repeat the original query without --after to obtain a fresh cursor.")
+        }
+        "pause updated before release lock" => {
+            steps.contains("The update step already completed. Continue with the failed step only.")
+                && (receipt.is_null() || recovery["completed_step"] == "update")
+        }
+        "claim committed before status lock" => {
+            steps.contains("The claim step already completed. Continue with the failed step only.")
+                && steps.contains("Inspect the persisted state before retrying the failed step.")
+                && (receipt.is_null()
+                    || recovery["completed_step"] == "claim" && recovery["retry_after_ms"] == 250)
+        }
+        _ => text.contains("What is required:") || receipt["required"].is_string(),
+    };
+    if case.name == "direction with terminal controls"
+        && (text.contains(['\x1b', '\x07'])
+            || receipt.is_null() && (!text.contains(r"\x1b") || !text.contains(r"\x07")))
+    {
+        return Err(format!("unescaped orientation controls: {text:?}").into());
+    }
+    if !keeps_evidence
+        || unscoped_advice_contains_command(receipt, steps, text)
+        || recovery.get("normalized_args").is_some()
+        || recovery.get("suggested_command").is_some()
+        || text.contains("attempted_command:")
+        || text.contains("pm get sample-cli")
+        || recovery.get("suggested_retry").is_some()
+        || recovery.get("suggested_retry_args").is_some()
+        || recovery.get("next_best_command").is_some()
+        || recovery.get("attempted_command").is_some()
+    {
+        return Err(format!("lost producer facts or retained an unsafe command: {text}").into());
+    }
+    Ok(())
+}
+
+/// Recognizes commands in advice, independently of prose in required and why.
+fn unscoped_advice_contains_command(receipt: &serde_json::Value, steps: &str, text: &str) -> bool {
+    let examples = text.split_once("\nExamples:\n").map_or("", |(_, section)| {
+        section.split("\n\n").next().unwrap_or_default()
+    });
+    let advice = format!(
+        "{steps}\n{examples}\n{}\n{}",
+        receipt["examples"], receipt["recovery"]
+    );
+    [
+        "close", "claim", "release", "update", "get", "history", "list", "search", "files", "docs",
+        "deps", "gc", "--help",
+    ]
+    .iter()
+    .any(|verb| {
+        advice.contains(&format!("pm {verb}")) || advice.contains(&format!("pm-rust {verb}"))
+    })
+}
+
+fn run_scoped_refusal(
+    scope: &std::ffi::OsStr,
+    case: &WithheldRecoveryCase,
+    json: bool,
+    directory: Option<&str>,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    let parent = tempfile::tempdir()?;
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    prepare_recovery_fixture(&fixture, case.name, directory)?;
+    let selected = parent.path().join(scope);
+    fs::rename(fixture.keep(), &selected)?;
+    let _gate = if case.name == "lock conflict" {
+        let gate = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(selected.join(".agents/pm/locks/sample-cli.lock.gate-lease"))?;
+        gate.try_lock()?;
+        Some(gate)
+    } else {
+        None
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    command
+        .env("PM_COMMAND_SHELL", "posix")
+        .env("PM_LOCK_WAIT_MS", "0");
+    if let Some(directory) = directory {
+        let cwd = selected.join(directory);
+        fs::create_dir_all(&cwd)?;
+        command.current_dir(cwd);
+    } else {
+        command
+            .current_dir(parent.path())
+            .arg("--pm-path")
+            .arg(scope);
+    }
+    command.arg(case.args[0]);
+    if !matches!(case.args[0], "deps" | "list" | "assurance") && case.name != "invalid identity" {
+        command.arg("--author=cli-agent");
+    }
+    if json {
+        command.arg("--json");
+    }
+    command.args(&case.args[1..]);
+    #[cfg(target_os = "linux")]
+    {
+        let root = selected.join(".agents/pm");
+        match case.name {
+            "close committed before stale release lock" => {
+                return interpose_close_release(&mut command, &root, true);
+            }
+            "close committed before busy release lock" => {
+                return interpose_close_release(&mut command, &root, false);
+            }
+            "pause updated before release lock" => {
+                return interpose_pause_release(&mut command, &root);
+            }
+            "claim committed before status lock" => {
+                return interpose_claim_status(&mut command, &root);
+            }
+            _ => {}
+        }
+    }
+    Ok(command.output()?)
+}
+
+/// Installs the preconditions for the requested refusal in the selected fixture.
+fn prepare_recovery_fixture(
+    fixture: &TempDir,
+    case: &str,
+    directory: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match case {
+        "pause updated before release lock" => expect_ok(
+            fixture,
+            &["claim", "sample-cli", "--start", "--author=cli-agent"],
+        )?,
+        "duplicate target already duplicate" => {
+            for id in ["sample-canonical", "sample-duplicate"] {
+                expect_ok(
+                    fixture,
+                    &[
+                        "create",
+                        "--id",
+                        id,
+                        "--title",
+                        id,
+                        "--type",
+                        "Task",
+                        "--author=cli-agent",
+                    ],
+                )?;
+            }
+            expect_ok(
+                fixture,
+                &[
+                    "close",
+                    "sample-duplicate",
+                    "--duplicate-of",
+                    "sample-canonical",
+                    "--author=cli-agent",
+                ],
+            )?;
+        }
+        "note conflict" => expect_ok(
+            fixture,
+            &[
+                "files",
+                "sample-cli",
+                "--add",
+                if directory == Some("nested") {
+                    "path=nested/source.rs,note=first"
+                } else {
+                    "path=source.rs,note=first"
+                },
+                "--author=cli-agent",
+            ],
+        )?,
+        "repeat close with full evidence" => expect_ok(
+            fixture,
+            &[
+                "close",
+                "sample-cli",
+                "Done",
+                "--resolution",
+                "Done",
+                "--expected-result",
+                "Expected",
+                "--actual-result",
+                "Actual",
+                "--author=cli-agent",
+            ],
+        )?,
+        "repeat close" | "release after close" => {
+            if case == "release after close" {
+                expect_ok(fixture, &["claim", "sample-cli", "--author=cli-agent"])?;
+            }
+            expect_ok(
+                fixture,
+                &[
+                    "close",
+                    "sample-cli",
+                    "Done",
+                    "--validate-close",
+                    "off",
+                    "--author=cli-agent",
+                ],
+            )?;
+            if case == "release after close" {
+                expect_ok(
+                    fixture,
+                    &["claim", "sample-cli", "--force", "--author=other-agent"],
+                )?;
+            }
+        }
+        _ => {}
+    }
+    if case == "claim committed before status lock" {
+        expect_ok(
+            fixture,
+            &["claim", "sample-cli", "--author=previous-holder"],
+        )?;
+    }
+    if case == "token budget with no verified retry" {
+        let path = fixture.path().join(".agents/pm/tasks/sample-cli.toon");
+        let mut item: serde_json::Value = toon_format::decode_default(&fs::read_to_string(&path)?)?;
+        item["files"] = serde_json::json!([{"path": "x".repeat(1_100_000)}]);
+        fs::write(path, toon_format::encode_default(&item)?)?;
     }
     Ok(())
 }

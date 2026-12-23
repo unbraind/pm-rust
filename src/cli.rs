@@ -400,6 +400,21 @@ pub enum Command {
         /// Replacement human-readable description.
         #[arg(long)]
         description: Option<String>,
+        /// Require the `item_hash` observed before deciding on this update.
+        #[arg(long)]
+        expect_hash: Vec<String>,
+        /// Resolution summary.
+        #[arg(long)]
+        resolution: Option<String>,
+        /// Expected closure outcome.
+        #[arg(long, visible_alias = "expected")]
+        expected_result: Option<String>,
+        /// Observed closure outcome.
+        #[arg(long, visible_alias = "actual")]
+        actual_result: Option<String>,
+        /// Emit the compact update receipt and refusals as JSON.
+        #[arg(long)]
+        json: bool,
         /// Replacement runtime lifecycle state.
         #[arg(long)]
         status: Option<String>,
