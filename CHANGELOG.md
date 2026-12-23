@@ -32,6 +32,9 @@
 
 ### Bug Fixes
 
+- The SDK's stale-lock cleanup step does not name the tracker ([pm-rust-github-209f88df620c-303](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-303.toon)) _type:Issue; status:closed; P2_
+- Refusals suggest a retry with a changed path when --artifact-cwd is not valid UTF-8 ([pm-rust-github-209f88df620c-302](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-302.toon)) _type:Issue; status:closed; P2_
+- Run skipped CI shards on Linux ([pm-rust-ci-linux-skipped-shards](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-ci-linux-skipped-shards.toon)) _type:Issue; status:closed; P2_
 - Reclaim expired item locks whose JSON exceeds decoder limits ([pm-rust-lock-json-limits](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-lock-json-limits.toon)) _type:Issue; status:closed; P4_
 - Item update refuses an expired lock that the published CLI reclaims ([pm-rust-evsm](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-evsm.toon)) _type:Issue; status:closed; P2_
 - Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships ([pm-rust-qeef](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-qeef.toon)) _type:Issue; status:closed; P1_

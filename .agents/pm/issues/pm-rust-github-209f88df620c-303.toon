@@ -1,0 +1,46 @@
+id: pm-rust-github-209f88df620c-303
+title: The SDK's stale-lock cleanup step does not name the tracker
+description: "GH issue #303: https://github.com/unbraind/pm-rust/issues/303 · author @unbraind · created 2026-12-22T22:36:06Z · updated 2026-12-22T22:36:20Z"
+type: Issue
+pm_format_version: 4
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-rust#303","github_author:unbraind"
+created_at: "2026-12-22T22:36:06Z"
+updated_at: "2026-12-23T13:27:18.719Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-23T13:27:18.693Z"
+completed_at: "2026-12-23T13:27:18.693Z"
+author: pm-github
+estimated_minutes: 120
+acceptance_criteria: The SDK step names the tracker whenever its path is exactly representable; the CLI output stays byte-identical; the step parses with parse_recovery_command.
+resolution: The shared stale lock refusal adds the tracker scope once.
+expected_result: Running the suggested step cleans the reported tracker.
+actual_result: The step parses with parse_recovery_command and the CLI output is unchanged byte for byte.
+comments[4]{created_at,author,text}:
+  "2026-12-23T13:03:34.962Z",codex-sol,"Plan: construct cleanup with tracker scope in the SDK, keep the CLI scope spelling and output, and verify the cleanup argv with the recovery parser."
+  "2026-12-23T13:10:06.177Z",codex-sol,The new SDK tests failed on origin/main with an unscoped cleanup step for both an ordinary tracker and a raw Unix path. The shared lock refusal now builds the cleanup argv from the selected workspace scope.
+  "2026-12-23T13:14:29.152Z",codex-sol,"The linked SDK tests passed for claim, release and close, including parser round trips and omission for a raw Unix tracker path. CLI JSON and readable output matched origin/main. Published pm 2026.12.20 scoped cleanup to the selected tracker in a separate scratch workspace, with different wording and a relative tracker spelling."
+  "2026-12-23T13:21:11.916Z",codex-sol,"Final linked SDK tests passed, including omission with an explanation for a UTF-8 tracker path containing a shell control character. Existing shell parser tests and partial close-release recovery tests passed. Windows path and quoting behavior was reviewed in source. Native Windows and macOS runs remain for CI."
+files[5]{path,scope}:
+  src/mutation.rs,project
+  src/refusal.rs,project
+  tests/cli_dispatch.rs,project
+  tests/support/main_unit.rs,project
+  tests/support/mutation_unit.rs,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  CARGO_BUILD_JOBS=2 cargo test --locked --test cli_dispatch sdk_stale_lock_cleanup,project,codex-sol,"2026-12-23T13:10:14.057Z",local_mutation,fix/exact-recovery-steps
+docs[1]{path,scope}:
+  docs/COMPATIBILITY.md,project
+close_reason: "Fixed the cleanup step for SDK callers: it names the tracker that holds the expired lock."
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-22T22:36:06Z"
+github_link_only: false
+github_number: 303
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-22T22:36:20Z"
+github_url: "https://github.com/unbraind/pm-rust/issues/303"
+body: "## Problem\nFor an expired lock that `gc` can remove, the refusal context returned by `Workspace::claim`, `release` and `close` contains `pm gc --scope locks` without a tracker. The CLI adds the tracker scope before it prints the step. SDK callers get the bare command, so running it from another project cleans that project's expired locks and leaves the reported one in place.\n\nThe published CLI builds this command with `--pm-path` when the tracker is not the one of the current directory.\n\n## Acceptance criteria\n- The SDK step names the tracker of the `Workspace` whenever its path is exactly representable.\n- The CLI output stays byte-identical, with the scope added once.\n- The step still parses with `parse_recovery_command`.\n\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-22T22:36:20Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-rust#181 - Refresh native parity to pm-cli 2026.11.18 [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"

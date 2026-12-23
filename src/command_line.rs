@@ -144,9 +144,16 @@ pub fn pm_path_args(path: &str) -> Vec<String> {
     }
 }
 
+/// Converts one original argument without substituting bytes or admitting a NUL.
+#[doc(hidden)]
+#[must_use]
+pub fn exact_recovery_arg(arg: &std::ffi::OsStr) -> Option<&str> {
+    arg.to_str().filter(|value| !value.contains('\0'))
+}
+
 /// Builds recovery scope only when the operating-system path is exactly representable.
 pub(crate) fn exact_tracker_args(root: &std::path::Path) -> Option<Vec<String>> {
-    root.to_str().map(pm_path_args)
+    exact_recovery_arg(root.as_os_str()).map(pm_path_args)
 }
 
 /// Renders a complete pm invocation, quoting every supplied argument.

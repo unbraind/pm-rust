@@ -6333,7 +6333,7 @@ fn acquisition_reports_missing_lock_directory_as_contention()
     let locks = pm_root.join("locks");
     let path = locks.join("sample-unit.lock");
     assert!(matches!(
-        create_or_reclaim_lock(&path, "{}", "sample-unit", 1800, true, TS),
+        create_or_reclaim_lock(&pm_root, &path, "{}", "sample-unit", 1800, true, TS),
         Err(PmRustError::LockConflict { id }) if id == "sample-unit"
     ));
     assert!(!locks.exists());
@@ -8034,8 +8034,13 @@ fn update_guard_reports_completed_journal_recovery() -> Result<(), Box<dyn std::
 /// Both SDK refusal variants expose only the documented stale-lease context.
 #[test]
 fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let path = root.to_str().ok_or("UTF-8 tracker path")?;
+    let expected = ["pm", "--pm-path", path, "gc", "--scope", "locks"];
     let refusal = || {
         stale_ownership_lock_refusal(
+            root,
             "sample-unit",
             &Ok(
                 serde_json::json!({"created_at":"2000-01-01T00:00:00Z","ttl_seconds":1,"id":"sample-unit","pid":0,"owner":"fixture"}),
@@ -8056,7 +8061,9 @@ fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn st
         let steps = context["next_steps"].as_array().ok_or("SDK next steps")?;
         assert!(
             steps.windows(2).any(|pair| {
-                pair[0] == "pm gc --scope locks" && pair[1] == "Add --dry-run to preview cleanup."
+                crate::parse_recovery_command(pair[0].as_str().unwrap_or_default())
+                    .is_some_and(|argv| argv == expected)
+                    && pair[1] == "Add --dry-run to preview cleanup."
             }),
             "{steps:?}"
         );

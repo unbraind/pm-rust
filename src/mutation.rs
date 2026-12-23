@@ -1204,7 +1204,15 @@ fn acquire_lock_attempt(
         serde_json::to_string_pretty(&payload).unwrap_or_default()
     );
     let _gate = acquire_cleanup_gate(&locks, id, ttl_seconds)?;
-    create_or_reclaim_lock(&path, &raw, id, ttl_seconds, force_stale, timestamp)
+    create_or_reclaim_lock(
+        pm_root,
+        &path,
+        &raw,
+        id,
+        ttl_seconds,
+        force_stale,
+        timestamp,
+    )
 }
 
 /// Holds off native lease replacement while the current holder publishes.
@@ -1372,6 +1380,7 @@ fn same_gate_identity(observed: &GateObservation, current: &GateObservation) -> 
 
 /// Initializes or replaces one lock while its publication gate is held.
 fn create_or_reclaim_lock(
+    pm_root: &Path,
     path: &Path,
     raw: &str,
     id: &str,
@@ -1436,7 +1445,9 @@ fn create_or_reclaim_lock(
     if force_stale {
         return replace_incumbent(path, raw, id, &incumbent);
     }
-    Err(stale_ownership_lock_refusal(id, &receipt, timestamp))
+    Err(stale_ownership_lock_refusal(
+        pm_root, id, &receipt, timestamp,
+    ))
 }
 
 /// Retains the incumbent identity and any readable bytes.
@@ -3554,6 +3565,7 @@ fn gc_can_remove_lock(receipt: &Value, timestamp: &str) -> bool {
 
 /// Explains an expired incumbent observed while holding the cleanup gate.
 fn stale_ownership_lock_refusal(
+    pm_root: &Path,
     id: &str,
     receipt: &serde_json::Result<Value>,
     timestamp: &str,
@@ -3566,13 +3578,11 @@ fn stale_ownership_lock_refusal(
             .as_ref()
             .is_ok_and(|value| gc_can_remove_lock(value, timestamp))
     {
-        vec![
-            "pm gc --scope locks".to_owned(),
-            crate::refusal::STALE_LOCK_PREVIEW.to_owned(),
-        ]
+        crate::refusal::stale_lock_cleanup_steps(pm_root)
     } else {
+        let gc_note = crate::refusal::STALE_LOCK_GC_SUFFIX;
         vec![format!(
-            "Remove {path} from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed."
+            "Remove {path} from the selected tracker once its owner is confirmed gone.{gc_note}"
         )]
     };
     steps.push(RETRY_STALE_LOCK.to_owned());
