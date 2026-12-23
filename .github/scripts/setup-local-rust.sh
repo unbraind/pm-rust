@@ -29,6 +29,7 @@ printf '%s\n' "$CARGO_HOME/bin" >> "$GITHUB_PATH"
     fi
   fi
   if [[ "${QUALITY:-false}" == true ]]; then
+    rustup target add --toolchain 1.90.0 x86_64-pc-windows-gnu aarch64-apple-darwin
     if ! cargo audit --version | grep -q '0.23.0'; then
       cargo +1.90.0 install --locked cargo-audit --version 0.23.0
     fi

@@ -2,7 +2,7 @@
 
 use serde_json::Map;
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1692,6 +1692,8 @@ fn write_lock_file(mut file: File, path: &Path, raw: &str) -> Result<ItemLock, P
 /// Reads owner bytes and identity from one opened file.
 #[cfg(any(target_os = "linux", test))]
 fn read_lock_owner(path: &Path) -> std::io::Result<(String, GateObservation)> {
+    use std::io::Read;
+
     let mut file = File::open(path)?;
     let mut raw = String::new();
     file.read_to_string(&mut raw)?;
