@@ -2190,7 +2190,12 @@ fn undated_lock_recovery_matches_oracle_guidance() -> Result<(), Box<dyn std::er
     };
     let raw = r#"{"id":"sample-own","pid":1,"owner":"fixture","created_at":"unknown","ttl_seconds":1800}"#;
     for root in [fixture.node.path(), fixture.rust.path()] {
-        fs::write(root.join(".agents/pm/locks/sample-own.lock"), raw)?;
+        let path = root.join(".agents/pm/locks/sample-own.lock");
+        fs::write(&path, raw)?;
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(std::time::UNIX_EPOCH)?;
     }
     let before = fixture.snapshots()?;
     let args = ["claim", "sample-own", "--author", "alpha", "--json"];

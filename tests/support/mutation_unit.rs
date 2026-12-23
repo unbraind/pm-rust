@@ -1,6 +1,6 @@
 use std::fs;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -166,9 +166,15 @@ fn locator_fallback_keeps_the_filename_boundary() -> Result<(), Box<dyn std::err
 }
 
 #[cfg(unix)]
+type IncumbentReader = fn(&Path) -> std::io::Result<Vec<u8>>;
+
+#[cfg(unix)]
 std::thread_local! {
     /// Records successful real directory flushes on this test thread.
     pub(super) static SYNCED_PARENTS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Injects an incumbent data read fault after real metadata has been observed.
+    pub(super) static INCUMBENT_READ: std::cell::Cell<IncumbentReader> =
+        const { std::cell::Cell::new(|path| fs::read(path)) };
 }
 
 #[cfg(target_os = "linux")]
@@ -297,15 +303,8 @@ fn ownership_session_faults_and_contention_preserve_durable_steps()
     let initial_claim = workspace.claim_with_options(&mutation, &options)?;
     assert!(initial_claim.warnings.is_empty());
     let saved_session = fs::read(&session)?;
-    let locks = LockSettings::default();
-    let guard = acquire_lock(
-        &pm_root,
-        "session-state",
-        "other",
-        &locks,
-        false,
-        locks.wait_ms,
-    )?;
+    let locks = locks(1_800);
+    let guard = acquire_lock(&pm_root, "session-state", "other", &locks, false, 0)?;
     let called = std::cell::Cell::new(false);
     assert!(matches!(
         mutate_session_state(&pm_root, false, &mut |_| {
@@ -525,12 +524,22 @@ fn settings(prefix: &str, format: &str, ttl: u64) -> String {
 }
 
 type CompletedTransaction = (TempDir, PathBuf, String, String, MutationJournal);
-/// Builds lock settings without a wait budget for deterministic unit tests.
-const fn locks(ttl_seconds: u64) -> LockSettings {
-    LockSettings {
-        age: LockAge::Modified,
-        ttl_seconds,
-        wait_ms: 0,
+/// Builds strict-governance mutation settings without a wait budget for
+/// deterministic unit tests, so a requested force decides stale reclamation.
+fn locks(ttl_seconds: u64) -> MutationSettings {
+    MutationSettings {
+        id_prefix: "sample-".to_owned(),
+        item_format: default_item_format(),
+        locks: LockSettings {
+            ttl_seconds,
+            wait_ms: 0,
+        },
+        workflow: WorkflowSettings::default(),
+        governance: OwnershipGovernance {
+            preset: "strict".to_owned(),
+            ..OwnershipGovernance::default()
+        },
+        mutation_guard: None,
     }
 }
 
@@ -696,10 +705,7 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
     fs::create_dir_all(pm_root.join("locks"))?;
     let gate = pm_root.join("locks/sample-initializing.lock.stale-cleanup");
     fs::create_dir(&gate)?;
-    let lock_settings = LockSettings {
-        age: LockAge::Receipt,
-        ..locks(1_800)
-    };
+    let lock_settings = locks(1_800);
     assert!(matches!(
         acquire_lock(
             &pm_root,
@@ -707,7 +713,7 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
             "contender",
             &lock_settings,
             true,
-            lock_settings.wait_ms,
+            lock_settings.locks.wait_ms,
         ),
         Err(PmRustError::LockConflict { .. })
     ));
@@ -719,7 +725,7 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
         "initializer",
         &lock_settings,
         true,
-        lock_settings.wait_ms,
+        lock_settings.locks.wait_ms,
     )?;
     assert!(matches!(
         acquire_lock(
@@ -728,7 +734,7 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
             "contender",
             &lock_settings,
             true,
-            lock_settings.wait_ms,
+            lock_settings.locks.wait_ms,
         ),
         Err(PmRustError::LockConflict { .. })
     ));
@@ -739,24 +745,13 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
         &pm_root,
         "sample-initializing",
         "recovered",
-        &LockSettings {
-            age: LockAge::Receipt,
-            ..locks(0)
-        },
+        &locks(0),
         true,
         0,
     )?);
     assert!(!gate.exists());
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "invalid\0id",
-            "fixture",
-            1_800,
-            true,
-            TS,
-            LockAge::Receipt
-        ),
+        acquire_lock_attempt(&pm_root, "invalid\0id", "fixture", 1_800, true, TS),
         Err(PmRustError::Io { .. })
     ));
     #[cfg(any(unix, windows))]
@@ -769,7 +764,7 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
             .join("locks")
             .join(format!("{long_id}.lock.stale-cleanup"));
         assert!(matches!(
-            acquire_lock_attempt(&long_root, &long_id, "fixture", 1_800, true, TS, LockAge::Receipt),
+            acquire_lock_attempt(&long_root, &long_id, "fixture", 1_800, true, TS),
             Err(PmRustError::Io { path, .. }) if path == gate_path
         ));
         assert!(
@@ -808,15 +803,7 @@ fn fresh_initialization_gate_requires_confirmed_death_and_an_empty_unchanged_gat
     ] {
         fs::write(&path, &raw)?;
         assert!(matches!(
-            acquire_lock_attempt(
-                &pm_root,
-                "sample-crash",
-                "successor",
-                1_800,
-                false,
-                TS,
-                LockAge::Modified
-            ),
+            acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS),
             Err(PmRustError::LockConflict { .. })
         ));
         assert_eq!(fs::read_to_string(&path)?, raw);
@@ -828,15 +815,7 @@ fn fresh_initialization_gate_requires_confirmed_death_and_an_empty_unchanged_gat
     let evidence = gate.join("owner.json");
     fs::write(&evidence, "foreign owner evidence")?;
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "sample-crash",
-            "successor",
-            1_800,
-            false,
-            TS,
-            LockAge::Modified
-        ),
+        acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(&path)?, raw);
@@ -848,28 +827,12 @@ fn fresh_initialization_gate_requires_confirmed_death_and_an_empty_unchanged_gat
         .open(gate.with_extension("gate-lease"))?;
     lease.try_lock()?;
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "sample-crash",
-            "successor",
-            1_800,
-            false,
-            TS,
-            LockAge::Modified
-        ),
+        acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(&path)?, raw);
     drop(GateLease(lease));
-    let guard = acquire_lock_attempt(
-        &pm_root,
-        "sample-crash",
-        "successor",
-        1_800,
-        false,
-        TS,
-        LockAge::Modified,
-    )?;
+    let guard = acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS)?;
     assert!(!gate.exists());
     let current: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
     assert_eq!(current["owner"], "successor");
@@ -948,15 +911,7 @@ fn stale_gate_reclamation_preserves_a_concurrent_replacement()
         .open(gate.with_extension("gate-lease"))?;
     lease.try_lock()?;
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "sample-race",
-            "contender",
-            0,
-            true,
-            TS,
-            LockAge::Receipt
-        ),
+        acquire_lock_attempt(&pm_root, "sample-race", "contender", 0, true, TS),
         Err(PmRustError::LockConflict { .. })
     ));
     assert!(gate.is_dir());
@@ -971,7 +926,6 @@ fn stale_gate_reclamation_preserves_a_concurrent_replacement()
         0,
         true,
         TS,
-        LockAge::Receipt,
     )?);
     drop(inherited);
     fs::create_dir(&gate)?;
@@ -996,24 +950,28 @@ fn stale_gate_reclamation_preserves_a_concurrent_replacement()
 #[test]
 fn lock_conflicts_and_forced_stale_cleanup_preserve_the_current_owner()
 -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, pm_root) = root(&settings("sample-", "toon", 0))?;
-    let first = acquire_lock(&pm_root, "sample-unit", "first", &locks(0), false, 0)?;
-    assert!(matches!(
-        acquire_lock(&pm_root, "sample-unit", "second", &locks(0), false, 0,),
-        Err(PmRustError::LockConflict { .. })
-    ));
+    let (_directory, pm_root) = root(&settings("sample-", "toon", 1_800))?;
+    let first = acquire_lock(&pm_root, "sample-unit", "first", &locks(1_800), false, 0)?;
     let lock_path = pm_root.join("locks/sample-unit.lock");
+    // A fresh receipt stays with its holder with and without force; the lock
+    // file's modification time never decides.
     let lock_file = File::options().write(true).open(&lock_path)?;
     lock_file.set_times(
         fs::FileTimes::new().set_modified(SystemTime::now() + Duration::from_secs(60)),
     )?;
     assert!(matches!(
-        acquire_lock(&pm_root, "sample-unit", "second", &locks(0), true, 0,),
+        acquire_lock(&pm_root, "sample-unit", "second", &locks(1_800), false, 0,),
         Err(PmRustError::LockConflict { .. })
     ));
-    lock_file.set_times(fs::FileTimes::new().set_modified(SystemTime::now()))?;
-    thread::sleep(Duration::from_millis(2));
-    let second = acquire_lock(&pm_root, "sample-unit", "second", &locks(0), true, 0)?;
+    assert!(matches!(
+        acquire_lock(&pm_root, "sample-unit", "second", &locks(1_800), true, 0,),
+        Err(PmRustError::LockConflict { .. })
+    ));
+    fs::write(
+        &lock_path,
+        r#"{"id":"sample-unit","pid":1,"owner":"first","created_at":"2020-01-01T00:00:00.000Z","ttl_seconds":1800,"token":"stale"}"#,
+    )?;
+    let second = acquire_lock(&pm_root, "sample-unit", "second", &locks(1_800), true, 0)?;
     drop(first);
     assert!(pm_root.join("locks/sample-unit.lock").exists());
     drop(second);
@@ -1318,14 +1276,7 @@ fn filesystem_failures_are_typed_and_atomic_temps_are_cleaned()
     fs::create_dir_all(&pm_root)?;
     fs::write(pm_root.join("locks"), "not a directory")?;
     assert!(matches!(
-        acquire_lock(
-            &pm_root,
-            "sample-lock",
-            "agent",
-            &LockSettings::default(),
-            false,
-            LockSettings::default().wait_ms,
-        ),
+        acquire_lock(&pm_root, "sample-lock", "agent", &locks(1_800), false, 0,),
         Err(PmRustError::Io { .. })
     ));
 
@@ -1337,13 +1288,15 @@ fn filesystem_failures_are_typed_and_atomic_temps_are_cleaned()
         create_lock_file(&lock_path, "replacement", "sample-lock"),
         Err(PmRustError::LockConflict { .. })
     ));
+    let incumbent = observe_incumbent(&lock_path)?;
+    fs::write(&lock_path, "different")?;
     assert!(matches!(
-        remove_stale_lock(&lock_path, "different", None, "sample-lock"),
+        remove_incumbent(&lock_path, "sample-lock", &incumbent),
         Err(PmRustError::LockConflict { .. })
     ));
     fs::remove_file(&lock_path)?;
     assert!(matches!(
-        remove_stale_lock(&lock_path, "existing", None, "sample-lock"),
+        remove_incumbent(&lock_path, "sample-lock", &incumbent),
         Err(PmRustError::LockConflict { .. })
     ));
     let read_only_lock_path = lock_root.join("read-only.lock");
@@ -1491,14 +1444,7 @@ fn an_interrupted_history_write_is_recovered_before_the_retry_conflicts()
 fn create_surfaces_lock_recovery_journal_and_item_stage_failures()
 -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, lock_root) = root(&settings("sample-", "toon", 1_800))?;
-    let held = acquire_lock(
-        &lock_root,
-        "sample-unit",
-        "holder",
-        &LockSettings::default(),
-        false,
-        LockSettings::default().wait_ms,
-    )?;
+    let held = acquire_lock(&lock_root, "sample-unit", "holder", &locks(1_800), false, 0)?;
     assert!(matches!(
         create_item(&lock_root, request()),
         Err(PmRustError::LockConflict { .. })
@@ -3497,11 +3443,7 @@ fn remaining_portable_mutation_arms_are_covered_in_the_unit_binary()
             &pm_root,
             "sample-unit",
             "challenger",
-            &LockSettings {
-                age: LockAge::Modified,
-                ttl_seconds: 1_800,
-                wait_ms: 40,
-            },
+            &locks(1_800),
             false,
             40,
         ),
@@ -3801,48 +3743,31 @@ fn a_lock_path_that_cannot_be_opened_is_reported_as_contention() {
 
 #[cfg(unix)]
 #[test]
-fn an_unreadable_incumbent_lock_is_contention_rather_than_a_filesystem_error() {
-    // The second half of the pending-delete window: the create fails because a
-    // lock is present, and the read of that incumbent then fails too. Windows
-    // produces this with ERROR_ACCESS_DENIED on a file awaiting deletion;
-    // an unreadable file reproduces the same `PermissionDenied` deterministically
-    // here. Reported as a filesystem error it kills the mutation; reported as
-    // contention the caller retries inside its wait budget.
-    use std::os::unix::fs::PermissionsExt;
-    let Ok((directory, pm_root)) = root(r#"{"id_prefix":"sample-","item_format":"toon"}"#) else {
-        unreachable!("the fixture builds");
-    };
-    let locks = pm_root.join("locks");
-    let Ok(()) = fs::create_dir_all(&locks) else {
-        unreachable!("the fixture builds");
-    };
-    let path = locks.join("sample-held.lock");
-    let Ok(()) = fs::write(&path, "{}\n") else {
-        unreachable!("the fixture builds");
-    };
-    let Ok(()) = fs::set_permissions(&path, fs::Permissions::from_mode(0o000)) else {
-        unreachable!("the fixture builds");
-    };
-    let outcome = acquire_lock_attempt(
+fn unreadable_incumbent_requires_force_when_governed() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_directory, pm_root) = root("{}")?;
+    let lock_dir = pm_root.join("locks");
+    fs::create_dir_all(&lock_dir)?;
+    let path = lock_dir.join("sample-held.lock");
+    fs::write(&path, "{}")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+    let settings = locks(1800);
+    assert!(matches!(
+        acquire_lock_attempt(&pm_root, "sample-held", "load-agent", settings.locks.ttl_seconds, false, TS),
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "stale_lock_requires_override"
+    ));
+    assert!(path.exists());
+    drop(acquire_lock_attempt(
         &pm_root,
         "sample-held",
         "load-agent",
-        1800,
-        false,
+        settings.locks.ttl_seconds,
+        true,
         TS,
-        LockAge::Modified,
-    );
-    let Ok(()) = fs::set_permissions(&path, fs::Permissions::from_mode(0o600)) else {
-        unreachable!("the fixture is restored so the directory can be removed");
-    };
-    let Err(error) = outcome else {
-        unreachable!("a held lock cannot be acquired");
-    };
-    assert!(
-        matches!(error, PmRustError::LockConflict { .. }),
-        "an unreadable incumbent lock is contention, got {error:?}",
-    );
-    drop(directory);
+    )?);
+    assert!(!path.exists());
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -3875,15 +3800,7 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
         &std::io::Error::from_raw_os_error(34)
     ));
     assert_eq!(held.metadata()?.len(), 3);
-    let outcome = acquire_lock_attempt(
-        &pm_root,
-        "sample-held",
-        "load-agent",
-        1800,
-        false,
-        TS,
-        LockAge::Modified,
-    );
+    let outcome = acquire_lock_attempt(&pm_root, "sample-held", "load-agent", 1800, false, TS);
     assert!(
         matches!(&outcome, Err(PmRustError::LockConflict { id }) if id == "sample-held"),
         "exclusive incumbent lock must remain contention: {:?}",
@@ -3892,53 +3809,78 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
     drop(held);
     assert_eq!(fs::read_to_string(&path)?, "{}\n");
     fs::remove_file(&path)?;
-    let acquired = acquire_lock_attempt(
-        &pm_root,
-        "sample-held",
-        "load-agent",
-        1800,
-        false,
-        TS,
-        LockAge::Modified,
-    )?;
+    let acquired = acquire_lock_attempt(&pm_root, "sample-held", "load-agent", 1800, false, TS)?;
     drop(acquired);
     Ok(())
 }
 
+/// Force does not authorize removal when an exclusive handle appears at recheck.
+#[cfg(windows)]
 #[test]
-fn a_lock_file_holding_invalid_utf8_is_a_fault_not_contention() {
-    // Reaching the read means the create already classified the path as a held
-    // lock, so the remaining way that read can fail is the file's contents. A
-    // lock whose bytes are not UTF-8 is corrupt, and retrying it for the whole
-    // wait budget before reporting a lock conflict would hide that behind a
-    // diagnosis that is simply wrong.
-    let Ok((directory, pm_root)) = root(r#"{"id_prefix":"sample-","item_format":"toon"}"#) else {
-        unreachable!("the fixture builds");
-    };
-    let locks = pm_root.join("locks");
-    let Ok(()) = fs::create_dir_all(&locks) else {
-        unreachable!("the fixture builds");
-    };
-    let Ok(()) = fs::write(locks.join("sample-corrupt.lock"), [0xff, 0xfe, 0x00]) else {
-        unreachable!("the fixture builds");
-    };
-    let outcome = acquire_lock_attempt(
-        &pm_root,
-        "sample-corrupt",
-        "load-agent",
-        1800,
-        false,
-        TS,
-        LockAge::Modified,
-    );
-    let Err(error) = outcome else {
-        unreachable!("a held lock cannot be acquired");
-    };
-    assert!(
-        matches!(error, PmRustError::Io { .. }),
-        "a corrupt lock file keeps its own diagnostic, got {error:?}",
-    );
-    drop(directory);
+fn acquisition_and_recheck_preserve_exclusively_held_receipts()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-held.lock");
+    let raw = r#"{"id":"sample-held","pid":0,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1}"#;
+    fs::write(&path, raw)?;
+    let incumbent = observe_incumbent(&path)?;
+    let held = OpenOptions::new().read(true).share_mode(0).open(&path)?;
+    assert!(matches!(
+        acquire_lock_attempt(&pm_root, "sample-held", "peer", 1800, true, TS),
+        Err(PmRustError::LockConflict { id }) if id == "sample-held"
+    ));
+    assert!(matches!(
+        replace_incumbent(&path, "replacement", "sample-held", &incumbent),
+        Err(PmRustError::LockConflict { id }) if id == "sample-held"
+    ));
+    drop(held);
+    assert_eq!(fs::read_to_string(path)?, raw);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn incumbent_device_failure_preserves_the_io_error() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-device.lock");
+    let raw = r#"{"id":"sample-device","pid":0,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1}"#;
+    fs::write(&path, raw)?;
+    let incumbent = observe_incumbent(&path)?;
+    let reader = INCUMBENT_READ.replace(|_| Err(rustix::io::Errno::IO.into()));
+    let acquisition = acquire_lock_attempt(&pm_root, "sample-device", "peer", 1800, true, TS);
+    let recheck = replace_incumbent(&path, "replacement", "sample-device", &incumbent);
+    INCUMBENT_READ.set(reader);
+    let code = rustix::io::Errno::IO.raw_os_error();
+    for result in [acquisition, recheck] {
+        assert!(matches!(
+            result,
+            Err(PmRustError::Io { path: failed, source })
+                if failed == path && source.raw_os_error() == Some(code)
+        ));
+    }
+    assert_eq!(fs::read_to_string(path)?, raw);
+    Ok(())
+}
+
+#[test]
+fn invalid_utf8_is_an_unparseable_receipt() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let lock_dir = pm_root.join("locks");
+    fs::create_dir_all(&lock_dir)?;
+    let path = lock_dir.join("sample-corrupt.lock");
+    fs::write(&path, [0xff, 0xfe, 0x00])?;
+    let settings = locks(1800);
+    assert!(matches!(
+        acquire_lock_attempt(&pm_root, "sample-corrupt", "load-agent", settings.locks.ttl_seconds, false, TS),
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "stale_lock_requires_override"
+    ));
+    assert_eq!(fs::read(&path)?, [0xff, 0xfe, 0x00]);
+    Ok(())
 }
 
 /// Exercises the public SDK while retaining a real, freshly acquired lock guard.
@@ -3964,17 +3906,14 @@ fn future_ownership_preserves_held_lock(
     if !claim {
         workspace.claim(&mutation)?;
     }
-    let lock_settings = LockSettings {
-        age: LockAge::Receipt,
-        ..locks(1800)
-    };
+    let lock_settings = locks(1800);
     let held = acquire_lock(
         workspace.pm_root(),
         &mutation.id,
         "live-holder",
         &lock_settings,
         false,
-        lock_settings.wait_ms,
+        lock_settings.locks.wait_ms,
     )?;
     let paths = [
         pm_root.join("tasks/sample-unit.toon"),
@@ -4258,11 +4197,11 @@ fn lifecycle_validation_and_lock_faults_preserve_state() -> Result<(), Box<dyn s
         Err(PmRustError::OwnershipRefusal { .. })
     ));
     fs::remove_file(&lock_path)?;
-    // A corrupt lock is a filesystem fault, rather than ownership contention.
     fs::write(&lock_path, [0xff])?;
     assert!(matches!(
         lifecycle_status(&pm_root, &mutation, &options, true),
-        Err(PmRustError::Io { .. })
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "stale_lock_requires_override"
     ));
     assert_eq!(fs::read(pm_root.join("tasks/sample-unit.toon"))?, before);
     Ok(())
@@ -4497,7 +4436,12 @@ fn ownership_refusals_and_interrupted_history_append_remain_recoverable()
     let lock_path = pm_root.join("locks/sample-unit.lock");
     let active = now_iso();
     for clock in [active.as_str(), "2000-01-01T00:00:00Z"] {
-        fs::write(&lock_path, format!(r#"{{"created_at":"{clock}"}}"#))?;
+        fs::write(
+            &lock_path,
+            format!(
+                r#"{{"id":"sample-unit","pid":0,"owner":"other","created_at":"{clock}","ttl_seconds":1800}}"#
+            ),
+        )?;
         assert!(matches!(
             ownership_item(&pm_root, &mutation, true),
             Err(PmRustError::OwnershipRefusal { .. })
@@ -4507,7 +4451,12 @@ fn ownership_refusals_and_interrupted_history_append_remain_recoverable()
     let mut timed_settings: Value = serde_json::from_slice(&fs::read(&settings_path)?)?;
     timed_settings["locks"]["wait_ms"] = serde_json::json!(25);
     fs::write(&settings_path, serde_json::to_vec(&timed_settings)?)?;
-    fs::write(&lock_path, format!(r#"{{"created_at":"{active}"}}"#))?;
+    fs::write(
+        &lock_path,
+        format!(
+            r#"{{"id":"sample-unit","pid":0,"owner":"other","created_at":"{active}","ttl_seconds":1800}}"#
+        ),
+    )?;
     let error = ownership_item(&pm_root, &mutation, true);
     assert!(
         matches!(error, Err(PmRustError::OwnershipRefusal { detail, .. }) if detail.contains("after waiting"))
@@ -5370,10 +5319,7 @@ fn reclaimed_item_lease_cannot_replay_successor_journal() -> Result<(), Box<dyn 
                     &interposed_root,
                     "sample-unit",
                     "successor",
-                    &LockSettings {
-                        age: LockAge::Receipt,
-                        ..locks(1800)
-                    },
+                    &locks(1800),
                     true,
                     0,
                 )?;
@@ -6026,14 +5972,7 @@ fn closure_prelock_identifier_grammar() -> Result<(), Box<dyn std::error::Error>
     let (_directory, pm_root) = root("{}")?;
     for id in ["", "-leading", "trailing-", "bad/id", "bad id"] {
         assert!(matches!(
-            acquire_lock(
-                &pm_root,
-                id,
-                "unit-agent",
-                &LockSettings::default(),
-                false,
-                LockSettings::default().wait_ms,
-            ),
+            acquire_lock(&pm_root, id, "unit-agent", &locks(1_800), false, 0,),
             Err(PmRustError::InvalidMutationRequest { .. })
         ));
         assert!(!pm_root.join("locks").exists());
@@ -6158,10 +6097,7 @@ fn future_collection_preserves_held_lock() -> Result<(), Box<dyn std::error::Err
             &pm_root,
             "sample-unit",
             "live-holder",
-            &LockSettings {
-                age: LockAge::Receipt,
-                ..locks(1800)
-            },
+            &locks(1800),
             false,
             0,
         )?;
@@ -6275,25 +6211,21 @@ fn contention_diagnostic_does_not_reclassify_receipt_age() -> Result<(), Box<dyn
     Ok(())
 }
 
-/// Callers using receipt age without ownership guidance retain the generic conflict.
+/// A malformed receipt is expired for every writer and names the unreadable lease.
 #[test]
-fn malformed_receipt_retains_generic_non_ownership_lock_conflict()
--> Result<(), Box<dyn std::error::Error>> {
+fn malformed_receipt_refuses_every_writer_without_force() -> Result<(), Box<dyn std::error::Error>>
+{
     let (_directory, pm_root) = root("{}")?;
     fs::create_dir_all(pm_root.join("locks"))?;
     let path = pm_root.join("locks/sample-unit.lock");
     fs::write(&path, " ")?;
+    let refused = acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1_800, false, TS)
+        .err()
+        .ok_or("expected malformed receipt refusal")?;
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "sample-unit",
-            "fixture",
-            1_800,
-            false,
-            TS,
-            LockAge::Receipt
-        ),
-        Err(PmRustError::LockConflict { .. })
+        refused,
+        PmRustError::OwnershipRefusal { ref context, .. }
+            if context["code"] == "stale_lock_requires_override"
     ));
     assert_eq!(fs::read_to_string(path)?, " ");
     Ok(())
@@ -6311,15 +6243,7 @@ fn forced_receipt_lock_acquisition_uses_timestamp_expiry() -> Result<(), Box<dyn
         "created_at":"2000-01-01T00:00:00Z", "ttl_seconds":1800, "token":"old"
     });
     fs::write(&path, expired.to_string())?;
-    let lock = acquire_lock_attempt(
-        &pm_root,
-        "sample-unit",
-        "fixture",
-        1_800,
-        true,
-        TS,
-        LockAge::Receipt,
-    )?;
+    let lock = acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1_800, true, TS)?;
     let replaced: Value = serde_json::from_slice(&fs::read(&path)?)?;
     assert_eq!(replaced["created_at"], TS);
     assert_eq!(replaced["owner"], "fixture");
@@ -6330,18 +6254,109 @@ fn forced_receipt_lock_acquisition_uses_timestamp_expiry() -> Result<(), Box<dyn
     let raw = fresh.to_string();
     fs::write(&path, &raw)?;
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "sample-unit",
-            "fixture",
-            1_800,
-            true,
-            TS,
-            LockAge::Receipt,
-        ),
+        acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1_800, true, TS),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(path)?, raw);
+    Ok(())
+}
+
+/// Receipts without a readable age use file age under every governance mode.
+#[test]
+fn acquisition_uses_mtime_for_receipts_without_a_readable_age()
+-> Result<(), Box<dyn std::error::Error>> {
+    let nested = format!("{}0{}", "[".repeat(150), "]".repeat(150));
+    for (preset, required, force) in [
+        ("minimal", false, false),
+        ("strict", true, false),
+        ("strict", true, true),
+    ] {
+        let (_directory, pm_root) = root(&format!(
+            r#"{{"governance":{{"preset":"{preset}","force_required_for_stale_lock":{required}}},"locks":{{"ttl_seconds":1800}}}}"#
+        ))?;
+        let settings = read_settings(&pm_root)?;
+        let path = pm_root.join("locks/sample-unit.lock");
+        fs::create_dir_all(pm_root.join("locks"))?;
+        for (created, extension) in [
+            ("2026-13-01T00:00:00Z", "null"),
+            ("not a date 7x", "null"),
+            ("Dec 23, 2026 05:00:00 GMT", "null"),
+            (TS, "1e999"),
+            (TS, nested.as_str()),
+        ] {
+            let raw = format!(
+                r#"{{"id":"sample-unit","owner":"incumbent","pid":0,"created_at":"{created}","ttl_seconds":1800,"extension":{extension}}}"#
+            );
+            assert_eq!(
+                serde_json::from_str::<Value>(&raw).is_ok(),
+                extension == "null"
+            );
+            assert!(serde_json::from_str::<&serde_json::value::RawValue>(&raw).is_ok());
+            for (mtime, expired) in [(SystemTime::now(), false), (UNIX_EPOCH, true)] {
+                fs::write(&path, &raw)?;
+                fs::File::options()
+                    .write(true)
+                    .open(&path)?
+                    .set_modified(mtime)?;
+                let result = acquire_lock(&pm_root, "sample-unit", "fixture", &settings, force, 0);
+                if !expired {
+                    assert!(
+                        matches!(result, Err(PmRustError::LockConflict { .. })),
+                        "fresh {created} / {extension} / {preset} / force={force}"
+                    );
+                } else if required && !force {
+                    assert!(matches!(
+                        result,
+                        Err(PmRustError::OwnershipRefusal { context, .. })
+                            if context["code"] == "stale_lock_requires_override"
+                    ));
+                } else {
+                    let lock = result?;
+                    let receipt: Value = serde_json::from_slice(&fs::read(&path)?)?;
+                    assert_eq!(receipt["owner"], "fixture");
+                    drop(lock);
+                    assert!(!path.exists());
+                    continue;
+                }
+                assert_eq!(fs::read_to_string(&path)?, raw);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A missing lock directory leaves the reclamation attempt retryable.
+#[test]
+fn acquisition_reports_missing_lock_directory_as_contention()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let locks = pm_root.join("locks");
+    let path = locks.join("sample-unit.lock");
+    assert!(matches!(
+        create_or_reclaim_lock(&pm_root, &path, "{}", "sample-unit", 1800, true, TS),
+        Err(PmRustError::LockConflict { id }) if id == "sample-unit"
+    ));
+    assert!(!locks.exists());
+    Ok(())
+}
+
+/// A nonregular incumbent is an I/O fault after the exclusive create finds it.
+#[cfg(unix)]
+#[test]
+fn acquisition_propagates_incumbent_symlink_io_fault() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-unit.lock");
+    let target = pm_root.join("fixture");
+    fs::write(&target, b"preserve the target")?;
+    std::os::unix::fs::symlink(&target, &path)?;
+    assert!(matches!(
+        acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, true, TS),
+        Err(PmRustError::Io { path: failed, source })
+            if failed == path && source.kind() == ErrorKind::InvalidInput
+    ));
+    assert_eq!(fs::read_link(path)?, target);
+    assert_eq!(fs::read(target)?, b"preserve the target");
     Ok(())
 }
 
@@ -6368,27 +6383,13 @@ fn dead_owner_recovery_requires_a_durable_intent() -> Result<(), Box<dyn std::er
     fs::write(&path, &raw)?;
     fs::write(pm_root.join("locks/recoveries"), "blocked audit directory")?;
     assert!(matches!(
-        acquire_lock(
-            &pm_root,
-            "sample-unit",
-            "alpha",
-            &LockSettings::default(),
-            false,
-            LockSettings::default().wait_ms,
-        ),
+        acquire_lock(&pm_root, "sample-unit", "alpha", &locks(1_800), false, 0,),
         Err(PmRustError::Io { .. })
     ));
     assert_eq!(fs::read_to_string(&path)?, raw);
     fs::remove_file(pm_root.join("locks/recoveries"))?;
     RECOVERY_SYNC_HOOK.set(retain_recovery_directory);
-    let refused = acquire_lock(
-        &pm_root,
-        "sample-unit",
-        "alpha",
-        &LockSettings::default(),
-        false,
-        0,
-    );
+    let refused = acquire_lock(&pm_root, "sample-unit", "alpha", &locks(1_800), false, 0);
     RECOVERY_SYNC_HOOK.set(keep_recovery_directory);
     assert!(
         matches!(refused, Err(PmRustError::Io { source, .. }) if source.kind() == ErrorKind::NotFound)
@@ -6399,15 +6400,17 @@ fn dead_owner_recovery_requires_a_durable_intent() -> Result<(), Box<dyn std::er
         fs::read_dir(pm_root.join("locks/recoveries.retained"))?.count(),
         1
     );
-    let guard = acquire_lock(
-        &pm_root,
-        "sample-unit",
-        "alpha",
-        &LockSettings::default(),
-        false,
-        LockSettings::default().wait_ms,
-    )?;
-    assert_eq!(fs::read_dir(pm_root.join("locks/recoveries"))?.count(), 1);
+    assert!(confirmed_dead_owner(&owner));
+    let guard = acquire_lock(&pm_root, "sample-unit", "alpha", &locks(1_800), false, 0)?;
+    let replacement: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(replacement["owner"], "alpha");
+    assert_ne!(replacement["token"], owner["token"]);
+    let mut records = fs::read_dir(pm_root.join("locks/recoveries"))?;
+    let audit = records.next().ok_or("missing recovery audit")??;
+    assert!(records.next().is_none());
+    let audit: Value = serde_json::from_slice(&fs::read(audit.path())?)?;
+    assert_eq!(audit["event"], "owner_dead_recovery_attempt");
+    assert_eq!(audit["lock"], owner);
     drop(guard);
     Ok(())
 }
@@ -6544,8 +6547,11 @@ fn stale_owner_disappearance_is_contention_not_a_write_failure()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("sample-vanished.lock");
+    fs::write(&path, "observed owner")?;
+    let incumbent = observe_incumbent(&path)?;
+    fs::remove_file(&path)?;
     assert!(matches!(
-        remove_stale_lock(&path, "observed owner", None, "sample-vanished"),
+        remove_incumbent(&path, "sample-vanished", &incumbent),
         Err(PmRustError::LockConflict { .. })
     ));
     for kind in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
@@ -6564,8 +6570,8 @@ fn stale_owner_disappearance_is_contention_not_a_write_failure()
     ));
     fs::create_dir(&path)?;
     assert!(matches!(
-        remove_stale_lock(&path, "observed owner", None, "sample-vanished"),
-        Err(PmRustError::Io { .. })
+        remove_incumbent(&path, "sample-vanished", &incumbent),
+        Err(PmRustError::Io { path: failed, .. }) if failed == path
     ));
     Ok(())
 }
@@ -6576,11 +6582,25 @@ fn resolved_zero_wait_budget_is_used_without_rereading_settings()
 -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, pm_root) = root(&mutation_settings(2_000))?;
     create_item(&pm_root, request())?;
-    let configured = read_settings(&pm_root)?.locks;
-    assert_eq!(configured.wait_ms, 2_000);
-    let held = acquire_lock(&pm_root, "sample-unit", "holder", &configured, false, 0)?;
+    let configured_settings = read_settings(&pm_root)?;
+    assert_eq!(configured_settings.locks.wait_ms, 2_000);
+    let held = acquire_lock(
+        &pm_root,
+        "sample-unit",
+        "holder",
+        &configured_settings,
+        false,
+        0,
+    )?;
     ITEM_LOCK_ATTEMPTS.set(0);
-    let outcome = acquire_lock(&pm_root, "sample-unit", "contender", &configured, false, 0);
+    let outcome = acquire_lock(
+        &pm_root,
+        "sample-unit",
+        "contender",
+        &configured_settings,
+        false,
+        0,
+    );
     assert!(matches!(outcome, Err(PmRustError::LockConflict { .. })));
     assert_eq!(ITEM_LOCK_ATTEMPTS.get(), 1);
     drop(held);
@@ -6595,20 +6615,20 @@ fn stale_lock_replacement_with_identical_bytes_is_preserved()
     let path = directory.path().join("sample-owner.lock");
     let raw = "legacy tokenless receipt";
     fs::write(&path, raw)?;
-    let (existing, observed) = read_lock_owner(&path)?;
-    assert!(lock_identity_unchanged(&path, Some(&observed)));
+    let incumbent = observe_incumbent(&path)?;
+    assert!(lock_identity_unchanged(&path, Some(&incumbent.identity)));
     assert!(!lock_identity_unchanged(&path, None));
     fs::rename(&path, directory.path().join("retired.lock"))?;
     fs::write(&path, raw)?;
     assert!(matches!(
-        remove_stale_lock(&path, &existing, Some(&observed), "sample-owner"),
+        replace_incumbent(&path, "new lease", "sample-owner", &incumbent),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(&path)?, raw);
-    let (_, replacement) = read_lock_owner(&path)?;
-    remove_stale_lock(&path, raw, Some(&replacement), "sample-owner")?;
+    let replacement = observe_incumbent(&path)?;
+    remove_incumbent(&path, "sample-owner", &replacement)?;
     assert!(!path.exists());
-    assert!(!lock_identity_unchanged(&path, Some(&observed)));
+    assert!(!lock_identity_unchanged(&path, Some(&incumbent.identity)));
     assert!(read_lock_owner(&path).is_err());
     fs::write(&path, [0xff])?;
     assert!(read_lock_owner(&path).is_err());
@@ -7189,7 +7209,6 @@ fn session_acquisition_refreshes_the_clock_on_retry() -> Result<(), Box<dyn std:
         ttl,
         false,
         "2026-08-07T10:06:30.000Z",
-        LockAge::Receipt,
     )?;
     assert!(matches!(
         acquire_session_lock(&pm_root, ttl, lock_retry(0), || TS.to_owned()),
@@ -7216,15 +7235,7 @@ fn session_acquisition_refreshes_the_clock_on_retry() -> Result<(), Box<dyn std:
 #[test]
 fn session_acquisition_honors_the_incumbent_ttl() -> Result<(), Box<dyn std::error::Error>> {
     let (_temp, pm_root) = root("{}")?;
-    let incumbent = acquire_lock_attempt(
-        &pm_root,
-        "session-state",
-        "unit-agent",
-        7200,
-        false,
-        TS,
-        LockAge::Receipt,
-    )?;
+    let incumbent = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 7200, false, TS)?;
     let raw = fs::read(&incumbent.path)?;
     let after_default = "2026-08-07T10:36:31.183Z";
     let path = &incumbent.path;
@@ -7247,46 +7258,24 @@ fn session_acquisition_honors_the_incumbent_ttl() -> Result<(), Box<dyn std::err
 /// Item writers respect a longer session lease on the shared lock path.
 #[test]
 fn item_acquisition_honors_the_session_lease() -> Result<(), Box<dyn std::error::Error>> {
-    for age in [
-        LockAge::Modified,
-        LockAge::Receipt,
-        LockAge::OwnershipReceipt,
-    ] {
-        let (_temp, pm_root) = root("{}")?;
-        let incumbent = acquire_session_lock(&pm_root, 1800, lock_retry(0), || TS.to_owned())?;
-        let path = &incumbent.path;
-        let raw = fs::read(path)?;
-        for timestamp in ["2026-08-07T10:07:31.183Z", "2026-08-07T10:36:30.183Z"] {
-            assert!(matches!(
-                acquire_lock_attempt(
-                    &pm_root,
-                    "session-state",
-                    "unit-agent",
-                    60,
-                    true,
-                    timestamp,
-                    age
-                ),
-                Err(PmRustError::LockConflict { .. })
-            ));
-            assert_eq!(fs::read(path)?, raw);
-        }
-        let expired = "2026-08-07T10:36:30.184Z";
-        let lock = acquire_lock_attempt(
-            &pm_root,
-            "session-state",
-            "unit-agent",
-            60,
-            true,
-            expired,
-            age,
-        )?;
-        let receipt: Value = serde_json::from_slice(&fs::read(&lock.path)?)?;
-        assert_eq!(receipt["ttl_seconds"], 60);
-        assert_eq!(receipt["owner"], "unit-agent");
-        drop(incumbent);
-        assert!(lock.path.exists());
+    let (_temp, pm_root) = root("{}")?;
+    let incumbent = acquire_session_lock(&pm_root, 1800, lock_retry(0), || TS.to_owned())?;
+    let path = &incumbent.path;
+    let raw = fs::read(path)?;
+    for timestamp in ["2026-08-07T10:07:31.183Z", "2026-08-07T10:36:30.183Z"] {
+        assert!(matches!(
+            acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, true, timestamp),
+            Err(PmRustError::LockConflict { .. })
+        ));
+        assert_eq!(fs::read(path)?, raw);
     }
+    let expired = "2026-08-07T10:36:30.184Z";
+    let lock = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, true, expired)?;
+    let receipt: Value = serde_json::from_slice(&fs::read(&lock.path)?)?;
+    assert_eq!(receipt["ttl_seconds"], 60);
+    assert_eq!(receipt["owner"], "unit-agent");
+    drop(incumbent);
+    assert!(lock.path.exists());
     Ok(())
 }
 
@@ -7307,48 +7296,33 @@ fn item_acquisition_recognizes_an_aliased_session_lease() -> Result<(), Box<dyn 
         fs::hard_link(&incumbent.path, &alias)?;
     }
     let after_item_ttl = "2026-08-07T10:07:31.183Z";
-    for age in [
-        LockAge::Modified,
-        LockAge::Receipt,
-        LockAge::OwnershipReceipt,
-    ] {
-        assert!(matches!(
-            acquire_lock_attempt(
-                &pm_root,
-                "Session-State",
-                "writer",
-                60,
-                true,
-                after_item_ttl,
-                age
-            ),
-            Err(PmRustError::LockConflict { .. })
-        ));
-        assert_eq!(fs::read(&alias)?, raw);
-        assert_eq!(fs::read(&incumbent.path)?, raw);
-    }
+    assert!(matches!(
+        acquire_lock_attempt(
+            &pm_root,
+            "Session-State",
+            "writer",
+            60,
+            true,
+            after_item_ttl
+        ),
+        Err(PmRustError::LockConflict { .. })
+    ));
+    assert_eq!(fs::read(&alias)?, raw);
+    assert_eq!(fs::read(&incumbent.path)?, raw);
 
     let distinct = incumbent.path.with_file_name("distinct.lock");
     fs::write(&distinct, &raw)?;
-    let lock = acquire_lock_attempt(
-        &pm_root,
-        "distinct",
-        "writer",
-        60,
-        true,
-        after_item_ttl,
-        LockAge::Receipt,
-    )?;
+    let lock = acquire_lock_attempt(&pm_root, "distinct", "writer", 60, true, after_item_ttl)?;
     assert_eq!(lock.path, distinct);
     assert_ne!(fs::read(&distinct)?, raw);
     assert_eq!(fs::read(&incumbent.path)?, raw);
     Ok(())
 }
 
-/// Unusable shared receipts retain each writer's original expiry fallback.
+/// An old undated shared receipt requires an override and is replaced under force.
 #[test]
-fn unusable_shared_receipt_uses_the_original_expiry_clock() -> Result<(), Box<dyn std::error::Error>>
-{
+fn unusable_shared_receipt_is_expired_and_replaced_under_force()
+-> Result<(), Box<dyn std::error::Error>> {
     let (_temp, pm_root) = root("{}")?;
     let incumbent = acquire_session_lock(&pm_root, 1800, lock_retry(0), || TS.to_owned())?;
     let path = &incumbent.path;
@@ -7356,28 +7330,20 @@ fn unusable_shared_receipt_uses_the_original_expiry_clock() -> Result<(), Box<dy
     receipt["created_at"] = serde_json::json!("unknown");
     let raw = serde_json::to_vec(&receipt)?;
     fs::write(path, &raw)?;
+    fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(UNIX_EPOCH)?;
+    let refused = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, false, TS)
+        .err()
+        .ok_or("expected undated receipt refusal")?;
     assert!(matches!(
-        acquire_lock_attempt(
-            &pm_root,
-            "session-state",
-            "unit-agent",
-            60,
-            true,
-            TS,
-            LockAge::Modified
-        ),
-        Err(PmRustError::LockConflict { .. })
+        refused,
+        PmRustError::OwnershipRefusal { ref context, .. }
+            if context["code"] == "stale_lock_requires_override"
     ));
     assert_eq!(fs::read(path)?, raw);
-    let replacement = acquire_lock_attempt(
-        &pm_root,
-        "session-state",
-        "unit-agent",
-        60,
-        true,
-        TS,
-        LockAge::Receipt,
-    )?;
+    let replacement = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, true, TS)?;
     let replaced: Value = serde_json::from_slice(&fs::read(&replacement.path)?)?;
     assert_eq!(replaced["owner"], "unit-agent");
     Ok(())
@@ -7420,15 +7386,7 @@ fn forced_start_records_its_durable_claim_on_status_fence_conflict()
 #[test]
 fn expired_session_lease_refuses_its_own_staged_write() -> Result<(), Box<dyn std::error::Error>> {
     let (_temp, pm_root) = root("{}")?;
-    let lock = acquire_lock_attempt(
-        &pm_root,
-        "session-state",
-        "session-state",
-        1,
-        true,
-        TS,
-        LockAge::Receipt,
-    )?;
+    let lock = acquire_lock_attempt(&pm_root, "session-state", "session-state", 1, true, TS)?;
     let staged = pm_root.join("prepared");
     let path = pm_root.join("runtime/session.json");
     fs::write(&staged, "expired")?;
@@ -7852,6 +7810,65 @@ fn sdk_close_ended_owner_cannot_release_or_pause_replacement()
     Ok(())
 }
 
+#[test]
+fn writer_lock_expiry_uses_a_strict_millisecond_boundary() {
+    let now = "2026-08-22T10:00:00.001Z";
+    for (created, expected) in [
+        ("2026-08-22T09:59:59.002Z", Some(false)),
+        ("2026-08-22T09:59:59.001Z", Some(false)),
+        ("2026-08-22T09:59:59.000Z", Some(true)),
+        ("not-a-date", None),
+    ] {
+        let receipt = serde_json::json!({"created_at":created});
+        assert_eq!(
+            writer_receipt_expired(&receipt, now, 1),
+            expected,
+            "{created}"
+        );
+    }
+    assert_eq!(writer_receipt_expired(&Value::Null, now, 1), None);
+}
+
+#[test]
+fn writer_file_age_keeps_unknown_future_and_exact_ttl() {
+    let ttl = 10;
+    let now = UNIX_EPOCH + Duration::from_secs(ttl);
+    assert!(!writer_file_expired(Ok(UNIX_EPOCH), now, ttl));
+    assert!(writer_file_expired(
+        Ok(UNIX_EPOCH),
+        // Windows stores system time in steps of 100 nanoseconds.
+        now + Duration::from_micros(1),
+        ttl
+    ));
+    assert!(!writer_file_expired(
+        Ok(now + Duration::from_secs(1)),
+        now,
+        ttl
+    ));
+    assert!(!writer_file_expired(
+        Err(std::io::Error::other("missing file age")),
+        now,
+        ttl
+    ));
+}
+
+#[test]
+fn collection_refuses_unreadable_lock_settings_before_acquisition()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("invalid settings")?;
+    let options = crate::CollectionOptions {
+        author: "fixture".to_owned(),
+        add: vec!["src/main.rs".to_owned()],
+        ..crate::CollectionOptions::default()
+    };
+    let edit = crate::collections::prepare("files", &options, &pm_root, &pm_root)?;
+    assert!(matches!(
+        collection_item(&pm_root, "sample-unit", "files", &options, edit, None),
+        Err(PmRustError::InvalidCreateRequest { reason }) if reason.starts_with("invalid settings.json")
+    ));
+    Ok(())
+}
+
 /// Callers of the public SDK cannot replay a credential projection as evidence.
 #[test]
 fn terminal_retry_sdk_withholds_redacted_evidence() -> Result<(), Box<dyn std::error::Error>> {
@@ -8017,8 +8034,13 @@ fn update_guard_reports_completed_journal_recovery() -> Result<(), Box<dyn std::
 /// Both SDK refusal variants expose only the documented stale-lease context.
 #[test]
 fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let path = root.to_str().ok_or("UTF-8 tracker path")?;
+    let expected = ["pm", "--pm-path", path, "gc", "--scope", "locks"];
     let refusal = || {
         stale_ownership_lock_refusal(
+            root,
             "sample-unit",
             &Ok(
                 serde_json::json!({"created_at":"2000-01-01T00:00:00Z","ttl_seconds":1,"id":"sample-unit","pid":0,"owner":"fixture"}),
@@ -8039,7 +8061,9 @@ fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn st
         let steps = context["next_steps"].as_array().ok_or("SDK next steps")?;
         assert!(
             steps.windows(2).any(|pair| {
-                pair[0] == "pm gc --scope locks" && pair[1] == "Add --dry-run to preview cleanup."
+                crate::parse_recovery_command(pair[0].as_str().unwrap_or_default())
+                    .is_some_and(|argv| argv == expected)
+                    && pair[1] == "Add --dry-run to preview cleanup."
             }),
             "{steps:?}"
         );

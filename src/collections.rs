@@ -1076,7 +1076,9 @@ fn note_conflict_refusal(
         return refusal(detail, 4, context);
     }
     let (binary, base_args) = if let Some((pm_root, cwd)) = retry_scope {
-        let Some((path, cwd)) = pm_root.to_str().zip(cwd.to_str()) else {
+        let Some((path, cwd)) = crate::exact_recovery_arg(pm_root.as_os_str())
+            .zip(crate::exact_recovery_arg(cwd.as_os_str()))
+        else {
             context["next_steps"] = json!([format!(
                 "{} The tracker or invocation path cannot be encoded as UTF-8 retry arguments.",
                 crate::refusal::note_conflict_repair(key)

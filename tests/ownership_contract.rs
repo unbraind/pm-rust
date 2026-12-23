@@ -360,22 +360,7 @@ fn sdk_selection_preserves_identity_and_refusal_boundaries() -> TestResult {
         false
     );
     workspace.release(&alpha)?;
-    let lock = workspace.pm_root().join("locks/sample-one.lock");
-    fs::write(&lock, [0xff])?;
-    assert!(matches!(
-        workspace.claim_next(&alpha, &default, &selection),
-        Err(PmRustError::Io { .. })
-    ));
-    fs::write(
-        &lock,
-        serde_json::to_vec(
-            &json!({"created_at":pm_rust::current_timestamp(), "owner":"fixture-holder"}),
-        )?,
-    )?;
-    assert!(
-        matches!(workspace.claim_next(&alpha, &default, &selection), Err(PmRustError::OwnershipRefusal {context,..}) if context["code"]=="lock_conflict")
-    );
-    fs::remove_file(lock)?;
+    assert_ranked_lock_boundaries(&workspace, &alpha, &default, &selection)?;
     let identity = AuthorIdentity::resolve(
         None,
         None,
@@ -415,6 +400,58 @@ fn sdk_selection_preserves_identity_and_refusal_boundaries() -> TestResult {
         0
     );
     Ok(())
+}
+
+/// Ranked selection keeps I/O, stale-receipt and live contention outcomes distinct.
+fn assert_ranked_lock_boundaries(
+    workspace: &Workspace,
+    alpha: &OwnershipItem,
+    options: &OwnershipOptions,
+    selection: &SelectionOptions,
+) -> TestResult {
+    let lock = workspace.pm_root().join("locks/sample-one.lock");
+    let mut available = alpha.clone();
+    available.if_available = true;
+    fs::create_dir(&lock)?;
+    assert!(matches!(
+        workspace.claim_next(&available, options, selection),
+        Err(PmRustError::Io { path, .. }) if path == lock
+    ));
+    assert!(lock.is_dir());
+    fs::remove_dir(&lock)?;
+
+    fs::write(&lock, [0xff])?;
+    assert!(matches!(
+        workspace.claim_next(&available, options, selection),
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "stale_lock_requires_override"
+    ));
+    assert_eq!(fs::read(&lock)?, [0xff]);
+    available.force = true;
+    let claimed = workspace.claim_next(&available, options, selection)?;
+    assert_eq!(claimed["id"], "sample-one");
+    assert_eq!(claimed["available"], true);
+    assert!(!lock.exists());
+    workspace.release(alpha)?;
+
+    fs::write(&lock, fresh_lock_receipt()?)?;
+    assert!(matches!(
+        workspace.claim_next(alpha, options, selection),
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "lock_conflict"
+    ));
+    fs::remove_file(lock)?;
+    Ok(())
+}
+
+fn fresh_lock_receipt() -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&json!({
+        "id": "sample-one",
+        "created_at": pm_rust::current_timestamp(),
+        "owner": "competing-agent",
+        "pid": 0,
+        "ttl_seconds": 1800
+    }))
 }
 
 #[path = "support/process_environment.rs"]
@@ -601,9 +638,7 @@ fn ownership_lock_refusal_precedes_corpus_validation() -> TestResult {
     )?;
     fs::write(
         workspace.pm_root().join("locks/sample-one.lock"),
-        serde_json::to_vec(
-            &json!({"created_at":pm_rust::current_timestamp(),"author":"competing-agent"}),
-        )?,
+        fresh_lock_receipt()?,
     )?;
     assert!(
         matches!(workspace.claim(&request("alpha")), Err(PmRustError::OwnershipRefusal {context,..}) if context["code"]=="lock_conflict")

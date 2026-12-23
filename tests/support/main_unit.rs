@@ -323,7 +323,7 @@ fn owned_published_argument_streams() {
     }
 }
 
-/// New command dispatchers persist real collections and propagate read/mutation failures.
+#[expect(clippy::too_many_lines, reason = "shared workspace fixture")]
 #[test]
 fn search_and_collection_dispatch_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     use clap::Parser as _;
@@ -396,6 +396,31 @@ fn search_and_collection_dispatch_boundaries() -> Result<(), Box<dyn std::error:
         workspace.get("sample-a")?.metadata.extra["files"][0]["path"],
         "src/lib.rs"
     );
+    for (command, flag, value, collection) in [
+        ("files", "--remove", "src/lib.rs", "files"),
+        ("test", "--remove-index", "1", "tests"),
+    ] {
+        run(Cli::try_parse_from([
+            "pm-rust",
+            "--workspace",
+            directory.path().to_str().ok_or("invalid path")?,
+            command,
+            "sample-a",
+            flag,
+            value,
+            "--author",
+            "fixture",
+        ])?)?;
+        assert!(
+            workspace
+                .get("sample-a")?
+                .metadata
+                .extra
+                .get(collection)
+                .and_then(serde_json::Value::as_array)
+                .is_none_or(Vec::is_empty)
+        );
+    }
     let page = workspace.search("rust", &pm_rust::SearchOptions::default())?;
     assert!(super::write_search_to(&mut WriteFailure, &page, true).is_err());
     let unavailable = fs::canonicalize(directory.path().join("absent-cwd"));
@@ -1142,6 +1167,59 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
     );
 }
 
+/// General prose survives only when it contains no recovery command or command-field reference.
+#[test]
+fn unscoped_recovery_distinguishes_command_instructions_from_prose() {
+    let commands = [
+        "pm --help",
+        "pm gc --scope locks",
+        "pm-rust files item-a --add path=a.rs",
+        "Run \"pm history item-a\" to inspect the write.",
+        "Retry as pm claim item-a.",
+        "Run the suggested pm update, then retry close.",
+        "Use pm list to inspect the tracker.",
+        "To stop requiring reasons, run: pm config set governance-require-close-reason --policy disabled",
+        "For non-terminal reassignment, prefer \"pm claim <ID>\" before running other mutations.",
+        "Verify the filters or run pm next to inspect all ready work.",
+        "Add keyword terms alongside the inline filters, or use pm list for pure tag/status/type/priority filtering.",
+        "Take the item first with a coordinated pm claim --force as the same author only when that takeover is approved.",
+        "Run `recovery.suggested_retry` when available.",
+        "Use recovery.suggested_retry_args.",
+        "Without it, record the evidence with recovery.next_best_command, then repeat the original close.",
+        "Remove the lease only after confirming its owner is gone. pm gc --scope locks keeps undated receipts.",
+        "Use the selected tracker. See pm history for background.",
+        "Ask pm claim to release or hand off item-a.",
+        "The recovery.suggested_retry field describes a possible repair.",
+    ];
+    let advice = [
+        "Remove the lease only after confirming its owner is gone.",
+        "pm records this fact in the workspace.",
+        "pm",
+    ];
+    let mut payload = serde_json::json!({
+        "next_steps": commands.into_iter().chain(advice).collect::<Vec<_>>(),
+    });
+    super::remove_unscoped_recovery(&mut payload);
+    assert_eq!(payload["next_steps"], serde_json::json!(advice));
+}
+
+/// An unfamiliar lead-in still withholds the command it introduces.
+#[test]
+fn unscoped_recovery_withholds_unknown_command_lead_in() {
+    for mut payload in [
+        serde_json::json!({}),
+        serde_json::json!({"code":"stale_lock_requires_override"}),
+        serde_json::json!({
+            "code":"stale_lock_requires_override",
+            "details":{"lock_path":"locks/item-a.lock"}
+        }),
+    ] {
+        payload["next_steps"] = serde_json::json!(["Consider pm gc --scope locks"]);
+        super::remove_unscoped_recovery(&mut payload);
+        assert!(payload.get("next_steps").is_none(), "{payload}");
+    }
+}
+
 /// A generic close refusal may still carry evidence that only a later step failed.
 #[cfg(unix)]
 #[test]
@@ -1160,7 +1238,7 @@ fn unscoped_partial_close_fallback_respects_completed_work() {
     }));
 }
 
-/// A non-UTF-8 argument is published lossily inside the normal cursor refusal.
+/// Lossy diagnostics keep the cursor refusal shape before final recovery projection.
 #[cfg(any(unix, windows))]
 #[test]
 fn non_utf8_arguments_publish_the_cursor_refusal_envelope() {
@@ -3280,12 +3358,25 @@ fn assert_close_stale_release_recovery(
         let mut expired: serde_json::Value = serde_json::from_str(raw)?;
         expired["created_at"] = serde_json::json!(created);
         fs::write(path, expired.to_string())?;
+        if created == "unknown" {
+            // Without a readable date the lease expires by file age.
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
+        }
         let identity = AuthorIdentity::resolve(Some("alpha"), None, &BTreeMap::new());
         let Some(pm_rust::PmRustError::CommandRefusal {
             detail,
             exit_code,
             context,
-        }) = super::release_after_close(workspace, request, identity).err()
+        }) = super::refusal::with_cli_tracker(
+            super::Invocation::parse(scoped_args)
+                .scope()
+                .map(std::path::PathBuf::from),
+            || super::release_after_close(workspace, request, identity),
+        )
+        .err()
         else {
             return Err("expected a stale-lock release refusal after close".into());
         };

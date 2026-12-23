@@ -1455,7 +1455,8 @@ fn run_cli() -> ExitCode {
         .and_then(|workspace| workspace.context_settings_warning());
     // Keep the parsed OS path for replay safety before diagnostics project argv lossily.
     let tracker_scope = cli.workspace.clone();
-    match run(cli) {
+    let explicit = Invocation::parse(&raw).scope().is_some();
+    match refusal::with_cli_tracker(explicit.then(|| tracker_scope.clone()), || run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let tracker_scope = refusal_tracker_scope(tracker_scope, &raw);
@@ -1717,28 +1718,28 @@ fn complete_refusal(payload: &serde_json::Value, raw: &[String]) -> serde_json::
     complete_scoped_refusal(payload, raw, None)
 }
 
-/// Finalizes recovery against the original OS path before projecting diagnostics.
+/// Finalizes recovery against the original OS arguments before projecting diagnostics.
 fn complete_scoped_refusal(
     source: &serde_json::Value,
     raw: &[String],
     tracker_scope: Option<&Path>,
 ) -> serde_json::Value {
     let mut payload = source.clone();
-    let scope_lost = tracker_scope.is_some_and(|path| path.to_str().is_none());
-    if scope_lost {
+    let omission = recovery_omission(tracker_scope);
+    if omission.is_some() {
         remove_unscoped_recovery(&mut payload);
     } else {
         preserve_refusal_scope(&mut payload, raw);
         bind_recovery_examples(&mut payload);
     }
-    if !scope_lost && payload["code"] == "item_revision_conflict" {
+    if omission.is_none() && payload["code"] == "item_revision_conflict" {
         refusal::revision_guidance(
             &mut payload,
             Some(&invocation_scope(raw)),
             json_requested(raw),
         );
     }
-    if !scope_lost && payload["code"] == "release_claim_ended_by_close" {
+    if omission.is_none() && payload["code"] == "release_claim_ended_by_close" {
         // The pause ownership refusal supplies its storage ID together with
         // the holder and takeover guidance.
         let id = payload["item_id"].as_str().unwrap_or_default();
@@ -1769,9 +1770,9 @@ fn complete_scoped_refusal(
         );
     }
     refusal::redact(&mut payload, raw);
-    if scope_lost {
+    if let Some(reason) = omission {
         use std::fmt::Write as _;
-        let mut step = refusal::SCOPE_LOSS_STEP.to_owned();
+        let mut step = reason.to_owned();
         if let Some(completed) = completed_recovery_step(source) {
             let _ = write!(
                 step,
@@ -1785,7 +1786,11 @@ fn complete_scoped_refusal(
         steps.retain(|existing| {
             !matches!(
                 existing.as_str(),
-                Some(refusal::SCOPE_LOSS_STEP | refusal::STALE_LOCK_PREVIEW)
+                Some(
+                    refusal::SCOPE_LOSS_STEP
+                        | refusal::ARGUMENT_LOSS_STEP
+                        | refusal::STALE_LOCK_PREVIEW
+                )
             )
         });
         steps.insert(0, step.into());
@@ -1808,6 +1813,17 @@ fn complete_scoped_refusal(
         ));
     }
     payload
+}
+
+/// Checks the native argv before any diagnostic projection can qualify as recovery.
+fn recovery_omission(tracker_scope: Option<&Path>) -> Option<&'static str> {
+    if tracker_scope.is_some_and(|path| pm_rust::exact_recovery_arg(path.as_os_str()).is_none()) {
+        return Some(refusal::SCOPE_LOSS_STEP);
+    }
+    std::env::args_os()
+        .skip(1)
+        .any(|arg| pm_rust::exact_recovery_arg(&arg).is_none())
+        .then_some(refusal::ARGUMENT_LOSS_STEP)
 }
 
 const EXACT_RETRY_STEP: &str =
@@ -1967,7 +1983,7 @@ fn write_identity_refusal(
     let raw = raw_invocation();
     let scope = refusal_tracker_scope(native_workspace_path(std::env::args_os().skip(1)), &raw);
     let mut scoped = payload.clone();
-    if scope.to_str().is_some() {
+    if recovery_omission(Some(&scope)).is_none() {
         preserve_refusal_scope(&mut scoped, &raw);
     } else {
         remove_unscoped_recovery(&mut scoped);
@@ -2181,12 +2197,25 @@ fn retain_unscoped_value(key: &str, value: &mut serde_json::Value) -> bool {
 
 /// Removes scoped commands and argv without losing the producer's facts or manual steps.
 fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
-    if let Some(fields) = payload.as_object_mut() {
+    for step in payload
+        .get_mut("next_steps")
+        .and_then(serde_json::Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(advice) = step
+            .as_str()
+            .and_then(|text| text.strip_suffix(refusal::STALE_LOCK_GC_SUFFIX))
+        {
+            *step = advice.into();
+        }
+    }
+    payload.as_object_mut().into_iter().for_each(|fields| {
         fields.retain(|key, value| {
             !matches!(key.as_str(), "recovery" | "examples" | "next_steps")
                 || retain_unscoped_value(key, value)
         });
-    }
+    });
 }
 
 /// Preserves ordinary command refusals and the published unhandled-error envelope.
@@ -2521,9 +2550,8 @@ fn instantiate_search_examples(result: &mut serde_json::Value, args: &[String]) 
 
 /// Removes native clock and discovery controls from published error recovery arguments.
 ///
-/// Callers pass `args_os` so a non-UTF-8 argument cannot panic this refusal
-/// path. Each argument is lossily owned, then published in the normal JSON
-/// envelope with exit code 2.
+/// The lossy projection is for diagnostics. Recovery is published only after
+/// checking the original OS arguments in `complete_scoped_refusal`.
 fn published_read_arguments<I, S>(args: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
