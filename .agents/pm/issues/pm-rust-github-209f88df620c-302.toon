@@ -1,0 +1,49 @@
+id: pm-rust-github-209f88df620c-302
+title: Refusals suggest a retry with a changed path when --artifact-cwd is not valid UTF-8
+description: "GH issue #302: https://github.com/unbraind/pm-rust/issues/302 · author @unbraind · created 2026-12-22T22:36:02Z · updated 2026-12-22T22:36:25Z"
+type: Issue
+pm_format_version: 4
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-rust#302","github_author:unbraind"
+created_at: "2026-12-22T22:36:02Z"
+updated_at: "2026-12-23T15:47:30.396Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-23T13:27:16.194Z"
+completed_at: "2026-12-23T13:27:16.194Z"
+author: pm-github
+estimated_minutes: 120
+acceptance_criteria: A retry is shown only when every argument is exactly representable; the check covers every path argument; output for representable arguments stays byte-identical.
+resolution: Recovery is built from the original operating system arguments through one exactness check.
+expected_result: No refusal suggests a changed path.
+actual_result: 58 representable cases match the binary from main byte for byte; the new regressions fail on main and pass here.
+comments[7]{created_at,author,text}:
+  "2026-12-23T13:03:33.254Z",codex-sol,"Plan: preserve native arguments through refusal construction, reject lossy retry and invocation output, and compare the representable controls with origin/main."
+  "2026-12-23T13:09:57.797Z",codex-sol,The new CLI regression reproduced the lossy artifact directory in all four recovery fields on origin/main. The path table also checks raw tracker paths and both separate and attached options.
+  "2026-12-23T13:14:26.612Z",codex-sol,"The linked refusal tests passed, including 58 byte comparisons with the origin/main binary. Unix fixtures verify separate and attached raw path options, and a literal replacement character remains replayable when it was supplied as valid UTF-8. Published pm 2026.12.20 rejects the native artifact directory option as unknown and still records the lossy path in normalized_args."
+  "2026-12-23T13:21:10.124Z",codex-sol,"Final checks passed with two Cargo build jobs. The linked comparison used a baseline binary built from origin/main at afc07d1. Targeted Linux refusal tests, cargo fmt --check, cargo clippy --locked --all-targets --all-features -- -D warnings, and the repository changelog check passed. The full suite and native Windows and macOS runs remain for CI."
+  "2026-12-23T14:01:29.378Z",codex-sol,"Round 2 review: the pre-fix CLI run reproduced the missing owner-confirmation step for a stale lock with a raw artifact directory. Recovery filtering now distinguishes instructions from references in manual advice. The explicit control-character tracker test reaches the existing readable cleanup fallback. All 12 targeted ordinary tests and 7 instrumented tests passed. Pinned-nightly LLVM coverage found no uncovered line, region, or branch outcome in the changed refusal filter or stale-lock cleanup function. Formatting, Clippy, and the changelog check passed. The full suite and native Windows and macOS jobs were not run locally."
+  "2026-12-23T14:30:42.941Z",codex-sol,"Round 3: restored the fail-closed recovery detector from 2373bea. The stale-lock producer supplies both the original wording and the command-free owner check. The omission path substitutes the owner check only for the exact generated step, then filters all advice. The unfamiliar lead-in regression failed before the fix and passed afterward. Targeted tests, scoped nightly branch coverage, formatting, Clippy, and the changelog check passed. The full suite and native Windows and macOS runs remain for CI."
+  "2026-12-23T15:47:30.394Z",codex-sol,"Round 4: the omission path strips only the constant GC explanation suffix and then applies the fail-closed filter. Quick shard target commands were identical in the two PR runs. The parsed CLI fixture now exercises both removal flags in the unit copy with the directory-error coverage. The full quick coverage recipe hit the local time cap before completing both shards and the repository-wide union. The focused report found a complete compiled copy for each affected function. The three native union fixtures passed. Targeted tests, formatting, Clippy, and the changelog check passed."
+files[5]{path,scope}:
+  src/collections.rs,project
+  src/command_line.rs,project
+  src/lib.rs,project
+  src/main.rs,project
+  tests/cli_dispatch.rs,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  CARGO_BUILD_JOBS=2 PM_RUST_BASELINE_BINARY=target/origin-main/pm-rust cargo test --locked --test cli_dispatch retry_refusals_,project,codex-sol,"2026-12-23T13:10:02.821Z",local_mutation,fix/exact-recovery-steps
+docs[1]{path,scope}:
+  docs/NATIVE_SEARCH_COLLECTIONS.md,project
+close_reason: "Fixed misleading retries: a refusal shows a retry command only when every original argument can be written exactly, and says why otherwise."
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-22T22:36:02Z"
+github_link_only: false
+github_number: 302
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-22T22:36:25Z"
+github_url: "https://github.com/unbraind/pm-rust/issues/302"
+body: "## Problem\nA refusal suggests a retry with a changed path when an argument other than the tracker path is not valid UTF-8. Such an argument is converted lossily (U+FFFD) and still ends up in `recovery.normalized_args`, `suggested_retry`, `suggested_retry_args` and `examples`.\n\n## Reproduction\nIn a tracker with an ordinary path, hold a fresh lock for `fx-1`, then run:\n\n`pm-rust --pm-path <tracker> files fx-1 --add path=a.rs,note=x --artifact-cwd <dir>/work-<0xFF> --json`\n\nThe `lock_conflict` refusal prints `--artifact-cwd <dir>/work-U+FFFD` as the retry. If a directory with that spelling exists too, the retry links another file. Otherwise it fails.\n\n## Acceptance criteria\n- A retry command or argv is shown only when every argument is exactly representable; otherwise it is omitted and the refusal says why.\n- The check covers every path argument, not only the tracker path.\n- Output for representable arguments stays byte-identical.\n\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-22T22:36:25Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-rust#181 - Refresh native parity to pm-cli 2026.11.18 [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"

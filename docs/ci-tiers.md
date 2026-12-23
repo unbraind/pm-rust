@@ -11,7 +11,8 @@ library, binary, example and benchmark targets. Integration targets are discover
 from Cargo metadata and assigned exactly once, with measured heavy differential
 targets balanced between shards. The non-required `Quick Rust <os> shard <n>`
 jobs feed the required `Rust <os>` aggregates. Each aggregate uses `needs` and
-`if: always()` and fails unless all shard and policy jobs succeeded. The matrix
+`if: always()` and fails unless all shard and policy jobs succeeded. It compares
+results only, so it runs on Linux for every OS. The matrix
 result deliberately requires success across all three platforms.
 
 `Release gate aggregate` similarly requires the platform shards, policy,

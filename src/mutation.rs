@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -60,7 +60,7 @@ pub struct CreateItem {
     /// Argv-derived provenance role recorded in the create-history entry.
     #[serde(default)]
     pub provenance_role: Option<String>,
-    /// Permit removal of a lock whose filesystem age exceeds the configured TTL.
+    /// Permit removal of a lock whose receipt age exceeds the configured TTL.
     #[serde(default)]
     pub force_stale_lock: bool,
 }
@@ -175,7 +175,7 @@ pub struct UpdateItem {
     /// Argv-derived provenance role recorded in the history entry.
     #[serde(default)]
     pub provenance_role: Option<String>,
-    /// Permit removal of a lock whose filesystem age exceeds the configured TTL.
+    /// Permit removal of a lock whose receipt age exceeds the configured TTL.
     #[serde(default)]
     pub force_stale_lock: bool,
 }
@@ -213,7 +213,7 @@ pub struct CommentItem {
     /// Argv-derived provenance role recorded in the history entry.
     #[serde(default)]
     pub provenance_role: Option<String>,
-    /// Permit removal of a lock whose filesystem age exceeds the configured TTL.
+    /// Permit removal of a lock whose receipt age exceeds the configured TTL.
     #[serde(default)]
     pub force_stale_lock: bool,
 }
@@ -238,7 +238,7 @@ pub struct CloseItem {
     /// Published inline closure fields and validation controls.
     #[serde(default, flatten)]
     pub fields: CloseFields,
-    /// Permit removal of a lock whose filesystem age exceeds the configured TTL.
+    /// Permit removal of a lock whose receipt age exceeds the configured TTL.
     #[serde(default)]
     pub force_stale_lock: bool,
 }
@@ -348,22 +348,8 @@ impl OwnershipGovernance {
     }
 }
 
-/// Chooses the expiry clock and how to report a lease that requires force.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum LockAge {
-    /// Older mutation callers use the incumbent file's modification time.
-    #[default]
-    Modified,
-    /// Published expiry uses the timestamp in the receipt.
-    Receipt,
-    /// Ownership and collection commands also explain an expired incumbent.
-    OwnershipReceipt,
-}
-
 #[derive(Debug, Deserialize)]
 struct LockSettings {
-    #[serde(skip)]
-    age: LockAge,
     #[serde(default = "default_lock_ttl")]
     ttl_seconds: u64,
     #[serde(default)]
@@ -376,7 +362,6 @@ impl Default for LockSettings {
         Self {
             ttl_seconds: default_lock_ttl(),
             wait_ms: 0,
-            age: LockAge::Modified,
         }
     }
 }
@@ -1091,11 +1076,15 @@ fn append_history_line(path: &Path, line: &str) -> Result<(), PmRustError> {
 }
 
 /// Acquires an item lock within the resolved budget; zero permits one immediate attempt.
+///
+/// Confirmed owner death permits early reclamation. Expired and permission-denied
+/// receipts require either a permissive preset or an explicit override. Receipt
+/// age uses the wall clock and the tracker TTL.
 fn acquire_lock(
     pm_root: &Path,
     id: &str,
     owner: &str,
-    locks: &LockSettings,
+    settings: &MutationSettings,
     force_stale: bool,
     wait_ms: u64,
 ) -> Result<ItemLock, PmRustError> {
@@ -1118,10 +1107,9 @@ fn acquire_lock(
             pm_root,
             id,
             owner,
-            locks.ttl_seconds,
-            force_stale,
+            settings.locks.ttl_seconds,
+            force_stale || !settings.governance.stale_requires_force(),
             &now_iso(),
-            locks.age,
         )
     })?;
     lock.wait_ms = wait_ms;
@@ -1183,7 +1171,6 @@ fn lock_wait_budget(raw: Option<&str>, fallback: u64) -> u64 {
 
 /// Attempts one immediate lock acquisition, optionally reclaiming an expired
 /// unchanged owner.
-#[allow(clippy::too_many_arguments)]
 fn acquire_lock_attempt(
     pm_root: &Path,
     id: &str,
@@ -1191,7 +1178,6 @@ fn acquire_lock_attempt(
     ttl_seconds: u64,
     force_stale: bool,
     timestamp: &str,
-    age: LockAge,
 ) -> Result<ItemLock, PmRustError> {
     let locks = pm_root.join("locks");
     // `if let` instead of `.map_err(..)` avoids a per-instantiation closure
@@ -1218,7 +1204,15 @@ fn acquire_lock_attempt(
         serde_json::to_string_pretty(&payload).unwrap_or_default()
     );
     let _gate = acquire_cleanup_gate(&locks, id, ttl_seconds)?;
-    create_or_reclaim_lock(&path, &raw, id, ttl_seconds, force_stale, timestamp, age)
+    create_or_reclaim_lock(
+        pm_root,
+        &path,
+        &raw,
+        id,
+        ttl_seconds,
+        force_stale,
+        timestamp,
+    )
 }
 
 /// Holds off native lease replacement while the current holder publishes.
@@ -1386,13 +1380,13 @@ fn same_gate_identity(observed: &GateObservation, current: &GateObservation) -> 
 
 /// Initializes or replaces one lock while its publication gate is held.
 fn create_or_reclaim_lock(
+    pm_root: &Path,
     path: &Path,
     raw: &str,
     id: &str,
     ttl_seconds: u64,
     force_stale: bool,
     timestamp: &str,
-    age: LockAge,
 ) -> Result<ItemLock, PmRustError> {
     match create_lock_file(path, raw, id) {
         Ok(lock) => return Ok(lock),
@@ -1404,61 +1398,144 @@ fn create_or_reclaim_lock(
     // The same pending-delete window applies to reading the incumbent lock: the
     // create above failed because a lock was there, and the holder may release
     // it before this read runs.
-    let (existing_raw, observed) = match read_lock_owner(path) {
-        Ok(observed) => observed,
-        Err(source) if lock_error_is_contention(path, &source) => {
-            return Err(PmRustError::LockConflict { id: id.to_owned() });
+    let incumbent =
+        observe_incumbent(path).map_err(|source| observation_error(path, id, source))?;
+    let (receipt, exceeds_limits) = match &incumbent.bytes {
+        Some(bytes) => {
+            let text = String::from_utf8_lossy(bytes);
+            let receipt = serde_json::from_str::<Value>(&text);
+            let exceeds_limits = receipt.is_err()
+                && serde_json::from_str::<&serde_json::value::RawValue>(&text).is_ok();
+            (receipt, exceeds_limits)
         }
-        Err(source) => {
-            return Err(PmRustError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
+        None => (
+            Err(serde_json::Error::io(ErrorKind::PermissionDenied.into())),
+            false,
+        ),
     };
-    // Alternate item IDs can name the same lease on case-insensitive filesystems.
-    let shared_session =
-        lock_identity_unchanged(&path.with_file_name("session-state.lock"), Some(&observed));
-    // Linux also decodes ordinary receipts to check for confirmed dead owners.
-    #[cfg(target_os = "linux")]
-    let receipt = crate::strict_json::from_str(&existing_raw);
-    #[cfg(not(target_os = "linux"))]
-    let receipt = if age == LockAge::Modified && !shared_session {
-        Ok(Value::Null)
-    } else {
-        crate::strict_json::from_str(&existing_raw)
-    };
+    let valid_receipt = lock_receipt_warning(&receipt).is_none();
     let entry = receipt.as_ref().unwrap_or(&Value::Null);
-    let shared_ttl = if shared_session {
-        recorded_lock_ttl(&receipt)
+    // Alternate item IDs can name the same lease on case-insensitive filesystems.
+    let shared_session = lock_identity_unchanged(
+        &path.with_file_name("session-state.lock"),
+        Some(&incumbent.identity),
+    );
+    let ttl = if shared_session {
+        recorded_lock_ttl(&receipt).unwrap_or(ttl_seconds)
     } else {
-        None
-    };
-    let stale = if age == LockAge::Modified && shared_ttl.is_none() {
-        let modified = observed.metadata.modified().unwrap_or(UNIX_EPOCH);
-        SystemTime::now()
-            .duration_since(modified)
-            .unwrap_or_default()
-            > Duration::from_secs(ttl_seconds)
-    } else {
-        lock_entry_stale(entry, timestamp, shared_ttl.unwrap_or(ttl_seconds))
+        ttl_seconds
     };
     #[cfg(target_os = "linux")]
     if confirmed_dead_owner(entry) {
         record_dead_owner(path, entry)?;
-        return remove_stale_lock(path, &existing_raw, Some(&observed), id)
-            .and_then(|()| create_lock_file(path, raw, id));
+        return replace_incumbent(path, raw, id, &incumbent);
     }
-    if stale {
-        if force_stale {
-            return remove_stale_lock(path, &existing_raw, Some(&observed), id)
-                .and_then(|()| create_lock_file(path, raw, id));
-        }
-        if age == LockAge::OwnershipReceipt {
-            return Err(stale_ownership_lock_refusal(id, &receipt, timestamp));
+    let stale = !(valid_receipt || exceeds_limits)
+        || writer_receipt_expired(entry, timestamp, ttl).unwrap_or_else(|| {
+            // File age gives live locks an entire TTL and lets unparseable receipts expire.
+            writer_file_expired(
+                incumbent.identity.metadata.modified(),
+                SystemTime::now(),
+                ttl,
+            )
+        });
+    if !stale {
+        return Err(PmRustError::LockConflict { id: id.to_owned() });
+    }
+    if force_stale {
+        return replace_incumbent(path, raw, id, &incumbent);
+    }
+    Err(stale_ownership_lock_refusal(
+        pm_root, id, &receipt, timestamp,
+    ))
+}
+
+/// Retains the incumbent identity and any readable bytes.
+struct IncumbentLock {
+    bytes: Option<Vec<u8>>,
+    identity: GateObservation,
+}
+
+/// Captures a regular incumbent without following a lock-entry symlink.
+fn observe_incumbent(path: &Path) -> std::io::Result<IncumbentLock> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::from(ErrorKind::InvalidInput));
+    }
+    #[cfg(windows)]
+    let identity = GateObservation::read(path)?;
+    #[cfg(not(windows))]
+    let identity = GateObservation { metadata };
+    #[cfg(all(test, unix))]
+    let read = tests::INCUMBENT_READ.with(|reader| reader.get()(path));
+    #[cfg(not(all(test, unix)))]
+    let read = fs::read(path);
+    let bytes = incumbent_bytes(read)?;
+    Ok(IncumbentLock { bytes, identity })
+}
+
+/// The published reader treats any failed read as stale. Only a Unix
+/// permission denial authorizes that fallback here: sharing violations imply
+/// contention and device errors do not establish that the receipt is bad.
+fn incumbent_bytes(read: std::io::Result<Vec<u8>>) -> std::io::Result<Option<Vec<u8>>> {
+    match read {
+        Ok(bytes) => Ok(Some(bytes)),
+        #[cfg(unix)]
+        Err(source) if source.kind() == ErrorKind::PermissionDenied => Ok(None),
+        Err(source) => Err(source),
+    }
+}
+
+/// Preserves actual I/O failures and retries contention at either observation.
+fn observation_error(path: &Path, id: &str, source: std::io::Error) -> PmRustError {
+    if lock_error_is_contention(path, &source) {
+        PmRustError::LockConflict { id: id.to_owned() }
+    } else {
+        PmRustError::Io {
+            path: path.to_path_buf(),
+            source,
         }
     }
-    Err(PmRustError::LockConflict { id: id.to_owned() })
+}
+
+/// Removes the observed incumbent and initializes its replacement under the gate.
+fn replace_incumbent(
+    path: &Path,
+    raw: &str,
+    id: &str,
+    incumbent: &IncumbentLock,
+) -> Result<ItemLock, PmRustError> {
+    remove_incumbent(path, id, incumbent)?;
+    create_lock_file(path, raw, id)
+}
+
+/// Rechecks the incumbent's bytes (or read failure) and identity before removal.
+fn remove_incumbent(path: &Path, id: &str, incumbent: &IncumbentLock) -> Result<(), PmRustError> {
+    let current = observe_incumbent(path).map_err(|source| observation_error(path, id, source))?;
+    if current.bytes != incumbent.bytes
+        || !same_gate_identity(&incumbent.identity, &current.identity)
+    {
+        return Err(PmRustError::LockConflict { id: id.to_owned() });
+    }
+    finish_lock_removal(path, id, fs::remove_file(path))
+}
+
+/// Applies the writer TTL in milliseconds when the receipt supplies an age.
+fn writer_receipt_expired(entry: &Value, timestamp: &str, ttl_seconds: u64) -> Option<bool> {
+    let created = claim_activity::parse_stored_timestamp(entry["created_at"].as_str()?)?;
+    let now = claim_activity::parse_stored_timestamp(timestamp).unwrap_or_default();
+    Some(i128::from(now - created) > i128::from(ttl_seconds) * 1_000)
+}
+
+fn writer_file_expired(
+    modified: std::io::Result<SystemTime>,
+    now: SystemTime,
+    ttl_seconds: u64,
+) -> bool {
+    modified
+        .ok()
+        .and_then(|modified| now.duration_since(modified).ok())
+        .is_some_and(|age| age > Duration::from_secs(ttl_seconds))
 }
 
 /// Rejects malformed lock receipts before inspecting same-host original-process death.
@@ -1468,12 +1545,15 @@ fn confirmed_dead_owner(value: &Value) -> bool {
         && value["pid"].is_number()
         && value["owner"].is_string()
         && value["ttl_seconds"].is_number()
-        && value
-            .get("token")
-            .is_none_or(|token| token.as_str().is_some_and(|token| !token.trim().is_empty()))
+        && value.get("token").is_none_or(|token| {
+            token
+                .as_str()
+                .is_some_and(|token| !crate::orientation::trim_control(token).is_empty())
+        })
         && value["created_at"]
             .as_str()
-            .is_some_and(|created| OffsetDateTime::parse(created, &Rfc3339).is_ok())
+            .and_then(claim_activity::parse_stored_timestamp)
+            .is_some()
         && crate::lock_owner::inspect(value) == "dead"
 }
 
@@ -1610,6 +1690,7 @@ fn write_lock_file(mut file: File, path: &Path, raw: &str) -> Result<ItemLock, P
 }
 
 /// Reads owner bytes and identity from one opened file.
+#[cfg(any(target_os = "linux", test))]
 fn read_lock_owner(path: &Path) -> std::io::Result<(String, GateObservation)> {
     let mut file = File::open(path)?;
     let mut raw = String::new();
@@ -1623,31 +1704,6 @@ fn lock_identity_unchanged(path: &Path, observed: Option<&GateObservation>) -> b
         (Some(observed), Ok(current)) => same_gate_identity(observed, &current),
         _ => false,
     }
-}
-
-/// Removes an expired lock only when its bytes and identity still match the observed owner.
-fn remove_stale_lock(
-    path: &Path,
-    expected_raw: &str,
-    observed: Option<&GateObservation>,
-    id: &str,
-) -> Result<(), PmRustError> {
-    let current_raw = match fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(source) if lock_error_is_contention(path, &source) => {
-            return Err(PmRustError::LockConflict { id: id.to_owned() });
-        }
-        Err(source) => {
-            return Err(PmRustError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-    };
-    if current_raw != expected_raw || !lock_identity_unchanged(path, observed) {
-        return Err(PmRustError::LockConflict { id: id.to_owned() });
-    }
-    finish_lock_removal(path, id, fs::remove_file(path))
 }
 
 /// Retries vanished or pending-delete lock observations and persists successful removal.
@@ -2362,7 +2418,7 @@ pub(crate) fn create_item(
         pm_root,
         &request.id,
         &request.author,
-        &settings.locks,
+        &settings,
         request.force_stale_lock,
         lock_wait_budget(
             std::env::var("PM_LOCK_WAIT_MS").ok().as_deref(),
@@ -2560,7 +2616,7 @@ pub(crate) fn update_item_with_options(
         pm_root,
         &request.id,
         &request.author,
-        &settings.locks,
+        &settings,
         request.force_stale_lock,
         lock_wait_budget(
             std::env::var("PM_LOCK_WAIT_MS").ok().as_deref(),
@@ -2636,7 +2692,7 @@ pub(crate) fn comment_item(
         pm_root,
         &request.id,
         &request.author,
-        &settings.locks,
+        &settings,
         request.force_stale_lock,
         lock_wait_budget(
             std::env::var("PM_LOCK_WAIT_MS").ok().as_deref(),
@@ -3062,7 +3118,7 @@ pub(crate) fn close_item(
     display_root: &Path,
     request: CloseItem,
 ) -> Result<MutationResult, PmRustError> {
-    let mut settings = read_settings(pm_root)?;
+    let settings = read_settings(pm_root)?;
     let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
     let value = crate::ownership::runtime_settings(pm_root)?;
     let duplicate = close_duplicate(pm_root, &request.id, request.fields.duplicate_of.as_deref())?;
@@ -3094,15 +3150,12 @@ pub(crate) fn close_item(
         Some(raw) => close_completion(raw, &timestamp)?,
         None => timestamp.clone(),
     };
-    settings.locks.age = LockAge::Receipt;
     let lock = acquire_lock(
         pm_root,
         &request.id,
         &request.author,
-        &settings.locks,
-        request.force_stale_lock
-            || request.fields.force
-            || !settings.governance.stale_requires_force(),
+        &settings,
+        request.force_stale_lock || request.fields.force,
         lock_wait_budget(
             std::env::var("PM_LOCK_WAIT_MS").ok().as_deref(),
             settings.locks.wait_ms,
@@ -3469,6 +3522,7 @@ fn lock_entry_stale(entry: &Value, timestamp: &str, ttl_seconds: u64) -> bool {
 /// Reports a lock receipt that cannot be used for owner identification or garbage collection.
 fn lock_receipt_warning(receipt: &serde_json::Result<Value>) -> Option<&'static str> {
     match receipt {
+        Err(error) if error.is_io() => Some("lock_info_read_failed"),
         Err(_) => Some("lock_info_invalid_json"),
         Ok(value) => {
             if value["id"].is_string()
@@ -3477,7 +3531,9 @@ fn lock_receipt_warning(receipt: &serde_json::Result<Value>) -> Option<&'static 
                 && value["created_at"].is_string()
                 && value["ttl_seconds"].is_number()
                 && value.get("token").is_none_or(|token| {
-                    token.as_str().is_some_and(|token| !token.trim().is_empty())
+                    token
+                        .as_str()
+                        .is_some_and(|token| !crate::orientation::trim_control(token).is_empty())
                 })
             {
                 None
@@ -3509,6 +3565,7 @@ fn gc_can_remove_lock(receipt: &Value, timestamp: &str) -> bool {
 
 /// Explains an expired incumbent observed while holding the cleanup gate.
 fn stale_ownership_lock_refusal(
+    pm_root: &Path,
     id: &str,
     receipt: &serde_json::Result<Value>,
     timestamp: &str,
@@ -3521,13 +3578,11 @@ fn stale_ownership_lock_refusal(
             .as_ref()
             .is_ok_and(|value| gc_can_remove_lock(value, timestamp))
     {
-        vec![
-            "pm gc --scope locks".to_owned(),
-            crate::refusal::STALE_LOCK_PREVIEW.to_owned(),
-        ]
+        crate::refusal::stale_lock_cleanup_steps(pm_root)
     } else {
+        let gc_note = crate::refusal::STALE_LOCK_GC_SUFFIX;
         vec![format!(
-            "Remove {path} from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed."
+            "Remove {path} from the selected tracker once its owner is confirmed gone.{gc_note}"
         )]
     };
     steps.push(RETRY_STALE_LOCK.to_owned());
@@ -3584,13 +3639,12 @@ pub(crate) fn collection_item(
     mut edit: crate::collections::Edit,
     retry_scope: Option<(&Path, &Path)>,
 ) -> Result<(ItemDocument, crate::collections::CollectionChange), PmRustError> {
-    let mut settings = read_settings(pm_root)?;
+    let settings = read_settings(pm_root)?;
     let timestamp = validate_mutation_request(&options.author, options.timestamp.as_deref())?;
     if let Some(identity) = &options.identity {
         crate::AuthorIdentity::validate_credentials(&identity.author, identity.source)?;
         crate::AuthorIdentity::validate_credentials(&identity.principal, "claim_principal")?;
     }
-    settings.locks.age = LockAge::OwnershipReceipt;
     let wait_ms = lock_wait_budget(
         std::env::var("PM_LOCK_WAIT_MS").ok().as_deref(),
         settings.locks.wait_ms,
@@ -3600,8 +3654,8 @@ pub(crate) fn collection_item(
         pm_root,
         id,
         &options.author,
-        &settings.locks,
-        options.force || !settings.governance.stale_requires_force(),
+        &settings,
+        options.force,
         wait_ms,
     )
     .map_err(|error| match error {
@@ -3776,8 +3830,7 @@ pub(crate) fn ownership_item_with_options(
     prepare: &mut dyn FnMut() -> Result<(), PmRustError>,
     publish: &mut dyn FnMut(&mut OwnershipResult, bool),
 ) -> Result<OwnershipResult, PmRustError> {
-    let mut settings = read_settings(pm_root)?;
-    settings.locks.age = LockAge::OwnershipReceipt;
+    let settings = read_settings(pm_root)?;
     let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
     reject_future_timestamp(&timestamp)?;
     let caller_principal = options.identity.as_ref().map_or_else(
@@ -3796,8 +3849,8 @@ pub(crate) fn ownership_item_with_options(
         pm_root,
         &request.id,
         &request.author,
-        &settings.locks,
-        request.force || !settings.governance.stale_requires_force(),
+        &settings,
+        request.force,
         wait_ms,
     ) {
         Ok(lock) => lock,
@@ -4172,8 +4225,7 @@ pub(crate) fn lifecycle_status(
     options: &crate::OwnershipOptions,
     start: bool,
 ) -> Result<Value, PmRustError> {
-    let mut settings = read_settings(pm_root)?;
-    settings.locks.age = LockAge::Receipt;
+    let settings = read_settings(pm_root)?;
     let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
     reject_future_timestamp(&timestamp)?;
     let principal = options.identity.as_ref().map_or_else(
@@ -4185,8 +4237,8 @@ pub(crate) fn lifecycle_status(
         pm_root,
         &request.id,
         &request.author,
-        &settings.locks,
-        request.force || !settings.governance.stale_requires_force(),
+        &settings,
+        request.force,
         lock_wait_budget(
             std::env::var("PM_LOCK_WAIT_MS").ok().as_deref(),
             settings.locks.wait_ms,
@@ -4401,7 +4453,6 @@ fn acquire_session_lock(
             ttl_seconds,
             true,
             &now(),
-            LockAge::Receipt,
         )
     })
     .map_err(|error| session_lock_refusal(pm_root, error, &now(), ttl_seconds))

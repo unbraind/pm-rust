@@ -96,7 +96,8 @@ jobs:
         node --test scripts/crash-ci-contract.test.mts
   rust-shard:
     needs: changes
-    runs-on: ${{ matrix.os }}
+    # Without a code change every step below is skipped, so the scarce macOS and Windows runners are not needed.
+    runs-on: ${{ needs.changes.outputs.code == 'true' && matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 22
     steps:
     - name: Checkout
@@ -148,7 +149,7 @@ jobs:
     - rust-shard
     - policy
     if: always()
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
       matrix:

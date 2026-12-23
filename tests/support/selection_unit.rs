@@ -415,7 +415,10 @@ fn ranked_snapshot_exhaustion_and_lock_refusals_are_distinct()
     fs::write(
         workspace.pm_root().join("locks/sample-own.lock"),
         crate::stringify_json(
-            &json!({"created_at":crate::current_timestamp(), "author":"other"}),
+            &json!({
+                "id":"sample-own", "created_at":crate::current_timestamp(),
+                "owner":"other", "pid":0, "ttl_seconds":1800
+            }),
             false,
         ),
     )?;
