@@ -6003,7 +6003,7 @@ const READ_RETRY_CASES: &[(&[&str], &str)] = &[
 ];
 
 /// Every native path operand of a retry is checked, including an attached option.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn retry_refusals_require_exact_path_arguments() -> Result<(), Box<dyn std::error::Error>> {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
@@ -6070,7 +6070,7 @@ fn retry_refusals_require_exact_path_arguments() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn assert_retry_omitted(
     output: std::process::Output,
     args: &[&str],
@@ -6223,7 +6223,7 @@ fn retry_refusals_preserve_representable_output() -> Result<(), Box<dyn std::err
 }
 
 /// Withholding a lossy retry preserves the manual cleanup and owner check.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn stale_lock_advice_preserves_manual_cleanup() -> Result<(), Box<dyn std::error::Error>> {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
@@ -6349,16 +6349,21 @@ fn sdk_stale_lock_cleanup_names_selected_tracker() -> Result<(), Box<dyn std::er
 #[test]
 fn sdk_stale_lock_cleanup_omits_unrepresentable_tracker() -> Result<(), Box<dyn std::error::Error>>
 {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    use std::ffi::OsStr;
+    #[cfg(target_os = "linux")]
+    use std::os::unix::ffi::OsStrExt as _;
     let fixture = workspace()?;
     seed_item(&fixture)?;
     seed_recovery_lock(fixture.path(), true)?;
     let container = tempfile::tempdir()?;
     let mut project = fixture.keep();
-    for (name, reason) in [
+    let names = [
+        // Other Unix file systems, such as APFS on macOS, refuse a name that is not UTF-8.
+        #[cfg(target_os = "linux")]
         (OsStr::from_bytes(b"tracker-\xff"), "UTF-8"),
         (OsStr::new("tracker-with\nnewline"), "control character"),
-    ] {
+    ];
+    for (name, reason) in names {
         let renamed = container.path().join(name);
         fs::rename(project, &renamed)?;
         check_sdk_stale_lock_cleanup(&renamed, Some(reason))?;
