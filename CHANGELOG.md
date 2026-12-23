@@ -32,6 +32,7 @@
 
 ### Bug Fixes
 
+- Reclaim expired item locks whose JSON exceeds decoder limits ([pm-rust-lock-json-limits](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-lock-json-limits.toon)) _type:Issue; status:closed; P4_
 - Item update refuses an expired lock that the published CLI reclaims ([pm-rust-evsm](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-evsm.toon)) _type:Issue; status:closed; P2_
 - Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships ([pm-rust-qeef](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-qeef.toon)) _type:Issue; status:closed; P1_
 - Restore full Windows and macOS Deep release coverage ([pm-rust-platform-coverage-273](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-platform-coverage-273.toon)) _type:Issue; status:closed; P1_
