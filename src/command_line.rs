@@ -144,6 +144,11 @@ pub fn pm_path_args(path: &str) -> Vec<String> {
     }
 }
 
+/// Builds recovery scope only when the operating-system path is exactly representable.
+pub(crate) fn exact_tracker_args(root: &std::path::Path) -> Option<Vec<String>> {
+    root.to_str().map(pm_path_args)
+}
+
 /// Renders a complete pm invocation, quoting every supplied argument.
 #[must_use]
 pub fn render_pm_command<I, S>(args: I) -> String
@@ -176,6 +181,36 @@ where
         .chain(args.into_iter().map(|arg| shell.quote(arg.as_ref())))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Records the attempted argv in the published form. It is a report, not replay advice:
+/// the exact values stay in the argument array beside it.
+#[doc(hidden)]
+#[must_use]
+pub fn record_attempted_command<S: AsRef<str>>(binary: &str, args: &[S]) -> String {
+    render_command(binary, args)
+}
+
+/// Builds executable advice only for arguments the selected shell can carry exactly.
+#[doc(hidden)]
+#[must_use]
+pub fn replay_command<S: AsRef<str>>(binary: &str, args: &[S]) -> Option<String> {
+    replay_for_shell(binary, args, Dialect::current())
+}
+
+/// A shell may fold control bytes, and printing their escapes changes the argument.
+/// Keep these values exclusively in argv for both structured and human recovery.
+fn replay_for_shell<S: AsRef<str>>(binary: &str, args: &[S], shell: Dialect) -> Option<String> {
+    let mut command = binary.to_owned();
+    for arg in args {
+        let value = arg.as_ref();
+        if value.chars().any(char::is_control) {
+            return None;
+        }
+        command.push(' ');
+        command.push_str(&shell.quote(value));
+    }
+    Some(command)
 }
 
 /// Decodes argument quoting without evaluating shell operators or substitutions.

@@ -359,6 +359,16 @@ fn search_continuation_boundaries() -> TestResult {
     options.output.after = Some(raw.to_owned());
     let second = workspace.search("needle", &options)?;
     assert_eq!(second["items"][0]["id"], "sample-b");
+    assert_eq!(second["has_more"], true);
+    options.output.after = Some(
+        second["next_cursor"]
+            .as_str()
+            .ok_or("second cursor")?
+            .to_owned(),
+    );
+    let last = workspace.search("needle", &options)?;
+    assert_eq!(last["has_more"], false);
+    assert!(last.get("next_cursor").is_none());
     let mut cursor = crate::pagination::query(
         raw,
         second["continuation_contract"]["fingerprint"]

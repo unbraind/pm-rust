@@ -520,6 +520,20 @@ impl Workspace {
         update_item(&self.pm_root, request)
     }
 
+    /// Applies a single update with optional closure evidence and a revision guard.
+    ///
+    /// # Errors
+    ///
+    /// Returns update validation and storage errors, or an item revision conflict
+    /// if the locked document no longer matches the expected hash.
+    pub fn update_with_options(
+        &self,
+        request: UpdateItem,
+        options: &crate::UpdateOptions,
+    ) -> Result<MutationResult, PmRustError> {
+        crate::mutation::update_item_with_options(&self.pm_root, request, options)
+    }
+
     /// Appends one comment row to an existing item's comment list.
     ///
     /// # Errors

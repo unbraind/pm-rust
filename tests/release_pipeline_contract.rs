@@ -1478,6 +1478,18 @@ fn quick_required_checks_aggregate_all_components() -> Result<(), BoxError> {
     for dimension in ["lines", "functions", "regions", "branches"] {
         assert!(coverage.contains(&format!("totals.{dimension}.percent == 100")));
     }
+    let justfile = std::fs::read_to_string("justfile")?;
+    let release = justfile_recipe_body(&justfile, "release-check")?;
+    let report = "jq -f scripts/coverage-gaps.jq coverage-branch.json; exit 1;";
+    assert!(
+        coverage.contains(report),
+        "Quick CI must report gaps and still fail"
+    );
+    assert!(
+        release.iter().any(|line| line.contains(report)),
+        "Deep CI and the release gate must use the shared report"
+    );
+    assert!(std::path::Path::new("scripts/coverage-gaps.jq").is_file());
     Ok(())
 }
 

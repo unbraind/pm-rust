@@ -11,6 +11,10 @@ mod corpus;
 const REDACTED: &str = "[redacted]";
 /// Recovery advice is withheld until the caller restores its own credentials.
 pub const RESTORE: &str = "URL credentials in this invocation were replaced with [redacted]; restore them before replaying any command shown here.";
+/// Shared advice when an exact tracker argument cannot be shown.
+pub const SCOPE_LOSS_STEP: &str = "The tracker path needed by this recovery cannot be encoded as UTF-8. Give the affected directory a UTF-8 name to get the omitted commands.";
+/// Optional preview advice for the stale-lock cleanup command.
+pub const STALE_LOCK_PREVIEW: &str = "Add --dry-run to preview cleanup.";
 
 thread_local! {
     /// Private credential spans retained only for the current CLI invocation.
@@ -27,6 +31,11 @@ pub fn with_cli_projection<T>(run: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(CLI_USERINFO.replace(Some(Vec::new())));
     run()
+}
+
+/// Reports whether the CLI will bind advice to the original invocation.
+pub(crate) fn cli_projects_refusals() -> bool {
+    CLI_USERINFO.with_borrow(Option::is_some)
 }
 
 /// Keeps a rejected identity's sensitive span available for CLI recovery projection.
@@ -769,6 +778,24 @@ impl Credentials {
         }
     }
 
+    /// Treat the command and its argument array as one retry. A projected
+    /// holder, stored note or diagnostic alone does not invalidate either.
+    fn project_refusal(&self, payload: &mut Value) {
+        let keys = ["suggested_retry", "suggested_retry_args"];
+        let before = keys.map(|key| payload["recovery"].get(key).cloned());
+        self.value(payload, false, false, true);
+        if let Some(recovery) = payload.get_mut("recovery").and_then(Value::as_object_mut)
+            && keys
+                .into_iter()
+                .zip(&before)
+                .any(|(key, value)| recovery.get(key) != value.as_ref())
+        {
+            for key in keys {
+                recovery.shift_remove(key);
+            }
+        }
+    }
+
     /// Projects executable advice without changing its verb or option names.
     fn next_steps(&self, steps: &mut [Value]) {
         for step in steps {
@@ -781,7 +808,10 @@ impl Credentials {
                 self.arguments(&mut values, &fixed);
                 let projected = || values.iter().filter_map(Value::as_str);
                 if !projected().eq(args.iter().map(String::as_str)) {
-                    *step = Value::String(crate::command_line::render_command(binary, projected()));
+                    *step = Value::String(
+                        crate::replay_command(binary, &projected().collect::<Vec<_>>())
+                            .unwrap_or(RESTORE.to_owned()),
+                    );
                 }
             } else {
                 self.value(step, false, false, false);
@@ -885,6 +915,58 @@ pub fn diagnostic(text: &str, raw: &[String]) -> String {
     Credentials::new(&sources, None).text(text, false)
 }
 
+/// Describes how to repair a note conflict when a command cannot be shown.
+#[doc(hidden)]
+#[must_use]
+pub fn note_conflict_repair(operation: &str) -> String {
+    format!(
+        "Repeat {operation} on the same tracker from the original directory with the original --add inputs and choose --note-conflict append or replace."
+    )
+}
+
+/// Bind revision recovery to the same tracker and output mode as the failed write.
+pub fn revision_guidance(payload: &mut Value, scope: Option<&[String]>, json: bool) {
+    let id = payload["item_id"].as_str().unwrap_or_default();
+    let command = |args: &[&str]| {
+        let scope = scope?;
+        let mut tokens: Vec<_> = scope.iter().map(String::as_str).collect();
+        tokens.extend_from_slice(args);
+        if json {
+            tokens.push("--json");
+        }
+        crate::replay_command("pm", &tokens)
+    };
+    let get = command(&["get", id]);
+    let fields = command(&["get", id, "--fields", "item_hash"]);
+    let history = command(&["history", id, "--limit", "5"]);
+    let source = get
+        .as_ref()
+        .map_or_else(String::new, |cmd| format!(" ({cmd} reports item_hash)"));
+    let manual = format!(
+        "Use the published CLI to run get {id} with --fields item_hash on the same tracker, review the current revision, then retry update with --expect-hash <item_hash>."
+    );
+    payload["required"] = format!("Re-read {id}{source}, decide again against the current revision, then retry with --expect-hash <item_hash>.").into();
+    if let Some(get) = get {
+        payload["examples"] = [fields, history.clone()]
+            .into_iter()
+            .flatten()
+            .map(Value::String)
+            .collect::<Vec<_>>()
+            .into();
+        payload["next_steps"] = [Some(get), history]
+            .into_iter()
+            .flatten()
+            .map(Value::String)
+            .collect::<Vec<_>>()
+            .into();
+    } else {
+        payload
+            .as_object_mut()
+            .and_then(|fields| fields.shift_remove("examples"));
+        payload["next_steps"] = serde_json::json!([manual]);
+    }
+}
+
 /// Projects the public SDK fields before constructing a structured refusal.
 pub(crate) fn sdk_fields(
     detail: String,
@@ -906,7 +988,7 @@ pub(crate) fn sdk_fields(
             enrolled.extend(spans);
         }
     });
-    credentials.value(&mut context, false, false, true);
+    credentials.project_refusal(&mut context);
     (credentials.text(&detail, false), context)
 }
 
@@ -939,21 +1021,48 @@ fn collect_credential_sources(
     }
 }
 
-/// Renders recovery arguments with the executable of the original attempt.
-fn render_attempted_command(attempt: Option<&str>, args: &[Value]) -> String {
-    let binary = if attempt.is_some_and(|command| command.starts_with("pm-rust ")) {
+/// Retains the executable spelling of the original attempt.
+fn attempted_binary(attempt: &str) -> &'static str {
+    if attempt.starts_with("pm-rust ") {
         "pm-rust"
     } else {
         "pm"
-    };
-    crate::command_line::render_command(binary, args.iter().filter_map(Value::as_str))
+    }
 }
 
 /// Identifies a command that duplicates the structured recovery arguments.
 fn rendered_attempt(recovery: &Value) -> Option<&str> {
     let command = recovery["attempted_command"].as_str()?;
-    let args = recovery["normalized_args"].as_array()?;
-    (render_attempted_command(Some(command), args) == command).then_some(command)
+    let args = recovery["normalized_args"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    (crate::record_attempted_command(attempted_binary(command), &args) == command)
+        .then_some(command)
+}
+
+/// Renders the projected attempt as a record and checks any example copies separately.
+fn refresh_attempted_command(payload: &mut Value, original: &Value) {
+    let Some(attempt) = original["recovery"]["attempted_command"].as_str() else {
+        return;
+    };
+    let Some(values) = payload["recovery"]["normalized_args"].as_array() else {
+        return;
+    };
+    let binary = attempted_binary(attempt);
+    let args: Vec<_> = values.iter().filter_map(Value::as_str).collect();
+    let record = crate::record_attempted_command(binary, &args);
+    // A producer copies the attempt into examples only after admitting it as
+    // replay advice. Credential projection replaces values with printable text.
+    if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
+        for (index, example) in examples.iter_mut().enumerate() {
+            if original["examples"][index] == attempt {
+                *example = Value::String(record.clone());
+            }
+        }
+    }
+    payload["recovery"]["attempted_command"] = record.into();
 }
 
 /// Reports whether replaying these command-line arguments requires restoring URL credentials.
@@ -987,49 +1096,24 @@ pub fn redact(payload: &mut Value, raw: &[String]) {
             }
         }
     }
-    credentials.value(payload, false, false, true);
+    credentials.project_refusal(payload);
     if !payload.is_object() {
         return;
     }
     if credentials.carried {
-        if payload["recovery"].get("attempted_command").is_some()
-            && let Some(values) = payload["recovery"]["normalized_args"].as_array()
-        {
-            let command = render_attempted_command(
-                original["recovery"]["attempted_command"].as_str(),
-                values,
-            );
-            payload["recovery"]["attempted_command"] = Value::String(command.clone());
-            if let Some(examples) = payload.get_mut("examples").and_then(Value::as_array_mut) {
-                for (before, after) in original["examples"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .zip(examples)
-                {
-                    if before == &original["recovery"]["attempted_command"] {
-                        *after = Value::String(command.clone());
-                    }
-                }
-            }
-        }
-        // A stored holder can be redacted without making a clean invocation unreplayable.
-        if original["code"] == "already_claimed_by"
-            && stored_holder
-                .and_then(crate::ownership::identity_userinfo)
-                .is_some()
-            && original["recovery"].get("suggested_retry").is_none()
-            && original["recovery"].get("suggested_retry_args").is_none()
+        refresh_attempted_command(payload, &original);
+        // Do not tell a caller to restore credentials that appeared only in
+        // stored data. Neither the attempted command nor its repair changed.
+        let stored_holder_redacted = stored_holder
+            .and_then(crate::ownership::identity_userinfo)
+            .is_some();
+        if (stored_holder_redacted || original["recovery"]["suggested_retry_args"].is_array())
             && original["recovery"] == payload["recovery"]
             && original["examples"] == payload["examples"]
             && original["next_steps"] == payload["next_steps"]
             && raw.iter().all(|token| userinfos(token).is_empty())
         {
             return;
-        }
-        if let Some(recovery) = payload.get_mut("recovery").and_then(Value::as_object_mut) {
-            recovery.shift_remove("suggested_retry");
-            recovery.shift_remove("suggested_retry_args");
         }
         let mut steps = vec![Value::String(RESTORE.to_owned())];
         steps.extend(
@@ -1096,10 +1180,7 @@ mod tests {
                 assert_eq!(payload["detail"], expected);
                 assert_eq!(payload["claimed_by"], expected);
                 assert_eq!(payload["recovery"]["normalized_args"][1], expected);
-                assert_eq!(
-                    payload["recovery"].get("suggested_retry").is_none(),
-                    input != expected
-                );
+                assert_eq!(payload["recovery"]["suggested_retry"], "pm --help");
             }
         }
         let mut independent = json!({
@@ -1308,8 +1389,12 @@ mod tests {
                     assert_eq!(payload["details"]["title"], expected);
                     assert_eq!(payload["recovery"]["normalized_args"][2], expected);
                     assert_eq!(
-                        payload["recovery"].get("suggested_retry").is_none(),
-                        private
+                        payload["recovery"]["suggested_retry"],
+                        "pm claim sample-own"
+                    );
+                    assert_eq!(
+                        payload["recovery"]["suggested_retry_args"],
+                        json!(["claim", "sample-own"])
                     );
                 }
             }
@@ -1486,7 +1571,7 @@ mod tests {
             for prefix in ["secret", "secret/part"] {
                 let password = format!("{prefix}{separator}value://tail");
                 let input = format!("https://user:{password}@host.invalid");
-                let mut value = json!({"title":input,"detail":input,"details":{input.clone():password},"examples":[input],"recovery":{"normalized_args":["--message",input],"suggested_retry":"unsafe"}});
+                let mut value = json!({"title":input,"detail":input,"details":{input.clone():password},"examples":[input],"recovery":{"normalized_args":["--message",input],"suggested_retry":input}});
                 redact(&mut value, std::slice::from_ref(&input));
                 let expected = "https://[redacted]@host.invalid";
                 assert_eq!(value["title"], expected);
@@ -1552,7 +1637,7 @@ mod tests {
     /// Registered fragments redact nested producer keys, collisions and escaped echoes.
     #[test]
     fn credential_projection_preserves_schema_and_withholds_retry() {
-        let mut payload = json!({"code":"https://fixture:test-password@example.invalid","detail":"TEST-PASSWORD","details":{"https://fixture:test-password@example.invalid":"test-password","https://other:another-public-value@example.invalid":"another-public-value"},"recovery":{"normalized_args":["--message=https://fixture:test-password@example.invalid"],"suggested_retry":"unsafe","suggested_retry_args":["unsafe"],"diagnostic_class":"test-password"}});
+        let mut payload = json!({"code":"https://fixture:test-password@example.invalid","detail":"TEST-PASSWORD","details":{"https://fixture:test-password@example.invalid":"test-password","https://other:another-public-value@example.invalid":"another-public-value"},"recovery":{"normalized_args":["--message=https://fixture:test-password@example.invalid"],"suggested_retry":"pm claim sample","suggested_retry_args":["claim","sample","test-password"],"diagnostic_class":"test-password"}});
         redact(
             &mut payload,
             &["https://fixture:test-password@example.invalid".to_owned()],
@@ -1616,7 +1701,14 @@ mod tests {
                 payload["detail"],
                 "Item is assigned to https://[redacted]@example.invalid. Retry."
             );
-            assert!(payload["recovery"].get("suggested_retry").is_none());
+            assert_eq!(
+                payload["recovery"]["suggested_retry"],
+                "pm claim sample --force"
+            );
+            assert_eq!(
+                payload["recovery"]["suggested_retry_args"],
+                json!(["claim", "sample", "--force"])
+            );
         }
     }
 
@@ -1704,7 +1796,7 @@ mod tests {
             assert_eq!(payload["examples"][0], expected);
             assert_eq!(payload["recovery"]["normalized_args"][3], expected);
             assert_eq!(payload["details"][expected], expected);
-            assert!(payload["recovery"].get("suggested_retry").is_none());
+            assert_eq!(payload["recovery"]["suggested_retry"], "pm claim sample");
             assert_eq!(redact_token(input), expected);
         }
         let raw = vec![
@@ -1815,7 +1907,7 @@ mod tests {
         );
         assert!(!payload.to_string().contains("long-lived-secret"));
         assert_eq!(payload["next_steps"][1], "Inspect [redacted]");
-        assert!(payload["recovery"].get("suggested_retry").is_none());
+        assert_eq!(payload["recovery"]["suggested_retry"], "pm next");
     }
 
     /// The public projection preserves JSON shapes and masks nested values.
@@ -1894,8 +1986,11 @@ mod tests {
                     .unwrap_or_default()
                     .contains("--author beta")
             );
-            assert!(payload["recovery"].get("suggested_retry").is_none());
-            assert!(payload["recovery"].get("suggested_retry_args").is_none());
+            assert_eq!(payload["recovery"]["suggested_retry"], "pm claim sample");
+            assert_eq!(
+                payload["recovery"]["suggested_retry_args"],
+                json!(["claim", "sample"])
+            );
             assert!(!payload.to_string().contains("synthetic-secret"));
         }
     }

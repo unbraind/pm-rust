@@ -146,6 +146,9 @@ fn shell_dialect_literal_arguments() {
             "--",
             "=left",
             "line\r\nbreak",
+            "a\tb",
+            "a\x1bb",
+            "a\u{85}b",
             "tail\\",
             "two words",
             "a%b",
@@ -247,5 +250,39 @@ fn powershell_stop_marker_round_trip() {
         ] {
             assert_eq!(parse_for_shell(unsupported, single_command, shell), None);
         }
+    }
+}
+
+/// Only offer a shell command if it preserves every argument on that shell.
+#[test]
+fn replay_for_shell_withholds_only_unrepresentable_commands() {
+    for shell in [Dialect::Cmd, Dialect::Posix, Dialect::PowerShell] {
+        for text in [
+            "line\rbreak",
+            "line\nbreak",
+            "line\r\nbreak",
+            "a\tb",
+            "a\x1bb",
+            "a\u{85}b",
+            "single line",
+            "100%",
+        ] {
+            let args = ["update", "sample-close", "--resolution", text];
+            let command = replay_for_shell("pm", &args, shell);
+            if text.chars().any(char::is_control) {
+                assert!(command.is_none());
+            } else {
+                assert_eq!(
+                    command.and_then(|cmd| parse_for_shell(&cmd, true, shell)),
+                    Some(
+                        std::iter::once("pm")
+                            .chain(args)
+                            .map(str::to_owned)
+                            .collect()
+                    )
+                );
+            }
+        }
+        assert!(replay_for_shell("pm", &["a\0b"], shell).is_none());
     }
 }

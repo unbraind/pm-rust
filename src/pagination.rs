@@ -6,6 +6,31 @@ use sha2::{Digest, Sha256};
 
 use crate::PmRustError;
 
+/// Projects a resumed page without repeating the first page's query metadata.
+/// Intent compaction can create a cursor even when the producer reached its last row.
+pub(crate) fn project_continuation(page: &mut Value, fingerprint: &str) {
+    for key in [
+        "applied_limit",
+        "completeness",
+        "context_intent",
+        "count",
+        "filters",
+        "now",
+        "omission_receipt",
+        "projection",
+        "row_contract",
+        "sorting",
+        "total",
+        "truncated",
+    ] {
+        page.as_object_mut().map(|map| map.shift_remove(key));
+    }
+    page["has_more"] = json!(page["has_more"] == true || page["next_cursor"].is_string());
+    page["continuation_contract"] = json!({
+        "fingerprint":fingerprint, "metadata":"reference", "restore_with":"omit --after"
+    });
+}
+
 /// Constructs a published cursor refusal without exposing tracker paths.
 pub(crate) fn refusal(code: &'static str, detail: impl Into<String>) -> PmRustError {
     PmRustError::ReadCursor {

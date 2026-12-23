@@ -1038,6 +1038,7 @@ fn context_producer_cursor_boundaries() -> Result<(), Box<dyn std::error::Error>
     )?;
     assert_ne!(first["low_level"][0]["id"], second["low_level"][0]["id"]);
     assert_eq!(second["continuation_contract"]["metadata"], "reference");
+    assert_eq!(second["has_more"], true);
     assert!(second.get("now").is_none());
     let unbounded = workspace.context_with_global(
         &ContextOptions {
@@ -1049,6 +1050,7 @@ fn context_producer_cursor_boundaries() -> Result<(), Box<dyn std::error::Error>
         None,
     )?;
     assert_eq!(unbounded["low_level"].as_array().map(Vec::len), Some(2));
+    assert_eq!(unbounded["has_more"], false);
     cursor["after_id"] = json!("removed");
     for position in [0, 100] {
         cursor["after_index"] = json!(position);
@@ -1112,11 +1114,17 @@ fn context_disabled_extension_policy() -> Result<(), Box<dyn std::error::Error>>
         )
         .is_err()
     );
+    // Keep the rejection one patch beyond the pinned CLI on each refresh.
+    let (series, release_day) = crate::COMPATIBLE_PM_VERSION
+        .rsplit_once('.')
+        .ok_or("version")?;
+    let future = format!("{series}.{}", release_day.parse::<u64>()? + 1);
     for (minimum, accepted) in [
         (json!("2026.10.14"), true),
         (json!("2026.8.1"), true),
+        (json!("2026.12.6"), true),
         (json!(crate::COMPATIBLE_PM_VERSION), true),
-        (json!("2026.12.6"), false),
+        (json!(future), false),
         (json!("2026.10"), false),
         (json!("2026.10.14.1"), false),
         (json!("2026.08.1"), false),

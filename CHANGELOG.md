@@ -101,6 +101,7 @@
 
 ### Other
 
+- Refresh the published-CLI parity oracle to pm-cli 2026.12.20 ([pm-rust-oracle-1220](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1220.toon)) _type:Task; status:closed; P1_
 - Verify long producer cursors survive bounded intent compaction ([pm-rust-long-intent-cursor](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-long-intent-cursor.toon)) _type:Task; status:closed; P2_
 - Match current published claim and session-lock refusal envelopes ([pm-rust-oracle-1111](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1111.toon)) _type:Task; status:closed; P1_
 - Recover incomplete native lock initialization after process death ([pm-rust-crash-lock-restart](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-crash-lock-restart.toon)) _type:Task; status:closed; P2_

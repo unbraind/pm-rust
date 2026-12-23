@@ -202,7 +202,7 @@ fn lexically_within(entry: &Path, root: &Path) -> bool {
 
 /// Returns the tail of a drive-relative entry resolved against a same-drive package.
 ///
-/// The locked `@unbrained/pm-cli@2026.12.5` loader (`dist/core/extensions/loader.js`
+/// The locked `@unbrained/pm-cli@2026.12.20` loader (`dist/core/extensions/loader.js`
 /// in `tests/oracle/package-lock.json`'s package) calls `path.resolve(package, entry)`
 /// before its lexical and realpath checks. Node's Windows resolver matches disk
 /// letters case-insensitively. A different drive or a UNC device cannot supply

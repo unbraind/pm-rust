@@ -542,25 +542,17 @@ pub(crate) fn apply_bound(
         state.fingerprint = snapshot;
     }
     if let Some(limit) = amount
-        && result["items"]
-            .as_array()
-            .is_some_and(|rows| rows.len() > limit)
+        && let Some(rows) = result.value.get_mut("items").and_then(Value::as_array_mut)
+        && rows.len() > limit
     {
-        let rows = result["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(limit)
-            .cloned()
-            .collect::<Vec<_>>();
-        result.value["items"] = json!(rows);
+        // Only a cursor that names the original last row can be moved back.
         if state.existing {
-            rebase_producer(&mut result.value, &state);
+            state.producer = state
+                .producer
+                .filter(|cursor| cursor["after_id"] == rows[state.count - 1]["id"]);
         }
-        result.value["has_more"] = json!(true);
-        result.value["truncated"] = json!(true);
-        result.value["applied_bound"] =
-            json!({"kind":"output_limit","source":"explicit","value":limit});
+        rows.truncate(limit);
+        apply_limit_receipt(&mut result.value, &state, limit, options);
     }
     if result.get("count").is_some() {
         result.value["count"] = json!(result["items"].as_array().map_or(0, Vec::len));
@@ -577,6 +569,44 @@ pub(crate) fn apply_bound(
         crate::list_intent::stabilize(&mut result, options.toon);
     }
     Ok(result)
+}
+
+/// Discloses a safe continuation or the limit needed to recover this entire suffix.
+/// Attach it before budget compaction so both renderers charge for recovery.
+fn apply_limit_receipt(
+    result: &mut Value,
+    state: &Continuation,
+    limit: usize,
+    options: &ListOptions,
+) {
+    result["has_more"] = json!(true);
+    result["truncated"] = json!(true);
+    result["applied_bound"] = json!({"kind":"output_limit","source":"explicit","value":limit});
+    if state.existing && rebase_producer(result, state) {
+        return;
+    }
+    // A cursor past the withheld rows would skip them. List retains a null
+    // cursor on the last page, while search omits the field altogether.
+    match state.command {
+        "list" => result["next_cursor"] = Value::Null,
+        "search" => {
+            result
+                .as_object_mut()
+                .map(|map| map.shift_remove("next_cursor"));
+        }
+        _ => return,
+    }
+    // A bounded intent can select a different row set when its receipt cost
+    // changes. Raising the amount alone cannot promise to restore those rows.
+    if options.intent.is_some() && options.output_budget.as_deref() != Some("unbounded") {
+        return;
+    }
+    result["applied_bound"]["restore_with"] = json!("recovery");
+    result["applied_bound"]["recovery"] = json!({
+        "cli":format!("--output-limit {}", state.count),
+        "sdk":{"outputLimit":state.count},
+        "mcp":{"outputLimit":state.count}
+    });
 }
 
 /// Resolves the canonical shared-output ceiling before cursor or amount compaction.

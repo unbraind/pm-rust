@@ -5366,6 +5366,127 @@ fn item_publication_rejects_replaced_file_with_same_receipt()
     Ok(())
 }
 
+/// A close by the holder itself reports no released claim, and a repeat close binds its retry.
+#[test]
+fn close_reports_foreign_claims_and_binds_terminal_retries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let holder = OwnershipItem {
+        id: "sample-unit".to_owned(),
+        author: "unit-agent".to_owned(),
+        timestamp: Some(TS.to_owned()),
+        message: None,
+        force: false,
+        if_available: false,
+        provenance_role: None,
+    };
+    ownership_item_with_options(
+        &pm_root,
+        &holder,
+        crate::ownership::OwnershipAction::Claim,
+        &crate::OwnershipOptions::default(),
+        &mut || Ok(()),
+        &mut |_, _| {},
+    )?;
+    let own = close_item(&pm_root, &pm_root, closure_request())?;
+    let receipt = own.close_receipt.ok_or("receipt")?;
+    assert!(receipt.get("released_claim").is_none());
+    assert!(receipt["warnings"].as_array().is_none_or(|warnings| {
+        warnings.iter().all(|warning| {
+            !warning
+                .as_str()
+                .is_some_and(|text| text.starts_with("claim_released:"))
+        })
+    }));
+    let hash =
+        crate::history::document_hash(&crate::history::OrderedDocument::from_document(&own.item));
+    match close_item(&pm_root, &pm_root, closure_request()) {
+        Err(PmRustError::CommandRefusal { context, .. }) => {
+            let args = context["recovery"]["suggested_retry_args"]
+                .as_array()
+                .ok_or("retry args")?;
+            let retry_tail = args.len().checked_sub(2).ok_or("retry tail")?;
+            assert_eq!(args[retry_tail].as_str(), Some("--expect-hash"));
+            assert_eq!(args[retry_tail + 1].as_str(), Some(hash.as_str()));
+            let retry = context["recovery"]["suggested_retry"]
+                .as_str()
+                .unwrap_or_default();
+            assert!(
+                retry.ends_with(&format!(" --expect-hash {hash}")),
+                "{retry}"
+            );
+            Ok(())
+        }
+        other => Err(format!("expected a terminal close refusal, got {other:?}").into()),
+    }
+}
+
+/// A terminal retry fills only missing fields and keeps the original revision guard.
+#[test]
+fn terminal_retry_preserves_evidence_and_existing_fields() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let mut closing = closure_request();
+    closing.fields.resolution = Some("Stored".to_owned());
+    let closed = close_item(&pm_root, &pm_root, closing)?;
+    let mut retry = closure_request();
+    retry.fields.resolution = Some("Ignore".to_owned());
+    retry.fields.expected_result = Some(" --literal ".to_owned());
+    retry.fields.actual_result = Some("  ".to_owned());
+    let Err(PmRustError::CommandRefusal { context, .. }) = close_item(&pm_root, &pm_root, retry)
+    else {
+        return Err("expected terminal refusal".into());
+    };
+    let args = vec![
+        "--pm-path".to_owned(),
+        pm_root.to_string_lossy().into_owned(),
+        "update".to_owned(),
+        "sample-unit".to_owned(),
+        "--expected-result=--literal".to_owned(),
+        "--actual-result".to_owned(),
+        "<value>".to_owned(),
+        "--expect-hash".to_owned(),
+        closed.after_hash,
+    ];
+    assert_eq!(
+        context["recovery"]["suggested_retry_args"],
+        serde_json::json!(args)
+    );
+    assert_eq!(
+        context["recovery"]["suggested_retry"],
+        crate::render_pm_command(&args)
+    );
+    Ok(())
+}
+
+/// Closure retains the completion fact when its exact tracker command is withheld.
+#[cfg(target_os = "linux")]
+#[test]
+fn close_completion_omits_unrepresentable_tracker_advice() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let parent = tempfile::tempdir()?;
+    for name in [
+        OsStr::new("line\nbreak"),
+        OsStr::from_bytes(b"selected-\xff"),
+    ] {
+        let (directory, _) = root("{}")?;
+        let project = parent.path().join(name);
+        fs::rename(directory.keep(), &project)?;
+        let workspace = crate::Workspace::discover(&project)?;
+        workspace.create(request())?;
+        let result = workspace.close(closure_request())?;
+        let receipt = result.close_receipt.ok_or("close receipt")?;
+        assert_eq!(receipt["status"], "closed");
+        assert_eq!(receipt["completion"]["source"], "close_time");
+        assert_eq!(receipt["completion"]["timestamp"], TS);
+        assert!(receipt["completion"].get("hint").is_none());
+    }
+    Ok(())
+}
+
 /// Closure ownership and predecessor cleanup preserve strict and advisory governance.
 #[test]
 fn closure_ownership_and_predecessor_storage() -> Result<(), Box<dyn std::error::Error>> {
@@ -5399,11 +5520,22 @@ fn closure_ownership_and_predecessor_storage() -> Result<(), Box<dyn std::error:
             } else {
                 let receipt = result?.close_receipt.ok_or("receipt")?;
                 assert_eq!(receipt["status"], "closed");
+                assert_eq!(
+                    receipt["released_claim"],
+                    serde_json::json!({
+                        "previous_assignee": "other-owner",
+                        "previous_principal": "other-owner"
+                    })
+                );
+                let warnings = receipt["warnings"].as_array().ok_or("warnings")?;
+                assert!(warnings.iter().any(|warning| {
+                    warning.as_str() == Some("claim_released:sample-unit:other-owner")
+                }));
                 if policy == "warn" && !force {
                     assert!(
-                        receipt["warnings"][0]
+                        warnings[0]
                             .as_str()
-                            .is_some_and(|warning| warning.starts_with("ownership_warning"))
+                            .is_some_and(|warning| { warning.starts_with("ownership_warning") })
                     );
                 }
             }
@@ -6515,17 +6647,21 @@ fn round15_duplicate_examples_shell_round_trip() -> Result<(), Box<dyn std::erro
         else {
             return Err("missing duplicate refusal".into());
         };
-        corpus::assert_shell_args(
-            context["examples"][0].as_str().ok_or("example")?,
-            &[
-                "pm",
-                "close",
-                value,
-                &format!("Duplicate of {target}"),
-                "--duplicate-of",
-                &target,
-            ],
-        )?;
+        if value.chars().any(char::is_control) {
+            assert_eq!(context["examples"], serde_json::json!([]));
+        } else {
+            corpus::assert_shell_args(
+                context["examples"][0].as_str().ok_or("example")?,
+                &[
+                    "pm",
+                    "close",
+                    value,
+                    &format!("Duplicate of {target}"),
+                    "--duplicate-of",
+                    &target,
+                ],
+            )?;
+        }
         let mut document = baseline.clone();
         document
             .metadata
@@ -6537,17 +6673,21 @@ fn round15_duplicate_examples_shell_round_trip() -> Result<(), Box<dyn std::erro
         else {
             return Err("chained duplicate refusal".into());
         };
-        corpus::assert_shell_args(
-            context["examples"][0].as_str().ok_or("example")?,
-            &[
-                "pm",
-                "close",
-                "sample-caller",
-                &format!("Duplicate of {value}"),
-                "--duplicate-of",
-                value,
-            ],
-        )?;
+        if value.chars().any(char::is_control) {
+            assert_eq!(context["examples"], serde_json::json!([]));
+        } else {
+            corpus::assert_shell_args(
+                context["examples"][0].as_str().ok_or("example")?,
+                &[
+                    "pm",
+                    "close",
+                    "sample-caller",
+                    &format!("Duplicate of {value}"),
+                    "--duplicate-of",
+                    value,
+                ],
+            )?;
+        }
     }
     Ok(())
 }
@@ -7533,5 +7673,221 @@ fn collection_refuses_unreadable_lock_settings_before_acquisition()
         collection_item(&pm_root, "sample-unit", "files", &options, edit, None),
         Err(PmRustError::InvalidCreateRequest { reason }) if reason.starts_with("invalid settings.json")
     ));
+    Ok(())
+}
+
+/// Callers of the public SDK cannot replay a credential projection as evidence.
+#[test]
+fn terminal_retry_sdk_withholds_redacted_evidence() -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, pm_root) = root("{}")?;
+    let workspace = crate::Workspace::discover(directory.path())?;
+    workspace.create(request())?;
+    workspace.close(closure_request())?;
+    let mut retry = closure_request();
+    retry.fields.resolution = Some("https://fixture:test-password@example.invalid".to_owned());
+    let Err(PmRustError::CommandRefusal {
+        context,
+        exit_code: 4,
+        ..
+    }) = workspace.close(retry)
+    else {
+        return Err("expected terminal refusal".into());
+    };
+    let recovery = &context["recovery"];
+    assert_eq!(recovery["missing"][0], "--resolution");
+    assert!(recovery.get("suggested_retry_args").is_none());
+    assert!(recovery.get("suggested_retry").is_none());
+    assert!(!context.to_string().contains("test-password"));
+    assert!(pm_root.join("tasks/sample-unit.toon").is_file());
+    Ok(())
+}
+
+/// Check the live document under the lease before even recovering a pending journal.
+#[test]
+fn update_guard_precedes_journal_recovery_under_lock() -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, pm_root) = root(&mutation_settings(0))?;
+    let workspace = crate::Workspace::discover(directory.path())?;
+    let initial = workspace.create(request())?;
+    let update: UpdateItem = serde_json::from_value(serde_json::json!({
+        "id":"sample-unit", "author":"unit-agent", "timestamp":TS
+    }))?;
+    let options = UpdateOptions {
+        expect_hash: Some(format!("unit={}", initial.after_hash.to_uppercase())),
+        resolution: Some(" first\nsecond ".to_owned()),
+        ..UpdateOptions::default()
+    };
+    for (id, hash, code) in [
+        ("sample-unit", "not-a-hash", Some("expect_hash_invalid")),
+        ("sample-missing", initial.after_hash.as_str(), None),
+    ] {
+        let rejected = workspace.update_with_options(
+            UpdateItem {
+                id: id.to_owned(),
+                ..update.clone()
+            },
+            &UpdateOptions {
+                expect_hash: Some(hash.to_owned()),
+                ..UpdateOptions::default()
+            },
+        );
+        match rejected {
+            Err(PmRustError::CommandRefusal { context, .. }) if code.is_some() => {
+                assert_eq!(context["code"].as_str(), code);
+            }
+            Err(PmRustError::ItemNotFound { id: missing }) if code.is_none() => {
+                assert_eq!(missing, id);
+            }
+            other => return Err(format!("unexpected guarded update result: {other:?}").into()),
+        }
+    }
+    let written = workspace.update_with_options(update.clone(), &options)?;
+    assert_eq!(written.item.metadata.extra["resolution"], "first\nsecond");
+    let journal = pending_cross_operation_journal(&pm_root, "comment")?;
+    let snapshot = || -> std::io::Result<_> {
+        Ok((
+            fs::read(pm_root.join("tasks/sample-unit.toon"))?,
+            fs::read(pm_root.join("history/sample-unit.jsonl"))?,
+            fs::read(&journal)?,
+        ))
+    };
+    let before = snapshot()?;
+    let lock = acquire_lock(&pm_root, "sample-unit", "incumbent", &locks(1800), false, 0)?;
+    assert!(matches!(
+        workspace.update_with_options(update.clone(), &options),
+        Err(PmRustError::LockConflict { .. })
+    ));
+    drop(lock);
+    let Err(PmRustError::CommandRefusal {
+        exit_code: 4,
+        context,
+        ..
+    }) = workspace.update_with_options(update.clone(), &options)
+    else {
+        return Err("expected revision conflict".into());
+    };
+    assert_eq!(context["code"], "item_revision_conflict");
+    assert_eq!(context["expected_revision"], initial.after_hash);
+    assert_eq!(context["current_revision"], written.after_hash);
+    assert_eq!(
+        context["details"]["changes_since"][0]["fields"],
+        serde_json::json!(["resolution"])
+    );
+    assert_eq!(snapshot()?, before);
+
+    fs::write(pm_root.join("history/sample-unit.jsonl"), "{malformed}\n")?;
+    let corrupt = snapshot()?;
+    let Err(PmRustError::CommandRefusal { context, .. }) =
+        crate::refusal::with_cli_projection(|| workspace.update_with_options(update, &options))
+    else {
+        return Err("expected a stale guard even with unreadable history".into());
+    };
+    assert_eq!(context["code"], "item_revision_conflict");
+    assert!(context.get("details").is_none());
+    assert!(context.get("examples").is_none());
+    assert_eq!(snapshot()?, corrupt);
+    Ok(())
+}
+
+/// Recovery advances the live item after a valid first guard, without applying the new update.
+#[test]
+fn update_guard_reports_completed_journal_recovery() -> Result<(), Box<dyn std::error::Error>> {
+    let (directory, pm_root) = root(&mutation_settings(0))?;
+    let workspace = crate::Workspace::discover(directory.path())?;
+    let initial = workspace.create(request())?;
+    let journal = pending_cross_operation_journal(&pm_root, "comment")?;
+    let update = serde_json::from_value(serde_json::json!({
+        "id":"sample-unit", "author":"unit-agent", "timestamp":TS, "title":"Rejected title"
+    }))?;
+    let options = UpdateOptions {
+        expect_hash: Some(initial.after_hash.clone()),
+        ..UpdateOptions::default()
+    };
+    let Err(PmRustError::CommandRefusal {
+        exit_code: 4,
+        detail,
+        context,
+    }) = workspace.update_with_options(update, &options)
+    else {
+        return Err("expected a conflict after recovery".into());
+    };
+    assert!(!journal.exists());
+    let stored = workspace.get("sample-unit")?;
+    assert_eq!(stored.metadata.title, initial.item.metadata.title);
+    assert_eq!(
+        stored.metadata.extra["comments"][0]["text"],
+        "Recovered comment"
+    );
+    assert_eq!(
+        fs::read_to_string(pm_root.join("history/sample-unit.jsonl"))?
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(context["code"], "item_revision_conflict");
+    assert_eq!(context["expected_revision"], initial.after_hash);
+    assert_eq!(
+        context["current_revision"],
+        history::document_hash(&OrderedDocument::from_document(&stored))
+    );
+    assert!(
+        detail.contains("Recovery completed an earlier write"),
+        "{detail}"
+    );
+    assert!(detail.contains("requested update was not applied"));
+    assert!(!detail.contains("Nothing was written"));
+    Ok(())
+}
+
+/// Both SDK refusal variants expose only the documented stale-lease context.
+#[test]
+fn stale_lease_sdk_context_has_only_documented_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let refusal = || {
+        stale_ownership_lock_refusal(
+            "sample-unit",
+            &Ok(
+                serde_json::json!({"created_at":"2000-01-01T00:00:00Z","ttl_seconds":1,"id":"sample-unit","pid":0,"owner":"fixture"}),
+            ),
+            TS,
+        )
+    };
+    let PmRustError::OwnershipRefusal { context, .. } = refusal() else {
+        return Err("expected SDK ownership refusal".into());
+    };
+    let PmRustError::CommandRefusal {
+        context: partial, ..
+    } = crate::completed_step_failure(refusal(), "sample-unit", "close")
+    else {
+        return Err("expected SDK partial failure".into());
+    };
+    for context in [context, partial] {
+        let steps = context["next_steps"].as_array().ok_or("SDK next steps")?;
+        assert!(
+            steps.windows(2).any(|pair| {
+                pair[0] == "pm gc --scope locks" && pair[1] == "Add --dry-run to preview cleanup."
+            }),
+            "{steps:?}"
+        );
+        for step in steps
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|step| step.starts_with("pm "))
+        {
+            assert!(crate::parse_recovery_command(step).is_some(), "{step:?}");
+        }
+        let fields = context.as_object().ok_or("refusal context object")?;
+        assert!(
+            fields.keys().all(|field| matches!(
+                field.as_str(),
+                "code"
+                    | "required"
+                    | "next_steps"
+                    | "why"
+                    | "details"
+                    | "item_id"
+                    | "completed_step"
+            )),
+            "{context}"
+        );
+    }
     Ok(())
 }

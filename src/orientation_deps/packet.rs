@@ -757,12 +757,19 @@ pub(super) fn read(
         Err(PmRustError::ReadCursor { code, detail }) => {
             let mut fresh = options.clone();
             fresh.cursor = None;
-            let args = retry_args(workspace, id, &query, &fresh, query.tokens);
-            Err(crate::collections::refusal(
-                detail,
-                2,
-                json!({"code":code,"recovery":{"suggested_retry":command(&args),"suggested_retry_args":args}}),
-            ))
+            let mut context = json!({"code":code,"recovery":{}});
+            if let Some(scope) = crate::command_line::exact_tracker_args(workspace.query_pm_root())
+            {
+                let args = retry_args(scope, id, &query, &fresh, query.tokens);
+                context["recovery"] =
+                    json!({"suggested_retry":command(&args),"suggested_retry_args":args});
+            } else {
+                context["next_steps"] = json!([
+                    crate::refusal::SCOPE_LOSS_STEP,
+                    "Clear DepsOptions::cursor and repeat the query."
+                ]);
+            }
+            Err(crate::collections::refusal(detail, 2, context))
         }
         result => result.and_then(|result| disclose(result, options)),
     }
@@ -969,15 +976,13 @@ fn command(args: &[String]) -> String {
 
 /// Preserves validated query controls in a replayable canonical command.
 fn retry_args(
-    workspace: &Workspace,
+    mut args: Vec<String>,
     id: &str,
     query: &Query,
     options: &DepsOptions,
     budget: usize,
 ) -> Vec<String> {
-    let mut args = vec![
-        "--pm-path".to_owned(),
-        workspace.query_pm_root().to_string_lossy().into_owned(),
+    args.extend([
         "item".to_owned(),
         "deps".to_owned(),
         id.to_owned(),
@@ -987,7 +992,7 @@ fn retry_args(
         if options.toon { "toon" } else { "json" }.to_owned(),
         "--token-budget".to_owned(),
         budget.to_string(),
-    ];
+    ]);
     for (flag, value) in [
         (
             "--max-depth",
@@ -1086,35 +1091,41 @@ fn budget_refusal(
             .and_then(|result| disclose(result, options)),
         )
     });
-    let inspection_args = vec![
-        "--pm-path".to_owned(),
-        workspace.query_pm_root().to_string_lossy().into_owned(),
-        "item".to_owned(),
-        "deps".to_owned(),
-        id.to_owned(),
-        "--format".to_owned(),
-        "tree".to_owned(),
-        "--summary".to_owned(),
-    ];
-    let inspection = command(&inspection_args);
     let feasible = bounds["feasible_tokens"]
         .as_u64()
         .and_then(|value| usize::try_from(value).ok());
-    let args = feasible.map_or_else(
-        || inspection_args.clone(),
-        |budget| retry_args(workspace, id, query, options, budget),
-    );
-    let retry = command(&args);
+    let mut recovery = json!({"token_budget":bounds,"recovery_mode":"compact","suggested_flags":["--token-budget"]});
+    let source = "relationship_summary";
+    let reason = "Inspect bounded counts separately from context rows.";
+    let (steps, examples) =
+        if let Some(scope) = crate::command_line::exact_tracker_args(workspace.query_pm_root()) {
+            let mut inspection_args = scope.clone();
+            inspection_args
+                .extend(["item", "deps", id, "--format", "tree", "--summary"].map(str::to_owned));
+            let inspection = command(&inspection_args);
+            let args = feasible.map_or_else(
+                || inspection_args,
+                |budget| retry_args(scope, id, query, options, budget),
+            );
+            let retry = command(&args);
+            recovery["suggested_retry"] = json!(retry);
+            recovery["suggested_retry_args"] = json!(args);
+            recovery["fallback_candidates"] =
+                json!([{"source":source,"command":inspection,"reason":reason}]);
+            recovery["next_best_command"] = json!(inspection);
+            (json!([retry]), json!([retry, inspection]))
+        } else {
+            recovery["fallback_candidates"] = json!([{"source":source,"reason":reason}]);
+            (json!([crate::refusal::SCOPE_LOSS_STEP]), json!([]))
+        };
     let required = feasible.map_or_else(
         || "Inspect the compact summary and review the output constraints.".to_owned(),
         |budget| format!("Retry the preserved context query with --token-budget {budget}."),
     );
     let detail = "Relationship context tokenBudget cannot fit the required rendered packet";
     let context = json!({"code":"invalid_argument_value","required":required,
-        "recovery":{"token_budget":bounds,"recovery_mode":"compact","suggested_flags":["--token-budget"],
-        "suggested_retry":retry,"suggested_retry_args":args,"fallback_candidates":[{"source":"relationship_summary","command":inspection,"reason":"Inspect bounded counts separately from context rows."}],"next_best_command":inspection},
-        "next_steps":[retry],"exit_code":2,"type":"urn:pm-cli:error:invalid_argument_value","title":detail,"detail":detail,
-        "examples":[retry,inspection],"refusal":{"surface":"command","rejected_value":query.tokens.to_string(),"exit_code":2},"value":query.tokens.to_string()});
+        "recovery":recovery,"next_steps":steps,"exit_code":2,"type":"urn:pm-cli:error:invalid_argument_value","title":detail,"detail":detail,
+        "examples":examples,"refusal":{"surface":"command","rejected_value":query.tokens.to_string(),"exit_code":2},"value":query.tokens.to_string()});
     crate::collections::refusal(detail, 2, context)
 }
 

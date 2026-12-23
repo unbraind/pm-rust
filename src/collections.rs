@@ -1077,9 +1077,10 @@ fn note_conflict_refusal(
     }
     let (binary, base_args) = if let Some((pm_root, cwd)) = retry_scope {
         let Some((path, cwd)) = pm_root.to_str().zip(cwd.to_str()) else {
-            context["next_steps"] = json!([
-                "Run the repair from the original directory with the same tracker selected. The tracker or invocation path cannot be encoded as UTF-8 retry arguments."
-            ]);
+            context["next_steps"] = json!([format!(
+                "{} The tracker or invocation path cannot be encoded as UTF-8 retry arguments.",
+                crate::refusal::note_conflict_repair(key)
+            )]);
             context["details"] = json!({"conflicts":conflicts});
             return refusal(detail, 4, context);
         };
@@ -1102,19 +1103,22 @@ fn note_conflict_refusal(
         context["details"] = json!({"conflicts":conflicts});
         return refusal(detail, 4, context);
     }
-    let append_command = crate::command_line::render_command(binary, &append);
     let replace = note_retry_args(base_args, options, "replace", native);
-    let replace_command = crate::command_line::render_command(binary, &replace);
-    let next_steps = json!([append_command, replace_command]);
-    context["next_steps"] = next_steps.clone();
-    context["recovery"] = json!({"suggested_retry":append_command,"suggested_retry_args":append});
+    let mut recovery = json!({});
+    context["next_steps"] = if let (Some(first), Some(second)) = (
+        crate::replay_command(binary, &append),
+        crate::replay_command(binary, &replace),
+    ) {
+        recovery["suggested_retry"] = json!(first);
+        json!([first, second])
+    } else {
+        json!([crate::refusal::note_conflict_repair(key)])
+    };
+    recovery["suggested_retry_args"] = append.into();
+    context["recovery"] = recovery;
     context["details"] = json!({"conflicts":conflicts});
     let (detail, mut context) = crate::refusal::sdk_fields(detail, context, None);
-    if (
-        &context["next_steps"],
-        &context["recovery"]["suggested_retry_args"],
-    ) != (&next_steps, &json!(append))
-    {
+    if context["recovery"].get("suggested_retry_args").is_none() {
         // Projected commands no longer carry the original request.
         context
             .as_object_mut()
@@ -1124,11 +1128,7 @@ fn note_conflict_refusal(
                 "Repeat the original request from the original directory with the same tracker selected. Supply the original note or other redacted values again and choose --note-conflict append or replace."
             ]);
         } else {
-            context["next_steps"] = json!([
-                crate::refusal::RESTORE,
-                context["next_steps"][0],
-                context["next_steps"][1]
-            ]);
+            context["next_steps"] = prepend_note_restore(&context["next_steps"]);
         }
     }
     PmRustError::CommandRefusal {
@@ -1136,6 +1136,14 @@ fn note_conflict_refusal(
         exit_code: 4,
         context,
     }
+}
+
+/// Adds the credential advisory before the producer's existing note steps.
+fn prepend_note_restore(steps: &Value) -> Value {
+    std::iter::once(json!(crate::refusal::RESTORE))
+        .chain(steps.as_array().into_iter().flatten().cloned())
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// Replays the original linked-artifact edit with an explicit conflict policy.

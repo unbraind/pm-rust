@@ -1662,18 +1662,7 @@ impl Workspace {
             append_item_warnings(&mut result, item_warnings);
         }
         if options.after.is_some() && result["context_intent"]["result_omitted"] != true {
-            for key in [
-                "applied_limit",
-                "context_intent",
-                "filters",
-                "has_more",
-                "now",
-                "omission_receipt",
-                "truncated",
-            ] {
-                result.as_object_mut().map(|map| map.shift_remove(key));
-            }
-            result["continuation_contract"] = json!({"fingerprint":fingerprint,"metadata":"reference","restore_with":"omit --after"});
+            crate::pagination::project_continuation(&mut result, fingerprint);
         }
         // Ordinary context retains the published decimal-only output ceiling alias.
         let explicit_budget = original

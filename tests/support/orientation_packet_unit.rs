@@ -1130,3 +1130,44 @@ fn render_measurements_reject_excess_serialized_keys() {
     assert_eq!(measurements.fixed_bytes.len(), 1);
     assert_eq!(measurements.retained_bytes, retained);
 }
+
+/// Packet recovery withholds path-dependent commands before exposing an SDK refusal.
+#[cfg(target_os = "linux")]
+#[test]
+fn packet_recovery_never_exports_lossy_tracker_paths() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+    let (fixture, workspace) = workspace()?;
+    fs::write(
+        workspace.pm_root().join("tasks/sample-root.toon"),
+        toon_format::encode_default(&item("sample-root"))?,
+    )?;
+    let parent = tempfile::tempdir()?;
+    let path = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
+    fs::rename(fixture.keep(), &path)?;
+    let workspace = Workspace::discover(&path)?;
+    let stale = crate::pagination::encode(
+        &json!({"version":1,"fingerprint":"stale","after_id":"sample-root"}),
+    );
+    for (budget, cursor) in [(Some("1"), None), (None, Some(stale.as_str()))] {
+        let options = DepsOptions {
+            format: Some("context".to_owned()),
+            token_budget: budget.map(str::to_owned),
+            cursor: cursor.map(str::to_owned),
+            ..Default::default()
+        };
+        let Err(PmRustError::CommandRefusal { context, .. }) =
+            workspace.deps("sample-root", &options)
+        else {
+            return Err("expected packet refusal".into());
+        };
+        assert!(!context.to_string().contains('\u{fffd}'), "{context}");
+        let mut steps = vec![crate::refusal::SCOPE_LOSS_STEP];
+        if cursor.is_some() {
+            steps.push("Clear DepsOptions::cursor and repeat the query.");
+        }
+        assert_eq!(context["next_steps"], json!(steps));
+        assert!(context["recovery"].get("suggested_retry_args").is_none());
+        assert!(context["recovery"].get("next_best_command").is_none());
+    }
+    Ok(())
+}
