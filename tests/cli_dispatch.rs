@@ -6222,6 +6222,105 @@ fn retry_refusals_preserve_representable_output() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+/// Withholding a lossy retry preserves the manual cleanup and owner check.
+#[cfg(unix)]
+#[test]
+fn stale_lock_advice_preserves_manual_cleanup() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
+
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    seed_recovery_lock(fixture.path(), true)?;
+    let lock = fixture.path().join(".agents/pm/locks/sample-cli.lock");
+    let mut lease: serde_json::Value = serde_json::from_slice(&fs::read(&lock)?)?;
+    lease["ttl_seconds"] = 2_000_000_000.into();
+    fs::write(&lock, serde_json::to_vec(&lease)?)?;
+    let artifact = fixture.path().join(OsStr::from_bytes(b"work-\xff"));
+    fs::create_dir(&artifact)?;
+    let output = recovery_probe(
+        Path::new(env!("CARGO_BIN_EXE_pm-rust")),
+        fixture.path(),
+        Some(OsStr::new(".")),
+        &[
+            "files",
+            "sample-cli",
+            "--add",
+            "path=a.rs,note=x",
+            "--author=cli-agent",
+            "--json",
+        ],
+        Some(artifact.as_os_str()),
+        false,
+    )?;
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let text = String::from_utf8(output.stderr)?;
+    let receipt: serde_json::Value = serde_json::from_str(&text)?;
+    assert_eq!(receipt["code"], "stale_lock_requires_override", "{text}");
+    assert!(
+        text.contains("original argument") && text.contains("UTF-8"),
+        "{text}"
+    );
+    assert_eq!(
+        receipt["next_steps"][1],
+        "Remove locks/sample-cli.lock from the selected tracker once its owner is confirmed gone. pm gc --scope locks keeps receipts with unreadable or undated metadata or whose own TTL has not elapsed.",
+        "{text}"
+    );
+    assert!(
+        receipt["recovery"].get("normalized_args").is_none(),
+        "{text}"
+    );
+    assert!(
+        receipt["recovery"].get("suggested_retry_args").is_none(),
+        "{text}"
+    );
+    assert!(!text.contains('\u{fffd}'), "{text}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(lock)?)?,
+        lease
+    );
+    Ok(())
+}
+
+/// An explicit tracker path that the shell cannot carry uses readable cleanup guidance.
+#[cfg(unix)]
+#[test]
+fn stale_lock_advice_handles_explicit_control_path() -> Result<(), Box<dyn std::error::Error>> {
+    use std::{ffi::OsStr, path::Path};
+
+    let fixture = workspace()?;
+    seed_item(&fixture)?;
+    seed_recovery_lock(fixture.path(), true)?;
+    let parent = tempfile::tempdir()?;
+    let scope = OsStr::new("tracker-with\nnewline");
+    let project = parent.path().join(scope);
+    fs::rename(fixture.keep(), &project)?;
+    let output = recovery_probe(
+        Path::new(env!("CARGO_BIN_EXE_pm-rust")),
+        parent.path(),
+        Some(scope),
+        &["claim", "sample-cli", "--author=cli-agent", "--json"],
+        None,
+        false,
+    )?;
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let receipt: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(receipt["code"], "stale_lock_requires_override", "{receipt}");
+    assert_eq!(
+        receipt["recovery"]["normalized_args"][1],
+        "tracker-with\nnewline"
+    );
+    assert_eq!(
+        receipt["next_steps"],
+        serde_json::json!([
+            "Run gc with --scope on the same tracker using the original operands.",
+            "Add --dry-run to preview cleanup.",
+            "Remove the expired lease, then retry the same command."
+        ])
+    );
+    assert!(project.join(".agents/pm/locks/sample-cli.lock").is_file());
+    Ok(())
+}
+
 /// All three SDK entry points give cleanup scoped to the workspace from a different cwd.
 #[test]
 fn sdk_stale_lock_cleanup_names_selected_tracker() -> Result<(), Box<dyn std::error::Error>> {

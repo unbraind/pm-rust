@@ -2127,46 +2127,59 @@ fn write_command_refusal_to(
     }
 }
 
-/// Detects invocations in advice, including embedded commands and links to command fields.
-fn contains_recovery_command(text: &str) -> bool {
+/// Identifies a command or recovery-field reference offered for execution.
+fn is_recovery_instruction(text: &str) -> bool {
     static CLI: std::sync::OnceLock<clap::Command> = std::sync::OnceLock::new();
-    let mut words = text
-        .split(|ch: char| ch.is_whitespace() || "\"'`([{,:".contains(ch))
-        .filter(|word| !word.is_empty())
-        .peekable();
-    while let Some(word) = words.next() {
-        if matches!(word, "pm" | "pm-rust")
-            && words.peek().is_some_and(|verb| {
-                let cli = CLI.get_or_init(<Cli as clap::CommandFactory>::command);
-                verb.starts_with('-')
-                    || matches!(
-                        *verb,
-                        "<command>"
-                            | "config"
-                            | "contracts"
-                            | "gc"
-                            | "health"
-                            | "history-repair"
-                            | "item"
-                            | "next"
-                            | "restore"
-                            | "search/list"
-                    )
-                    || cli.find_subcommand(verb).is_some()
-            })
-        {
-            return true;
+    // These lead-ins introduce the invocation in our prose steps. Only the
+    // subject of the step can be an instruction, even when later prose names a command.
+    const INTRODUCTIONS: &[&str] = &[
+        "Run the suggested ",
+        "Run ",
+        "Retry as ",
+        "Use ",
+        "To stop requiring reasons, run: ",
+        "For non-terminal reassignment, prefer ",
+        "Verify the filters or run ",
+        "Add keyword terms alongside the inline filters, or use ",
+        "Take the item first with a coordinated ",
+        "Without it, record the evidence with ",
+    ];
+    let text = text.trim_start();
+    let subject = INTRODUCTIONS
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text);
+    let mut words = subject
+        .trim_start_matches(['"', '\'', '`'])
+        .split_whitespace()
+        .map(|word| word.trim_end_matches([',', '.', '"', '\'', '`']));
+    match words.next().unwrap_or_default() {
+        "pm" | "pm-rust" => {
+            let verb = words.next().unwrap_or_default();
+            verb.starts_with('-')
+                || matches!(
+                    verb,
+                    "<command>"
+                        | "config"
+                        | "contracts"
+                        | "gc"
+                        | "health"
+                        | "history-repair"
+                        | "item"
+                        | "next"
+                        | "restore"
+                        | "search/list"
+                )
+                || CLI
+                    .get_or_init(<Cli as clap::CommandFactory>::command)
+                    .find_subcommand(verb)
+                    .is_some()
         }
-        if matches!(
-            word.trim_end_matches(['.', ')', ']']),
-            "recovery.suggested_retry"
-                | "recovery.suggested_retry_args"
-                | "recovery.next_best_command"
-        ) {
-            return true;
-        }
+        "recovery.suggested_retry"
+        | "recovery.suggested_retry_args"
+        | "recovery.next_best_command" => true,
+        _ => false,
     }
-    false
 }
 
 /// Drops replay values recursively while keeping independent facts and their original order.
@@ -2176,7 +2189,7 @@ fn retain_unscoped_value(key: &str, value: &mut serde_json::Value) -> bool {
             !(key == "command"
                 || key.ends_with("_command")
                 || key == "suggested_retry"
-                || contains_recovery_command(text))
+                || is_recovery_instruction(text))
         }
         serde_json::Value::Array(values) => {
             if key == "argv" || key.ends_with("_args") {

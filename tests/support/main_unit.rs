@@ -1142,6 +1142,41 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
     );
 }
 
+/// Advice survives when it describes a command instead of offering it for execution.
+#[test]
+fn unscoped_recovery_distinguishes_command_instructions_from_prose() {
+    let commands = [
+        "pm --help",
+        "pm gc --scope locks",
+        "pm-rust files item-a --add path=a.rs",
+        "Run \"pm history item-a\" to inspect the write.",
+        "Retry as pm claim item-a.",
+        "Run the suggested pm update, then retry close.",
+        "Use pm list to inspect the tracker.",
+        "To stop requiring reasons, run: pm config set governance-require-close-reason --policy disabled",
+        "For non-terminal reassignment, prefer \"pm claim <ID>\" before running other mutations.",
+        "Verify the filters or run pm next to inspect all ready work.",
+        "Add keyword terms alongside the inline filters, or use pm list for pure tag/status/type/priority filtering.",
+        "Take the item first with a coordinated pm claim --force as the same author only when that takeover is approved.",
+        "Run `recovery.suggested_retry` when available.",
+        "Use recovery.suggested_retry_args.",
+        "Without it, record the evidence with recovery.next_best_command, then repeat the original close.",
+    ];
+    let advice = [
+        "Remove the lease only after confirming its owner is gone. pm gc --scope locks keeps undated receipts.",
+        "Use the selected tracker. See pm history for background.",
+        "Ask pm claim to release or hand off item-a.",
+        "pm records this fact in the workspace.",
+        "pm",
+        "The recovery.suggested_retry field describes a possible repair.",
+    ];
+    let mut payload = serde_json::json!({
+        "next_steps": commands.into_iter().chain(advice).collect::<Vec<_>>(),
+    });
+    super::remove_unscoped_recovery(&mut payload);
+    assert_eq!(payload["next_steps"], serde_json::json!(advice));
+}
+
 /// A generic close refusal may still carry evidence that only a later step failed.
 #[cfg(unix)]
 #[test]
