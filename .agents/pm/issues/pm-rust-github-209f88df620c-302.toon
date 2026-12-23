@@ -1,0 +1,27 @@
+id: pm-rust-github-209f88df620c-302
+title: Refusals suggest a retry with a changed path when --artifact-cwd is not valid UTF-8
+description: "GH issue #302: https://github.com/unbraind/pm-rust/issues/302 · author @unbraind · created 2026-12-22T22:36:02Z · updated 2026-12-22T22:36:25Z"
+type: Issue
+pm_format_version: 4
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-rust#302","github_author:unbraind"
+created_at: "2026-12-22T22:36:02Z"
+updated_at: "2026-12-23T07:23:34.416Z"
+author: pm-github
+deferred_fields[4]{field,reason}:
+  acceptance_criteria,Imported from GitHub issue #302. Required fields can be filled after triage.
+  assignee,Imported from GitHub issue #302. Required fields can be filled after triage.
+  deadline,Imported from GitHub issue #302. Required fields can be filled after triage.
+  estimated_minutes,Imported from GitHub issue #302. Required fields can be filled after triage.
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-22T22:36:02Z"
+github_link_only: false
+github_number: 302
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-22T22:36:25Z"
+github_url: "https://github.com/unbraind/pm-rust/issues/302"
+body: "## Problem\nA refusal suggests a retry with a changed path when an argument other than the tracker path is not valid UTF-8. Such an argument is converted lossily (U+FFFD) and still ends up in `recovery.normalized_args`, `suggested_retry`, `suggested_retry_args` and `examples`.\n\n## Reproduction\nIn a tracker with an ordinary path, hold a fresh lock for `fx-1`, then run:\n\n`pm-rust --pm-path <tracker> files fx-1 --add path=a.rs,note=x --artifact-cwd <dir>/work-<0xFF> --json`\n\nThe `lock_conflict` refusal prints `--artifact-cwd <dir>/work-U+FFFD` as the retry. If a directory with that spelling exists too, the retry links another file. Otherwise it fails.\n\n## Acceptance criteria\n- A retry command or argv is shown only when every argument is exactly representable; otherwise it is omitted and the refusal says why.\n- The check covers every path argument, not only the tracker path.\n- Output for representable arguments stays byte-identical.\n\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-22T22:36:25Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-rust#181 - Refresh native parity to pm-cli 2026.11.18 [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"
