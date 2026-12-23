@@ -1622,9 +1622,8 @@ fn ownership_errors_and_journal_recovery_reach_real_consumers()
 
 #[cfg(any(unix, windows))]
 #[test]
-/// Diagnostic read errors propagate without committing an ownership mutation.
-fn unreadable_ownership_locks_propagate_diagnostic_io_errors()
--> Result<(), Box<dyn std::error::Error>> {
+/// An unreadable incumbent under enforced governance preserves the ownership state.
+fn unreadable_ownership_locks_preserve_the_incumbent() -> Result<(), Box<dyn std::error::Error>> {
     use pm_rust::OwnershipItem;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
@@ -1668,7 +1667,12 @@ fn unreadable_ownership_locks_propagate_diagnostic_io_errors()
         Err(PmRustError::Io { path, source })
             if *path == lock && source.raw_os_error() == Some(32)
     ));
-    assert!(matches!(result, Err(PmRustError::Io { .. })));
+    #[cfg(unix)]
+    assert!(matches!(
+        result,
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "stale_lock_requires_override"
+    ));
     assert_eq!(item(directory.path()), before_item);
     assert_eq!(history(directory.path()), before_history);
     fs::remove_file(lock)?;
@@ -1688,7 +1692,10 @@ fn bounded_ownership_lock_wait_preserves_ownerless_diagnostics_and_bytes()
     fs::write(settings_path, serde_json::to_vec(&settings)?)?;
     fs::write(
         root.join("locks/sample-conv.lock"),
-        serde_json::to_vec(&serde_json::json!({"created_at":pm_rust::current_timestamp()}))?,
+        serde_json::to_vec(&serde_json::json!({
+            "id":"sample-conv", "owner":"", "pid":0, "ttl_seconds":1800,
+            "created_at":pm_rust::current_timestamp()
+        }))?,
     )?;
     let before_item = item(directory.path());
     let before_history = history(directory.path());

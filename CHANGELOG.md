@@ -32,6 +32,8 @@
 
 ### Bug Fixes
 
+- Reclaim expired item locks whose JSON exceeds decoder limits ([pm-rust-lock-json-limits](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-lock-json-limits.toon)) _type:Issue; status:closed; P4_
+- Item update refuses an expired lock that the published CLI reclaims ([pm-rust-evsm](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-evsm.toon)) _type:Issue; status:closed; P2_
 - Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships ([pm-rust-qeef](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-qeef.toon)) _type:Issue; status:closed; P1_
 - Restore full Windows and macOS Deep release coverage ([pm-rust-platform-coverage-273](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-platform-coverage-273.toon)) _type:Issue; status:closed; P1_
 - Windows Deep release gate stops at Clippy on Windows-only collection tests ([pm-rust-github-209f88df620c-269](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-269.toon)) _type:Issue; status:closed; P2_
@@ -101,6 +103,7 @@
 
 ### Other
 
+- Run the Rust platform summary checks on Linux ([pm-rust-summary-linux](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-summary-linux.toon)) _type:Task; status:closed; P3_
 - Refresh the published-CLI parity oracle to pm-cli 2026.12.20 ([pm-rust-oracle-1220](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1220.toon)) _type:Task; status:closed; P1_
 - Verify long producer cursors survive bounded intent compaction ([pm-rust-long-intent-cursor](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-long-intent-cursor.toon)) _type:Task; status:closed; P2_
 - Match current published claim and session-lock refusal envelopes ([pm-rust-oracle-1111](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1111.toon)) _type:Task; status:closed; P1_

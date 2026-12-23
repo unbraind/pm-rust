@@ -1,0 +1,31 @@
+id: pm-rust-lock-json-limits
+title: Reclaim expired item locks whose JSON exceeds decoder limits
+description: The published pm CLI 2026.12.20 takes over an expired item lock that contains a number such as 1e999 or 150 nested arrays. pm-rust keeps it and reports lock_conflict. Both keep fresh ones. No writer produces such a lock.
+type: Issue
+status: closed
+priority: 4
+tags: []
+created_at: "2026-12-23T06:00:07.344Z"
+updated_at: "2026-12-23T07:15:57.876Z"
+closed_at: "2026-12-23T07:15:57.816Z"
+completed_at: "2026-12-23T07:15:57.816Z"
+author: claude-orchestrator
+repro_steps: Write an expired lock receipt with an extra field 1e999 for an item and run claim with both binaries.
+resolution: A receipt whose age cannot be read is as old as its file
+expected_result: Every expired lock can be recovered
+actual_result: "Oversized numbers, deep nesting and invalid dates expire with the file age; fresh ones stay locked"
+comments[2]{created_at,author,text}:
+  "2026-12-23T07:05:22.919Z",codex-agent,Use the observed file modification time when a complete receipt cannot supply an age. This gives live locks a full TTL and lets expired decoder-limited receipts use the ordinary governance path.
+  "2026-12-23T07:14:44.956Z",codex-agent,"The matrix passed all 30 cases using explicitly set file modification times for invalid month, digit-bearing garbage, named GMT, 1e999 and 150 nested arrays. Fresh files were preserved in every governance mode. Old files reclaimed under minimal or with force and required an override under strict. The file-age boundary test covered exact TTL, future time and unavailable time. The old fallback cases agreed with pinned pm-cli 2026.12.20. The published CLI treats an invalid date as stale immediately, while Rust waits for the file TTL. The matrix failed before the patch on the fresh invalid-month row. Both linked tests passed through PM. Nightly library tests passed all 681 cases with one complete compiled copy of every changed function. The ownership and mutation contracts, all nine lock differentials, targeted undated guidance differential, formatting, Clippy, Windows cross-target type-check and changelog check passed."
+files[4]{path,scope}:
+  src/mutation.rs,project
+  tests/claim_release_differential.rs,project
+  tests/lock_reclaim_differential.rs,project
+  tests/support/mutation_unit.rs,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test -j 3 --locked --lib -- --test-threads=3 acquisition_uses_mtime_for_receipts_without_a_readable_age writer_file_age_keeps_unknown_future_and_exact_ttl,project,codex-agent,"2026-12-23T07:13:57.013Z",local_mutation,fix/update-reclaims-expired-lock
+  cargo test -j 3 --locked --test lock_reclaim_differential -- aged_fallback_receipts_match_published_claim --exact,project,codex-agent,"2026-12-23T07:13:57.881Z",local_mutation,fix/update-reclaims-expired-lock
+docs[1]{path,scope}:
+  docs/OWNERSHIP_PARITY_2026_10_7.md,project
+close_reason: "30 unit cases over file age, receipt form and governance; aged receipts compared with the published CLI 2026.12.20"
+body: ""
