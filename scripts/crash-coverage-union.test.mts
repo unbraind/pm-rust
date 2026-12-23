@@ -74,7 +74,9 @@ test('Cargo target shards rebuild mapping and restore only shard hits at unchang
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-test('coverage gap report distinguishes split copies from never-executed code', () => {
+// jq belongs to the coverage merge job, not to the prerequisites of crash-check.
+test('coverage gap report distinguishes split copies from never-executed code',
+  { skip: process.env.PM_TEST_COVERAGE_MERGE !== 'required' }, () => {
   const filename = 'src/fixture.rs';
   const condition = [2, 6, 2, 14];
   const left = [3, 5, 3, 6];
