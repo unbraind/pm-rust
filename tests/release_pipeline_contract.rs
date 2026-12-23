@@ -1442,6 +1442,11 @@ fn quick_required_checks_aggregate_all_components() -> Result<(), BoxError> {
             map_get(value, "if").and_then(Value::as_str),
             Some("always()")
         );
+        // Comparing results needs no platform. A missing macOS runner must not hold a merge.
+        assert_eq!(
+            map_get(value, "runs-on").and_then(Value::as_str),
+            Some("ubuntu-latest")
+        );
         let needs = map_get(value, "needs")
             .and_then(Value::as_sequence)
             .ok_or("aggregate dependencies")?;
