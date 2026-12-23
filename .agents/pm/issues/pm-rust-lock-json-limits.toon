@@ -1,0 +1,12 @@
+id: pm-rust-lock-json-limits
+title: Reclaim expired item locks whose JSON exceeds decoder limits
+description: The published pm CLI 2026.12.20 takes over an expired item lock that contains a number such as 1e999 or 150 nested arrays. pm-rust keeps it and reports lock_conflict. Both keep fresh ones. No writer produces such a lock.
+type: Issue
+status: open
+priority: 4
+tags: []
+created_at: "2026-12-23T06:00:07.344Z"
+updated_at: "2026-12-23T06:00:07.344Z"
+author: claude-orchestrator
+repro_steps: Write an expired lock receipt with an extra field 1e999 for an item and run claim with both binaries.
+body: ""

@@ -2,14 +2,20 @@ id: pm-rust-summary-linux
 title: Run the Rust platform summary checks on Linux
 description: "The required Rust <os> checks only compare the shard results, but each waited for a runner of its own OS. On 2026-12-23 a missing macOS runner kept PR 301 blocked after every test had passed."
 type: Task
-status: in_progress
+status: closed
 priority: 3
 tags[1]: ci
 created_at: "2026-12-23T02:51:12.566Z"
-updated_at: "2026-12-23T02:51:20.022Z"
+updated_at: "2026-12-23T06:00:12.528Z"
+closed_at: "2026-12-23T06:00:12.462Z"
+completed_at: "2026-12-23T06:00:12.462Z"
 author: claude-orchestrator
 acceptance_criteria: The three required check names are unchanged and the summary jobs run on ubuntu-latest
+resolution: The per-platform summary jobs run on ubuntu-latest
+expected_result: Summary checks need no macOS or Windows runner
+actual_result: They only read the shard results and now run on Linux
 files[2]{path,scope}:
   .github/workflows/ci.yml,project
   docs/ci-tiers.md,project
+close_reason: The release pipeline contract asserts Linux runners for both summary jobs and passes
 body: ""
