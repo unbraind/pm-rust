@@ -2465,16 +2465,19 @@ fn orientation_error_json(
             serde_json::json!({"surface":"history","legal_domain":domain,"exit_code":exit_code});
     } else if command == "history"
         && context["code"] == "invalid_argument_value"
-        && let Some(control) = detail
+        && let Some((control, value)) = detail
             .split_whitespace()
             .next()
             .filter(|name| matches!(*name, "--limit" | "--order"))
+            .and_then(|control| {
+                let invocation = Invocation::parse(&args);
+                let mut options = invocation.options.iter();
+                let option = options.find(|option| option.name == &control[2..]);
+                option
+                    .and_then(|option| option.value)
+                    .map(|value| (control, value))
+            })
     {
-        let value = Invocation::parse(&args)
-            .options
-            .iter()
-            .find(|option| option.name == &control[2..])
-            .and_then(|option| option.value);
         result["refusal"] =
             serde_json::json!({"surface":control,"rejected_value":value,"exit_code":exit_code});
     }
