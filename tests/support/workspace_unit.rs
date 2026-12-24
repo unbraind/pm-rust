@@ -92,6 +92,39 @@ fn query_discovery_keeps_resolved_input_spelling() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// A cursor spelling must name the tracker, and it never changes the read path.
+#[test]
+fn query_override_names_the_tracker_and_keeps_the_read_path()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let tracker = directory.path().join("work/project/.agents/pm");
+    let nested = directory.path().join("work/project/src/nested");
+    std::fs::create_dir_all(&tracker)?;
+    std::fs::create_dir_all(&nested)?;
+    std::fs::write(tracker.join("settings.json"), "{}")?;
+    for explicit in [false, true] {
+        let ordinary = super::Workspace::discover(&nested)?;
+        let workspace = super::Workspace::discover_for_query(&nested, explicit)?;
+        assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
+        if !explicit {
+            assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
+        }
+    }
+    #[cfg(unix)]
+    {
+        // The link is less deep than its target, so its lexical ancestors are other folders.
+        let link = directory.path().join("link");
+        std::os::unix::fs::symlink(&nested, &link)?;
+        let workspace = super::Workspace::discover_for_query(&link, true)?;
+        assert_eq!(workspace.query_pm_root(), workspace.pm_root());
+        let alias = directory.path().join("alias");
+        std::os::unix::fs::symlink(directory.path().join("work/project"), &alias)?;
+        let workspace = super::Workspace::discover_for_query(&alias, true)?;
+        assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn verbatim_windows_parent_path_reaches_the_component_fold()

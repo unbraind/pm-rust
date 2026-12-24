@@ -826,6 +826,102 @@ fn history_output_bounded_diff_matrix_matches_oracle() -> TestResult {
     Ok(())
 }
 
+/// Leading host switches, repeated controls, prefix changes and unusual field names.
+#[test]
+fn history_output_review_boundaries_match_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("history review boundaries") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[item("sample-a", "Task", "open", 1)])?;
+    let tracker = root.path().join(".agents/pm");
+    fs::create_dir_all(tracker.join("history"))?;
+    let path = tracker.join("settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let mut failures = Vec::new();
+    let mut check = |args: &[&str]| -> TestResult {
+        let expected = oracle(&driver, root.path(), args)?;
+        failures.extend(differences(&expected, &native(root.path(), args)?, args));
+        Ok(())
+    };
+    for host in [&["--json"][..], &["--output-format=toon"], &[]] {
+        for flags in [
+            &["--strict-exit"][..],
+            &["--limit=2", "--limit=bad"],
+            &["--order=oldest_first", "--order=bad"],
+        ] {
+            check(&[host, &["history", "sample-a"], flags].concat())?;
+        }
+        check(&[host, &["history", " "]].concat())?;
+    }
+    for (id, change) in [
+        (
+            "sample-fields",
+            json!([
+                {"op":"add","path":"/metadata/root","value":"r"},
+                {"op":"add","path":"/metadata/metadata","value":"m"},
+                {"op":"add","path":"/metadata/body","value":"b"},
+                {"op":"add","path":"/metadata/constructor","value":1}
+            ]),
+        ),
+        (
+            "sample-number",
+            json!([{"op":"replace","path":"","value":5}]),
+        ),
+        (
+            "sample-metadata",
+            json!([{"op":"replace","path":"/metadata","value":5}]),
+        ),
+        (
+            "sample-array",
+            json!([{"op":"replace","path":"/metadata","value":["a"]}]),
+        ),
+        (
+            "sample-prototype",
+            json!([{"op":"add","path":"/metadata/__proto__","value":{}}]),
+        ),
+    ] {
+        let rows: Vec<_> = [
+            json!([{"op":"add","path":"/metadata/title","value":"t"}]),
+            change,
+        ]
+        .into_iter()
+        .map(|patch| {
+            json!({"ts":"2026-01-01T00:00:00.000Z","author":"a","op":"update","patch":patch,"before_hash":"x","after_hash":"y"})
+        })
+        .collect();
+        fs::write(
+            tracker.join("history").join(format!("{id}.jsonl")),
+            json_lines(&rows),
+        )?;
+        if matches!(id, "sample-array" | "sample-prototype") {
+            assert_typed_refusal(
+                root.path(),
+                &["history", id, "--diff", "--json"],
+                "unsupported_native_value",
+            )?;
+        } else {
+            check(&["history", id, "--diff", "--json"])?;
+        }
+    }
+    for prefix in ["new-", "", "Ab_C-"] {
+        settings["id_prefix"] = json!(prefix);
+        fs::write(&path, settings.to_string())?;
+        for id in ["sample-a", "a", "sample-fields", ".", ".."] {
+            check(&["history", id])?;
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
 /// Compares history validation and dependency receipts in both wire encodings.
 #[test]
 fn history_output_error_encoding_matches_oracle() -> TestResult {

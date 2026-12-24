@@ -355,12 +355,12 @@ impl Workspace {
         window: (bool, Option<f64>),
         encoding: crate::read_output::OrientationEncoding,
     ) -> Result<ListOutput, PmRustError> {
-        if trim_control(id) == "_workspace" {
+        let normalized = crate::history_output::normalize_id(id, settings);
+        if trim_control(id) == "_workspace" || normalized == "_workspace" {
             return Err(crate::history_output::unsupported(
                 "Native item history does not support the workspace journal. Use the published pm CLI.",
             ));
         }
-        let normalized = crate::history_output::normalize_id(id, settings);
         history_filename(&normalized)?;
         let corpus = self.read_items()?;
         let item = corpus
@@ -375,7 +375,12 @@ impl Workspace {
             return Err(refusal(
                 format!("Item {id} not found"),
                 3,
-                json!({"code":"item_not_found","id":id}),
+                // The published diagnostic has no recovery for a blank operand.
+                if trim_control(id).is_empty() {
+                    json!({})
+                } else {
+                    json!({"code":"item_not_found","id":id})
+                },
             ));
         }
         if item.is_some()

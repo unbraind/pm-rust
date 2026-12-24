@@ -76,6 +76,8 @@ pub struct Workspace {
     pm_root: PathBuf,
     query_pm_root: PathBuf,
     query_root_override: Option<PathBuf>,
+    /// Reads use private snapshot storage instead of the published path.
+    snapshot: bool,
 }
 
 /// Two workspaces are equal when they name the same canonical tracker.
@@ -139,6 +141,7 @@ impl Workspace {
                     pm_root: current,
                     query_pm_root: query_current,
                     query_root_override: None,
+                    snapshot: false,
                 });
             }
             let candidate = current.join(".agents/pm");
@@ -147,6 +150,7 @@ impl Workspace {
                     pm_root: candidate,
                     query_pm_root: query_current.join(".agents").join("pm"),
                     query_root_override: None,
+                    snapshot: false,
                 });
             }
             if !current.pop() {
@@ -165,8 +169,16 @@ impl Workspace {
     #[doc(hidden)]
     pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
         let mut workspace = Self::discover(start)?;
+        // A symlink that changes the directory depth makes the lexical walk end at another folder.
+        let names_tracker =
+            fs::canonicalize(&workspace.query_pm_root).is_ok_and(|path| path == workspace.pm_root);
         workspace.query_root_override = Some(
-            query_root_path(&workspace.query_pm_root, &workspace.pm_root, explicit).to_owned(),
+            query_root_path(
+                &workspace.query_pm_root,
+                &workspace.pm_root,
+                names_tracker && (explicit || cfg!(windows)),
+            )
+            .to_owned(),
         );
         Ok(workspace)
     }
@@ -177,6 +189,7 @@ impl Workspace {
             pm_root,
             query_pm_root: self.query_pm_root.clone(),
             query_root_override: Some(self.query_pm_root().to_path_buf()),
+            snapshot: true,
         }
     }
 
@@ -184,6 +197,7 @@ impl Workspace {
     #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn with_test_query_root(mut self, query_root: PathBuf) -> Self {
         self.query_root_override = Some(query_root);
+        self.snapshot = true;
         self
     }
 
@@ -200,12 +214,13 @@ impl Workspace {
             .unwrap_or_else(|| query_root_path(&self.query_pm_root, &self.pm_root, cfg!(windows)))
     }
 
-    /// Selects canonical storage when the cursor spelling is set independently.
+    /// Selects snapshot storage or the ordinary published read path. The cursor
+    /// spelling never changes where files are read.
     pub(crate) fn read_pm_root(&self) -> &Path {
-        if self.query_root_override.is_some() {
+        if self.snapshot {
             &self.pm_root
         } else {
-            self.query_pm_root()
+            query_root_path(&self.query_pm_root, &self.pm_root, cfg!(windows))
         }
     }
 

@@ -377,7 +377,22 @@ fn diffs(
                 unsupported("History diffs require string patch paths in each record.")
             })?;
         let mut next = before.clone();
-        let next = apply_patch(&mut next, &entry["patch"]).map(|()| {
+        let applied = apply_patch(&mut next, &entry["patch"]);
+        // JavaScript arrays and prototypes take properties that JSON objects cannot represent.
+        if next["metadata"].is_array()
+            || patch.iter().any(|op| {
+                ["path", "from"].iter().any(|key| {
+                    op[*key]
+                        .as_str()
+                        .is_some_and(|path| path.split('/').any(|part| part == "__proto__"))
+                })
+            })
+        {
+            return Err(unsupported(
+                "History diffs require metadata objects without prototype paths.",
+            ));
+        }
+        let next = applied.map(|()| {
             json!({
                 "metadata":std::mem::take(&mut next["metadata"]),
                 "body":std::mem::take(&mut next["body"])

@@ -30,6 +30,9 @@ Compact and provenance output retain stream indices or version addresses even
 when filtering skips rows. Field diffs replay skipped prefixes. Strict integrity
 status covers the entire retained stream.
 
+Field diffs refuse a record that turns the metadata into an array or addresses a
+`__proto__` path, because JSON objects cannot represent the published result.
+
 The default response ceiling can emit a continuation receipt. The inherited
 continuation controls remain typed refusals on the native history command.
 

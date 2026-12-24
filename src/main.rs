@@ -2307,10 +2307,7 @@ fn command_error_json(
         }
         return payload;
     }
-    if args
-        .first()
-        .is_some_and(|arg| matches!(arg.as_str(), "context" | "history" | "deps"))
-    {
+    if matches!(command_word(args), Some("context" | "history" | "deps")) {
         return orientation_error_json(detail, context, args, exit_code);
     }
     if args.first().is_some_and(|arg| arg == "search") {
@@ -2343,8 +2340,11 @@ fn unhandled_error_json(detail: &str, exit_code: u8) -> serde_json::Value {
 
 /// Preserves published context aliases and the dependency namespace in recovery arguments.
 fn orientation_arguments(args: &[String]) -> Vec<String> {
+    let command = command_word(args);
+    let (context, deps) = (command == Some("context"), command == Some("deps"));
+    let index = Invocation::parse(args).command.unwrap_or_default();
     let mut args = args.to_vec();
-    if args.first().is_some_and(|arg| arg == "context") {
+    if context {
         for arg in &mut args {
             if arg == "--token_budget" || arg.starts_with("--token_budget=") {
                 *arg = arg.replacen("--token_budget", "--token-budget", 1);
@@ -2353,10 +2353,17 @@ fn orientation_arguments(args: &[String]) -> Vec<String> {
             }
         }
     }
-    if args.first().is_some_and(|arg| arg == "deps") {
-        args.insert(0, "item".to_owned());
+    if deps {
+        args.insert(index, "item".to_owned());
     }
     args
+}
+
+/// Finds the command behind any leading global switches.
+fn command_word(args: &[String]) -> Option<&str> {
+    Invocation::parse(args)
+        .command
+        .map(|index| args[index].as_str())
 }
 
 /// Matches orientation command failures to the published problem envelope.
@@ -2368,7 +2375,7 @@ fn orientation_error_json(
     exit_code: u8,
 ) -> serde_json::Value {
     let args = orientation_arguments(args);
-    let command = &args[0];
+    let command = &command_word(&args).unwrap_or_default().to_owned();
     let mut context = context.clone();
     let missing_verification = detail.starts_with("--strict-exit requires --verify");
     if missing_verification {
@@ -3272,7 +3279,8 @@ fn command_refusal_detail(detail: &str, args: &[String], exit_code: u8) -> serde
         }
         return serde_json::json!({"surface":surface,"exit_code":exit_code});
     }
-    serde_json::json!({"surface":args[0],"exit_code":exit_code})
+    let surface = parsed.command.map_or(&args[0], |index| &args[index]);
+    serde_json::json!({"surface":surface,"exit_code":exit_code})
 }
 
 /// Extracts closure refusal flags from prose and recovery evidence in oracle order.

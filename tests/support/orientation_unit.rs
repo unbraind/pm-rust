@@ -9,10 +9,14 @@ fn history_invalid_id_precedes_corpus_lookup() -> Result<(), Box<dyn std::error:
         workspace.pm_root().join("tasks/corrupt.toon"),
         "not an item",
     )?;
-    for prefix in ["sample-", ""] {
+    for settings in [
+        json!({"id_prefix":"sample-","item_format":"toon"}),
+        json!({"id_prefix":"","item_format":"toon"}),
+        json!({"item_format":"toon"}),
+    ] {
         fs::write(
             workspace.pm_root().join("settings.json"),
-            json!({"id_prefix":prefix,"item_format":"toon"}).to_string(),
+            settings.to_string(),
         )?;
         for id in ["../../outside-x", "with:colon", "back\\slash", "null\0byte"] {
             let error = workspace
@@ -28,7 +32,8 @@ fn history_invalid_id_precedes_corpus_lookup() -> Result<(), Box<dyn std::error:
                 "Invalid history item id: expected a single filename."
             );
         }
-        if prefix.is_empty() {
+        // Any configured prefix, also an empty one, turns a dot into an ordinary name.
+        if settings.get("id_prefix").is_none() {
             for id in [".", ".."] {
                 assert_eq!(
                     workspace
