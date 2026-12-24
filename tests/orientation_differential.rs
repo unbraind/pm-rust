@@ -2777,14 +2777,7 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
     let scratch = tempfile::tempdir()?;
     let driver = orientation_driver(scratch.path(), &published)?;
     let root = tempfile::tempdir()?;
-    // An explicit symlinked root hashes differently; pm-rust-symlinked-root-cursors tracks that.
-    // Windows keeps the plain path: canonicalize adds a verbatim prefix that only Node hashes.
-    let project = if cfg!(windows) {
-        root.path().to_path_buf()
-    } else {
-        root.path().canonicalize()?
-    };
-    let pm = project.join(".agents/pm");
+    let pm = root.path().join(".agents/pm");
     let path = pm.to_str().ok_or("scratch tracker path must be UTF-8")?;
     assert!(
         oracle(
@@ -3035,6 +3028,14 @@ fn bounded_history_and_refusals_match_oracle() -> TestResult {
         vec!["history", "sample-a"],
         vec!["history", "sample-a", "--json"],
         vec!["history", "sample-a", "--compact", "--json"],
+        vec!["history", "sample-a", "--provenance", "--format=json"],
+        vec![
+            "history",
+            "sample-a",
+            "--provenance",
+            "--output-format=json",
+        ],
+        vec!["history", "sample-a", "--diff", "--json"],
         vec!["history", "sample-a", "--limit", "1.9", "--json"],
         vec!["history", "sample-a", "--full", "--compact", "--json"],
         vec!["history", "sample-a", "--strict-exit", "--json"],
@@ -4190,6 +4191,76 @@ fn context_intent_continuation_and_warning_receipts_match_published() -> TestRes
             1
         );
         compare(&expected, &native(basic.path(), &args)?, &args);
+    }
+    Ok(())
+}
+
+/// Dedicated history corpus using the same fixed-clock oracle as orientation reads.
+#[path = "support/history_output_differential.rs"]
+mod history_output_differential;
+
+/// List and context retain explicit path spelling and discover from the real cwd.
+#[test]
+#[cfg(any(unix, windows))]
+fn symlinked_root_cursors_match_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("symlinked root cursors") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = scratch.path().join("project");
+    fs::create_dir(&root)?;
+    assert!(
+        oracle(&driver, &root, &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(
+        &root,
+        &[
+            item("sample-one", "Task", "open", 1),
+            item("sample-two", "Task", "open", 2),
+        ],
+    )?;
+    let link = scratch.path().join("alias");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&root, &link)?;
+    #[cfg(windows)]
+    {
+        #[path = "support/windows_fs.rs"]
+        #[allow(dead_code)]
+        mod windows_fs;
+        if !windows_fs::symlink_created(std::os::windows::fs::symlink_dir(&root, &link))? {
+            return Ok(());
+        }
+    }
+    let direct = root.join(".agents/pm");
+    let explicit = link.join(".agents/pm");
+    for surface in ["list", "context"] {
+        for (cwd, tracker) in [
+            (root.as_path(), Some(direct.as_path())),
+            (root.as_path(), Some(explicit.as_path())),
+            (link.as_path(), None),
+        ] {
+            let mut args = Vec::new();
+            if let Some(tracker) = tracker {
+                args.extend(["--pm-path", tracker.to_str().ok_or("tracker path UTF-8")?]);
+            }
+            args.extend([surface, "--limit", "1", "--json"]);
+            let expected = oracle(&driver, cwd, &args)?;
+            assert!(
+                expected.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&expected.stderr)
+            );
+            let packet: Value = serde_json::from_slice(&expected.stdout)?;
+            assert!(packet["next_cursor"].is_string(), "{args:?}: {packet}");
+            let mut invocation = native_invocation(cwd, &args);
+            if surface == "list" {
+                invocation.args(["--timestamp", CLOCK]);
+            }
+            compare(&expected, &invocation.output()?, &args);
+        }
     }
     Ok(())
 }

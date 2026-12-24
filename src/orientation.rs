@@ -38,6 +38,22 @@ pub struct ContextOptions {
 pub struct HistoryOptions {
     /// Latest record count.
     pub limit: Option<String>,
+    /// Deliver rows in `oldest_first` or `newest_first` order.
+    pub order: Option<String>,
+    /// Emit attribution rows without patches or hashes.
+    pub provenance: bool,
+    /// Count attribution completeness over the filtered stream.
+    pub provenance_summary: bool,
+    /// Recorded or vocabulary-resolved harness selectors.
+    pub harness: Vec<String>,
+    /// Recorded agent instance selectors.
+    pub agent_instance: Vec<String>,
+    /// Exact dimension=value provenance selectors.
+    pub provenance_filter: Vec<String>,
+    /// Replay before and after changed values.
+    pub diff: bool,
+    /// Replay changes to one exact field, implying a diff.
+    pub field: Option<String>,
     /// Verify immutable records, replay and the current item.
     pub verify: bool,
     /// Retain full JSON patches instead of compact timeline rows.
@@ -46,6 +62,27 @@ pub struct HistoryOptions {
     pub compact: bool,
     /// Measure default TOON output instead of JSON.
     pub toon: bool,
+}
+
+/// Resolves the history command's explicit format over the host switch.
+fn history_json_encoding(
+    format: Option<&str>,
+    host_json: bool,
+) -> Result<Option<bool>, PmRustError> {
+    match format
+        .map(|format| trim_control(format).to_ascii_lowercase())
+        .as_deref()
+    {
+        None => Ok(None),
+        Some("json") => Ok(Some(true)),
+        Some("toon") if !host_json => Ok(Some(false)),
+        Some("toon") => Err(refusal(
+            "History cannot combine --json with --format toon",
+            2,
+            json!({"surface":"history"}),
+        )),
+        Some(_) => Err(invalid("History --format must be one of json|toon")),
+    }
 }
 
 /// Dependency traversal and projection controls.
@@ -99,38 +136,7 @@ pub(crate) fn numeric(
     minimum: usize,
     detail: String,
 ) -> Result<usize, PmRustError> {
-    let normalized = trim_control(raw);
-    let number = if normalized.is_empty() {
-        0.0
-    } else if let Some((digits, radix)) = [
-        ("0x", 16u32),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ]
-    .iter()
-    .find_map(|(prefix, radix)| {
-        normalized
-            .strip_prefix(prefix)
-            .map(|digits| (digits, *radix))
-    }) {
-        if digits.is_empty() {
-            f64::NAN
-        } else {
-            digits
-                .chars()
-                .try_fold(0.0, |total, digit| {
-                    digit
-                        .to_digit(radix)
-                        .map(|digit| total * f64::from(radix) + f64::from(digit))
-                })
-                .unwrap_or(f64::NAN)
-        }
-    } else {
-        normalized.parse::<f64>().unwrap_or(f64::NAN)
-    };
+    let number = javascript_control_number(raw);
     #[allow(clippy::cast_precision_loss)]
     let minimum = minimum as f64;
     if !number.is_finite() || number < minimum || (integer && number.fract() != 0.0) {
@@ -146,6 +152,44 @@ pub(crate) fn numeric(
     // Valid native numeric controls fit every supported 64-bit target.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok(number.floor() as usize)
+}
+
+/// Converts a command value using JavaScript Number semantics.
+pub(crate) fn javascript_control_number(raw: &str) -> f64 {
+    let normalized = trim_control(raw);
+    if normalized.is_empty() {
+        0.0
+    } else if let Some((digits, radix)) = [
+        ("0x", 16u32),
+        ("0X", 16),
+        ("0b", 2),
+        ("0B", 2),
+        ("0o", 8),
+        ("0O", 8),
+    ]
+    .iter()
+    .find_map(|(prefix, radix)| {
+        normalized
+            .strip_prefix(prefix)
+            .map(|digits| (digits, *radix))
+    }) {
+        if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+            return f64::NAN;
+        }
+        let digits = digits.trim_start_matches('0');
+        let bits_per_digit = radix.ilog2() as usize;
+        let (head, tail) = digits.split_at(digits.len().min(128 / bits_per_digit));
+        let head = u128::from_str_radix(head, radix).unwrap_or_default();
+        // Keep discarded nonzero bits as a sticky bit. One final float cast
+        // rounds the integer just as Number does, including halfway values.
+        let sticky = u128::from(tail.bytes().any(|byte| byte != b'0'));
+        let shift = tail.len().saturating_mul(bits_per_digit).min(1024);
+        #[allow(clippy::cast_precision_loss)]
+        let mantissa = (head | sticky) as f64;
+        mantissa * 2.0_f64.powi(i32::try_from(shift).unwrap_or(1024))
+    } else {
+        normalized.parse::<f64>().unwrap_or(f64::NAN)
+    }
 }
 
 /// Rejects history identities that cannot name a single stream file.
@@ -249,25 +293,74 @@ impl Workspace {
     /// # Errors
     /// Fails on missing identities, invalid numeric limits, malformed JSONL or I/O errors.
     pub fn history(&self, id: &str, options: &HistoryOptions) -> Result<ListOutput, PmRustError> {
-        let limit = options
-            .limit
-            .as_ref()
-            .map(|raw| {
-                numeric(
-                    raw,
-                    false,
-                    0,
-                    "--limit must be a non-negative number".to_owned(),
-                )
-            })
-            .transpose()?;
+        let order = crate::history_output::order(options)?;
+        let limit = crate::history_output::limit(options.limit.as_deref())?;
         let settings = crate::ownership::runtime_settings(self.pm_root())?;
-        let prefix = settings["id_prefix"].as_str().unwrap_or_default();
-        let normalized = if id.contains('-') || prefix.is_empty() {
-            id.to_owned()
-        } else {
-            format!("{}-{id}", prefix.trim_end_matches('-'))
+        self.history_from_settings(
+            id,
+            options,
+            &settings,
+            (order, limit),
+            crate::read_output::OrientationEncoding::default(),
+        )
+    }
+
+    /// Reads history with the published command and host encoding precedence.
+    ///
+    /// # Errors
+    /// Invalid encoding, lookup, filter or history evidence returns a typed error.
+    #[doc(hidden)]
+    pub fn history_for_cli(
+        &self,
+        id: &str,
+        mut options: HistoryOptions,
+        format: Option<&str>,
+        output_format: Option<&str>,
+        json: bool,
+    ) -> Result<(ListOutput, bool), PmRustError> {
+        let host = match output_format {
+            Some("json") => Some(true),
+            Some("toon") => Some(false),
+            None => json.then_some(true),
+            Some(_) => return Err(invalid("--output-format must be toon or json.")),
         };
+        let order = crate::history_output::order(&options)?;
+        let limit = crate::history_output::limit(options.limit.as_deref())?;
+        let settings = crate::ownership::runtime_settings(self.pm_root())?;
+        let encoding_options = crate::read_output::OrientationEncoding {
+            format: format.is_some(),
+            output_format: output_format.is_some(),
+        };
+        let format = history_json_encoding(format, host == Some(true));
+        let encoding = format
+            .as_ref()
+            .ok()
+            .copied()
+            .flatten()
+            .or(host)
+            .unwrap_or_else(|| settings["output"]["default_format"] == "json");
+        options.toon = !encoding;
+        let result =
+            self.history_from_settings(id, &options, &settings, (order, limit), encoding_options)?;
+        format?;
+        Ok((result, encoding))
+    }
+
+    /// Resolves one immutable item stream using the already-read settings.
+    fn history_from_settings(
+        &self,
+        id: &str,
+        options: &HistoryOptions,
+        settings: &Value,
+        window: (bool, Option<f64>),
+        encoding: crate::read_output::OrientationEncoding,
+    ) -> Result<ListOutput, PmRustError> {
+        if trim_control(id) == "_workspace" {
+            return Err(crate::history_output::unsupported(
+                "Native item history does not support the workspace journal. Use the published pm CLI.",
+            ));
+        }
+        let normalized = crate::history_output::normalize_id(id, settings);
         history_filename(&normalized)?;
         let corpus = self.read_items()?;
         let item = corpus
@@ -294,51 +387,12 @@ impl Workspace {
                     "Missing history stream for {resolved}. history requires history streams when settings.history.missing_stream is strict_error."
                 ),
                 3,
-                json!({}),
+                json!({"code":"invalid_argument_value"}),
             ));
         }
         let entries = records(self, resolved)?;
-        let start = entries.len().saturating_sub(limit.unwrap_or(entries.len()));
-        let mut result = json!({"id":resolved,"history":entries[start..],"compact":false,"projection":{"mode":"full","row_key":"history"},"omission_receipt":complete_receipt(),"count":entries.len()-start,"total":entries.len(),"order":if options.full {"oldest_first"}else{"newest_first"},"limit":limit});
-        if !options.full {
-            let compact: Vec<_> = entries.iter().enumerate().skip(start).rev().map(|(index,entry)| {
-                let patch: Vec<_> = entry["patch"].as_array().into_iter().flatten().filter(|op| op["op"].is_string() && op["path"].is_string()).collect();
-                let mut fields: Vec<_> = patch.iter().flat_map(|op| [op["path"].as_str(),op["from"].as_str()].into_iter().flatten()).map(changed_field).collect();
-                fields.sort_by(|a,b| crate::collation::compare(a,b)); fields.dedup();
-                json!({"index":index+1,"ts":entry["ts"],"op":entry["op"],"author":entry["author"],"patch_ops":patch.len(),"changed_fields":fields})
-            }).collect();
-            result = json!({"id":resolved,"compact_history":compact,"compact":true,"projection":{"mode":"compact","row_key":"compact_history"},"omission_receipt":{"has_omissions":true,"omitted_field_group_count":1,"omitted_field_groups":[{"name":"raw_history","restore_with":"--full"}]},"count":entries.len()-start,"total":entries.len(),"order":"newest_first","limit":limit});
-        }
-        if entries
-            .first()
-            .is_some_and(|entry| entry["op"] == "history_compact_baseline")
-        {
-            let offset = entries[0]["context"]["history_compaction"]["version_offset"]
-                .as_u64()
-                .filter(|offset| {
-                    offset.saturating_add(entries.len() as u64) <= 9_007_199_254_740_991
-                });
-            result["version_addressing"] = json!({"offset":offset,"first_version":offset.map(|n|n+1),"last_version":offset.map(|n|n+entries.len() as u64)});
-        }
-        if options.verify {
-            result["verification"] = verify_records(&entries, item);
-        }
-        crate::read_output::apply_orientation(
-            result.into(),
-            &crate::ListOptions {
-                full: options.full,
-                brief: options.compact,
-                limit: options.limit.clone(),
-                toon: options.toon,
-                ..Default::default()
-            },
-            "history",
-            if options.full {
-                &["history"]
-            } else {
-                &["compact_history"]
-            },
-            None,
+        crate::history_output::project(
+            resolved, &entries, item, settings, options, window, encoding,
         )
     }
 }
@@ -709,7 +763,7 @@ fn replay_hash(
 
 /// Verifies immutable record hashes and sequential replay without modifying storage.
 #[allow(clippy::too_many_lines)]
-fn verify_records(entries: &[Value], current: Option<&crate::ItemDocument>) -> Value {
+pub(crate) fn verify_records(entries: &[Value], current: Option<&crate::ItemDocument>) -> Value {
     let mut replay = json!({"metadata":{},"body":""});
     let mut errors = Vec::new();
     let mut verified = true;
@@ -854,7 +908,7 @@ fn verify_records(entries: &[Value], current: Option<&crate::ItemDocument>) -> V
 }
 
 /// Maps JSON patch pointers to the published changed-field names.
-fn changed_field(path: &str) -> String {
+pub(crate) fn changed_field(path: &str) -> String {
     if path == "/body" || path.starts_with("/body/") {
         return "body".to_owned();
     }

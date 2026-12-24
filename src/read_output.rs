@@ -362,15 +362,29 @@ fn receipt(options: &ListOptions, default_budget: bool) -> Value {
 
 /// Builds a receipt for a supported read command.
 fn receipt_for(options: &ListOptions, default_budget: bool, command: &str) -> Value {
-    receipt_for_encoding(options, default_budget, command, false)
+    receipt_for_encoding(
+        options,
+        default_budget,
+        command,
+        OrientationEncoding::default(),
+    )
 }
 
-/// Discloses an explicit context encoding alias alongside the other read controls.
+/// Encoding controls disclosed when the response ceiling binds.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OrientationEncoding {
+    /// The command-local `--format` alias was used.
+    pub format: bool,
+    /// The inherited `--output-format` override was used.
+    pub output_format: bool,
+}
+
+/// Discloses explicit encoding controls alongside the other requested dimensions.
 fn receipt_for_encoding(
     options: &ListOptions,
     default_budget: bool,
     command: &str,
-    explicit_toon: bool,
+    encoding: OrientationEncoding,
 ) -> Value {
     let mut dimensions = Vec::new();
     let mut canonical = Vec::new();
@@ -412,8 +426,13 @@ fn receipt_for_encoding(
     if options.token_budget.is_some() {
         aliases.push("--token-budget");
     }
-    if explicit_toon {
+    if encoding.format || encoding.output_format {
         dimensions.push("encoding");
+    }
+    if encoding.output_format {
+        canonical.push("--output-format");
+    }
+    if encoding.format {
         aliases.push("--format");
     }
     for alias in &aliases {
@@ -1024,10 +1043,17 @@ pub(crate) fn apply_orientation(
     row_keys: &[&str],
     explicit: Option<usize>,
 ) -> Result<ListOutput, PmRustError> {
-    apply_orientation_with_encoding(result, options, command, row_keys, explicit, false)
+    apply_orientation_with_encoding(
+        result,
+        options,
+        command,
+        row_keys,
+        explicit,
+        OrientationEncoding::default(),
+    )
 }
 
-/// Applies the orientation ceiling and discloses an explicit context encoding alias.
+/// Applies the orientation ceiling and discloses explicitly requested encodings.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn apply_orientation_with_encoding(
     mut result: ListOutput,
@@ -1035,7 +1061,7 @@ pub(crate) fn apply_orientation_with_encoding(
     command: &'static str,
     row_keys: &[&str],
     explicit: Option<usize>,
-    explicit_toon: bool,
+    encoding: OrientationEncoding,
 ) -> Result<ListOutput, PmRustError> {
     if options.full {
         return Ok(result);
@@ -1057,7 +1083,7 @@ pub(crate) fn apply_orientation_with_encoding(
     } else {
         "default"
     };
-    let mut receipt = receipt_for_encoding(options, explicit.is_none(), command, explicit_toon);
+    let mut receipt = receipt_for_encoding(options, explicit.is_none(), command, encoding);
     if explicit.is_some() {
         let mut ordered = serde_json::Map::new();
         for key in ["contract_version", "command", "requested_dimensions"] {

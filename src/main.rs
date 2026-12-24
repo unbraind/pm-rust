@@ -135,6 +135,10 @@ fn run_with_io(
     writer: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let discover = || Workspace::discover(&cli.workspace);
+    let discover_query = || {
+        let explicit = Invocation::parse(&raw_invocation()).scope().is_some();
+        Workspace::discover_for_query(&cli.workspace, explicit)
+    };
     match cli.command {
         Command::Capabilities {
             protocol,
@@ -305,7 +309,7 @@ fn run_with_io(
             json,
             timestamp,
         } => {
-            let workspace = discover()?;
+            let workspace = discover_query()?;
             if format.is_some() && json {
                 return Err(Box::new(pm_rust::PmRustError::CommandRefusal {
                     detail: "Cannot combine --json with --format markdown|toon".to_owned(),
@@ -335,14 +339,24 @@ fn run_with_io(
         Command::History {
             id,
             limit,
+            order,
             full,
             compact,
+            provenance,
+            provenance_summary,
+            harness,
+            agent_instance,
+            provenance_filter,
+            diff,
+            field,
             verify,
             strict_exit,
+            format,
+            output_format,
             json,
         } => {
             let workspace = discover()?;
-            if full && compact {
+            if u8::from(full) + u8::from(compact) + u8::from(provenance) > 1 {
                 return Err(Box::new(pm_rust::PmRustError::CommandRefusal {detail:"History projection options are mutually exclusive. Use --compact, --provenance, or --full.".to_owned(),exit_code:2,context:serde_json::json!({})}));
             }
             if strict_exit && !verify {
@@ -354,17 +368,28 @@ fn run_with_io(
                     context: serde_json::json!({}),
                 }));
             }
-            let result = workspace.history(
+            let (result, json) = workspace.history_for_cli(
                 &id,
-                &pm_rust::HistoryOptions {
+                pm_rust::HistoryOptions {
                     limit,
-                    verify,
+                    order,
                     full,
                     compact,
-                    toon: !json,
+                    provenance,
+                    provenance_summary,
+                    harness,
+                    agent_instance,
+                    provenance_filter,
+                    diff,
+                    field,
+                    verify,
+                    ..Default::default()
                 },
+                format.as_deref(),
+                output_format.as_deref(),
+                json,
             )?;
-            write_search_to(&mut std::io::stdout().lock(), &result, json)?;
+            write_search_to(writer, &result, json)?;
             if strict_exit && result["verification"]["ok"] == false {
                 return Err(Box::new(pm_rust::PmRustError::HistoryVerificationFailed));
             }
@@ -466,7 +491,7 @@ fn run_with_io(
             sort,
             order,
         } => {
-            let workspace = discover()?;
+            let workspace = discover_query()?;
             let filters = ItemFilter {
                 status,
                 item_type,
@@ -1110,7 +1135,10 @@ fn close_payload(
 /// Normalizes bootstrap guards, collection notes and item namespaces for Clap.
 fn native_arguments(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     if !args.iter().skip(1).any(|arg| {
-        arg == "item" || arg == "--note" || arg.as_encoded_bytes().starts_with(b"--expect-hash")
+        arg == "item"
+            || arg == "--note"
+            || arg == "history"
+            || arg.as_encoded_bytes().starts_with(b"--expect-hash")
     }) {
         return args;
     }
@@ -1120,16 +1148,18 @@ fn native_arguments(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     let invocation = Invocation::parse(&raw);
-    // Clap owns the guard on update only. Move leading shared guards after
-    // the verb for parsing, retaining the original argv for diagnostics.
-    if let Some(index) = invocation.command.filter(|&index| raw[index] == "update") {
+    // Move supported host options to the subcommand that declares them in Clap.
+    // The original invocation still drives recovery output.
+    if let Some(index) = invocation.command {
         let mut verb = index + 1;
-        for option in invocation
-            .options
-            .iter()
-            .rev()
-            .filter(|opt| opt.bootstrap && opt.name == "expect-hash" && opt.value.is_some())
-        {
+        for option in invocation.options.iter().rev().filter(|option| {
+            option.bootstrap
+                && match raw[index].as_str() {
+                    "update" => option.name == "expect-hash" && option.value.is_some(),
+                    "history" => matches!(option.name, "json" | "output-format"),
+                    _ => false,
+                }
+        }) {
             let width = option.end - option.start;
             args[option.start + 1..=verb].rotate_left(width);
             verb -= width;
@@ -1373,11 +1403,21 @@ fn run_cli() -> ExitCode {
                     ],
                     "history" => vec![
                         "--limit",
+                        "--order",
                         "--full",
                         "--compact",
+                        "--provenance",
+                        "--provenance-summary",
+                        "--harness",
+                        "--agent-instance",
+                        "--provenance-filter",
+                        "--diff",
+                        "--field",
                         "--verify",
                         "--strict-exit",
                         "--fail-on-warn",
+                        "--format",
+                        "--output-format",
                         "--json",
                     ],
                     _ => vec![
@@ -1668,10 +1708,14 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
         return;
     };
     // Enum recovery consumes one value per occurrence.
-    let flag = payload["refusal"]["surface"]
-        .as_str()
-        .and_then(|surface| surface.strip_prefix("--"))
-        .unwrap_or_default();
+    let flag = if payload["detail"] == "History --format must be one of json|toon" {
+        "format"
+    } else {
+        payload["refusal"]["surface"]
+            .as_str()
+            .and_then(|surface| surface.strip_prefix("--"))
+            .unwrap_or_default()
+    };
     let mut matching = invocation.options.iter().filter(|opt| opt.name == flag);
     let retry = matching
         .next()
@@ -2364,6 +2408,12 @@ fn orientation_error_json(
             }
         }
     }
+    if detail == "History --format must be one of json|toon" {
+        context["next_steps"] = serde_json::json!([
+            "Allowed values: json|toon",
+            "Run \"pm history --help\" to confirm command-specific constraints."
+        ]);
+    }
     let mut result = ownership_error_json(detail, &context, &args);
     if command != "history" {
         let mut normalized = Vec::new();
@@ -2407,6 +2457,26 @@ fn orientation_error_json(
             })
             .collect();
         result["refusal"] = command_refusal_detail(detail, &expanded, exit_code);
+    }
+    if detail == "History --format must be one of json|toon" {
+        let domain = serde_json::json!(["json", "toon"]);
+        result["recovery"]["allowed_values"] = domain.clone();
+        result["refusal"] =
+            serde_json::json!({"surface":"history","legal_domain":domain,"exit_code":exit_code});
+    } else if command == "history"
+        && context["code"] == "invalid_argument_value"
+        && let Some(control) = detail
+            .split_whitespace()
+            .next()
+            .filter(|name| matches!(*name, "--limit" | "--order"))
+        && let Some(value) = Invocation::parse(&args)
+            .options
+            .iter()
+            .find(|option| option.name == &control[2..])
+            .and_then(|option| option.value)
+    {
+        result["refusal"] =
+            serde_json::json!({"surface":control,"rejected_value":value,"exit_code":exit_code});
     }
     if let Some(domain) = context["recovery"].get("allowed_values") {
         result["recovery"]["allowed_values"] = domain.clone();

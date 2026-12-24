@@ -346,6 +346,9 @@ cargo run -- release pm-example --author agent --json
 cargo run -- --workspace /path/to/project close pm-example --reason "Done: shipped" --author agent --resolution "Fixed" --expected-result "Expected" --actual-result "Observed" --validate-close strict --json
 ```
 
+Projections, filters, field diffs, integrity checks, and deferred host controls
+are documented in the [history read contract](docs/native-history-output.md).
+
 List pagination uses the pinned 2026.12.20 oracle in both JSON and default TOON.
 Configured lifecycle roles and declarative custom hierarchy kinds are resolved
 before selection; see [configured list registries](docs/CONFIGURED_LIST_REGISTRIES.md).

@@ -91,6 +91,11 @@ impl<'a> Invocation<'a> {
                         | "path"
                         | "author"
                         | "output-format"
+                        | "output-include"
+                        | "output-limit"
+                        | "output-budget"
+                        | "output-session"
+                        | "output-cursor"
                         | "timestamp"
                         | "expect-hash"
                 );

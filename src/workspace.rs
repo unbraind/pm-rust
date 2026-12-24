@@ -75,7 +75,7 @@ pub struct ListResult {
 pub struct Workspace {
     pm_root: PathBuf,
     query_pm_root: PathBuf,
-    session_query_identity: Option<PathBuf>,
+    query_root_override: Option<PathBuf>,
 }
 
 /// Two workspaces are equal when they name the same canonical tracker.
@@ -138,7 +138,7 @@ impl Workspace {
                 return Ok(Self {
                     pm_root: current,
                     query_pm_root: query_current,
-                    session_query_identity: None,
+                    query_root_override: None,
                 });
             }
             let candidate = current.join(".agents/pm");
@@ -146,7 +146,7 @@ impl Workspace {
                 return Ok(Self {
                     pm_root: candidate,
                     query_pm_root: query_current.join(".agents").join("pm"),
-                    session_query_identity: None,
+                    query_root_override: None,
                 });
             }
             if !current.pop() {
@@ -158,19 +158,32 @@ impl Workspace {
         }
     }
 
+    /// Discovers the tracker with the published cursor identity for this invocation.
+    ///
+    /// # Errors
+    /// Returns the same discovery errors as [Self::discover].
+    #[doc(hidden)]
+    pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
+        let mut workspace = Self::discover(start)?;
+        workspace.query_root_override = Some(
+            query_root_path(&workspace.query_pm_root, &workspace.pm_root, explicit).to_owned(),
+        );
+        Ok(workspace)
+    }
+
     /// Rebinds private snapshot storage while retaining published cursor identity.
     pub(crate) fn with_read_snapshot(&self, pm_root: PathBuf) -> Self {
         Self {
             pm_root,
             query_pm_root: self.query_pm_root.clone(),
-            session_query_identity: Some(self.query_pm_root().to_path_buf()),
+            query_root_override: Some(self.query_pm_root().to_path_buf()),
         }
     }
 
     /// Simulates snapshot recovery from a native source name independent of the test filesystem.
     #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn with_test_query_root(mut self, query_root: PathBuf) -> Self {
-        self.session_query_identity = Some(query_root);
+        self.query_root_override = Some(query_root);
         self
     }
 
@@ -182,14 +195,14 @@ impl Workspace {
 
     /// Returns the platform's working-directory spelling for published query hashes.
     pub(crate) fn query_pm_root(&self) -> &Path {
-        self.session_query_identity
+        self.query_root_override
             .as_deref()
             .unwrap_or_else(|| query_root_path(&self.query_pm_root, &self.pm_root, cfg!(windows)))
     }
 
-    /// Selects snapshot storage or the ordinary published read-path spelling.
+    /// Selects canonical storage when the cursor spelling is set independently.
     pub(crate) fn read_pm_root(&self) -> &Path {
-        if self.session_query_identity.is_some() {
+        if self.query_root_override.is_some() {
             &self.pm_root
         } else {
             self.query_pm_root()
@@ -633,8 +646,8 @@ fn read_item(path: &Path) -> Result<ItemDocument, PmRustError> {
 }
 
 /// Matches Node's working-directory spelling without expanding Windows aliases.
-fn query_root_path<'a>(resolved: &'a Path, canonical: &'a Path, windows: bool) -> &'a Path {
-    if windows { resolved } else { canonical }
+fn query_root_path<'a>(resolved: &'a Path, canonical: &'a Path, lexical: bool) -> &'a Path {
+    if lexical { resolved } else { canonical }
 }
 
 /// Reads every entry in a directory while retaining the path in typed errors.

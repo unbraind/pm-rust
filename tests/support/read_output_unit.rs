@@ -839,7 +839,10 @@ fn orientation_explicit_toon_receipt_describes_encoding() -> Result<(), Box<dyn 
         "context",
         &[],
         None,
-        true,
+        super::OrientationEncoding {
+            format: true,
+            output_format: false,
+        },
     )?;
     let receipt = &output["read_output"];
     assert_eq!(receipt["result_omitted"], true);

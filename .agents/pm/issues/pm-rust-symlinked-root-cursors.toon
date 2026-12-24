@@ -3,19 +3,29 @@ title: Page cursors differ from the published CLI when --pm-path goes through a 
 description: "With an explicit --pm-path through a symlink the published CLI hashes the path as written, while pm-rust hashes the resolved path. The cursors of list and context then have different fingerprints, so a cursor from one program is refused by the other. Discovery from the working directory agrees."
 type: Issue
 pm_format_version: 4
-status: open
+status: in_progress
 priority: 3
 tags[3]: native,pagination,parity
 created_at: "2026-12-24T14:00:05.690Z"
-updated_at: "2026-12-24T14:00:05.690Z"
+updated_at: "2026-12-24T17:19:01.235Z"
 author: claude-orchestrator
 acceptance_criteria: "list and context return the same cursor as the published CLI for a direct path, a symlinked --pm-path and discovery from a symlinked working directory, on Linux and macOS."
-deferred_fields[3]{field,reason}:
-  assignee,Not scheduled yet
+deferred_fields[2]{field,reason}:
   deadline,Not scheduled yet
   estimated_minutes,Not scheduled yet
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rust-ufzy,related,"2026-12-24T14:00:05.690Z",claude-orchestrator,"cli:create:dep",detected
-files[1]{path,scope,note}:
-  src/workspace.rs,project,query_root_path
+comments[2]{created_at,author,text}:
+  "2026-12-24T15:57:44.521Z",codex-sol,"Compare list and context cursors for direct explicit roots, explicit symlink paths and working-directory discovery. Then remove the recurrence fixture path workaround."
+  "2026-12-24T16:56:05.982Z",codex-sol,"The linked targeted tests passed on Linux with two tests executed. Six list and context invocations matched the pinned oracle, and the recurrence test passed with the temporary-path workaround removed. Substituting canonical cursor roots for explicit paths failed the alias case; the restored implementation passed."
+files[3]:
+  - path: src/main.rs
+    scope: project
+  - path: src/workspace.rs
+    scope: project
+    note: query_root_path
+  - path: tests/orientation_differential.rs
+    scope: project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_RUST_REQUIRE_PUBLISHED_CLI=1 CARGO_BUILD_JOBS=2 cargo +1.90.0 test --locked --test orientation_differential -- symlinked_root_cursors_match_oracle context_recurrence_timezones_match_oracle --test-threads=2,project,codex-sol,"2026-12-24T16:13:35.679Z",local_mutation,feat/native-history-output
 body: "Seen on macOS runners, where the temporary directory is a symlink (/var to /private/var), and reproduced on Linux on 2026-12-24 with list --limit 1 and context --limit 1."
