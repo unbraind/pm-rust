@@ -1,0 +1,21 @@
+id: pm-rust-context-legacy-dates
+title: Native context omits items whose date only JavaScript's legacy parser reads
+description: "Hand-edited dates such as 2026/08/31, 08/31/2026, 2026-8-31 or '2026-08-31 10:00 PM' are valid for the published CLI through Date.parse. The native context reader does not know them and leaves the item out without a word."
+type: Issue
+pm_format_version: 4
+status: open
+priority: 3
+tags[3]: context,native,parity
+created_at: "2026-12-24T12:06:50.324Z"
+updated_at: "2026-12-24T12:06:50.324Z"
+author: claude-orchestrator
+acceptance_criteria: "Native context either reads these spellings like the published CLI or refuses with unsupported_native_context; it never omits the item silently. A generated comparison with Date.parse covers separators, one-digit months, AM/PM, zones and padding."
+deferred_fields[3]{field,reason}:
+  assignee,Not scheduled yet
+  deadline,Not scheduled yet
+  estimated_minutes,Not scheduled yet
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-rust-context-recurrence-timezones,related,"2026-12-24T12:06:50.324Z",claude-orchestrator,"cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/orientation_context.rs,project,calendar_instant
+body: Found while reviewing pull request 311. A comparison of 732 padded spellings on 2026-12-24 found no spelling that native accepts and JavaScript rejects. Years below 100 and negative years also differ.
