@@ -39,9 +39,10 @@ published packet contract. Metadata discovery uses the list projection; only
 the selected root is decoded completely for evidence, and summary mode omits
 that extra read. No history stream is opened for packet assembly.
 
-Existing context boundaries remain explicit: custom scorer execution,
-non-weekly or non-UTC recurrence, workspace-memory rollups at 10,000 items,
-unsupported extension policies, and invalid or stale ranking snapshots.
+Custom scorer execution, workspace-memory rollups at 10,000 items,
+unsupported extension policies and invalid or stale ranking snapshots still
+receive explicit refusals. Brief context follows the pinned calendar's
+recurrence and timezone rules. See [native orientation](NATIVE_ORIENTATION.md).
 Static minimum-version declarations support canonical triples up to the locked
 oracle version; unknown ranges and newer minima retain the explicit refusal.
 Context intents, arbitrary explicit sections, subtree/filter flags and canonical

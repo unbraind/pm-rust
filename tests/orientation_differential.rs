@@ -1442,7 +1442,7 @@ fn native_invocation(root: &Path, args: &[&str]) -> Command {
         .env("HOME", root.join("synthetic-home"))
         .env("USERPROFILE", root.join("synthetic-home"))
         .args(args);
-    if args[0] == "context" {
+    if matches!(args, ["context", ..] | ["--pm-path", _, "context", ..]) {
         command.args(["--timestamp", CLOCK]);
     }
     command
@@ -2735,6 +2735,250 @@ fn context_weekly_calendar_matches_oracle() -> TestResult {
             &native(root.path(), &args)?,
             &args,
         );
+    }
+    Ok(())
+}
+
+/// Captures all authoritative tracker data and the presence of each file.
+fn calendar_authoritative_bytes(
+    pm: &Path,
+) -> std::io::Result<std::collections::BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut directories = vec![pm.to_owned()];
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                if directory != pm
+                    || !matches!(
+                        entry.file_name().to_str(),
+                        Some("runtime" | "search" | "locks")
+                    )
+                {
+                    directories.push(path);
+                }
+            } else {
+                files.insert(path.clone(), fs::read(path)?);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Exercises the published recurrence engine through both complete context encodings.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn context_recurrence_timezones_match_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("recurring context timezones")
+    else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    // An explicit symlinked root hashes differently; pm-rust-symlinked-root-cursors tracks that.
+    // Windows keeps the plain path: canonicalize adds a verbatim prefix that only Node hashes.
+    let project = if cfg!(windows) {
+        root.path().to_path_buf()
+    } else {
+        root.path().canonicalize()?
+    };
+    let pm = project.join(".agents/pm");
+    let path = pm.to_str().ok_or("scratch tracker path must be UTF-8")?;
+    assert!(
+        oracle(
+            &driver,
+            root.path(),
+            &["init", "sample-", "--defaults", "--pm-path", path]
+        )?
+        .status
+        .success()
+    );
+
+    let mut focus = item("sample-focus", "Task", "open", 0);
+    focus["events"] = json!([{"title":"Reference zone","start_at":"2026-08-23T00:15:00.000Z","timezone":"America/New_York"}]);
+    let mut scheduled = item("sample-scheduled", "Task", "blocked", 3);
+    scheduled["events"] = json!([
+        {"title":"Daily offset","start_at":"2026-08-23T00:15:00.000+05:30","end_at":"2026-08-23T01:15:00.000+05:30","timezone":"Asia/Kolkata","recurrence":{"freq":" DAILY ","interval":1,"count":3,"exdates":["2026-08-22T18:45:00.000Z","2026-08-23T18:45:00.000Z"]}},
+        {"title":"Daily filters","start_at":"2026-08-18T10:00:00.000Z","recurrence":{"freq":"daily","interval":2,"count":3,"until":"2026-08-26T10:00:00.000Z","by_weekday":[" FRI ","wed","fri","sun"],"by_month_day":[26,20,22,24,26]}},
+        {"title":"Weekly filters","start_at":"2026-08-19T10:00:00.000Z","recurrence":{"freq":"weekly","interval":2,"count":4,"until":"2026-09-10T10:00:00.000Z","by_weekday":["fri","mon","wed"],"by_month_day":[19,21,31,2,4,9],"exdates":["2026-09-02T12:00:00.000+02:00"]}},
+        {"title":"Month ends","start_at":"2026-08-31T12:30:00.000Z","recurrence":{"freq":"monthly","interval":1,"count":4,"by_month_day":[31,30],"exdates":["2026-10-30T12:30:00.000Z"]}},
+        {"title":"Monthly filters","start_at":"2026-08-31T12:30:00.000Z","recurrence":{"freq":"monthly","interval":2,"count":6,"until":"2027-02-28T12:30:00.000Z","by_month_day":[29,31,28],"by_weekday":["mon","sun","sat"]}},
+        {"title":"Yearly leap days","start_at":"2024-02-29T04:30:00.000Z","recurrence":{"freq":"yearly","count":3,"by_month_day":[28,29]}},
+        {"title":"Yearly filters","start_at":"2024-11-03T04:29:00.000Z","recurrence":{"freq":"yearly","interval":2,"count":2,"until":"2026-11-05T04:29:00.000Z","by_weekday":["thu","sun"],"by_month_day":[1,3,5],"exdates":["2026-11-01T04:29:00.000Z"]}},
+        {"title":"Fall DST","start_at":"2026-10-31T04:30:00.000Z","end_at":"2026-10-31T05:30:00.000Z","timezone":"America/New_York","recurrence":{"freq":"daily","count":4}},
+        {"title":"Spring DST","start_at":"2027-03-13T04:30:00.000Z","end_at":"2027-03-13T06:30:00.000Z","timezone":"US/Eastern","recurrence":{"freq":"daily","count":4}},
+        {"title":"All day","start_at":"2026-08-26T03:00:00.000Z","end_at":"2026-08-27T03:00:00.000Z","timezone":"America/St_Johns","all_day":true,"recurrence":{"freq":"daily","count":2,"by_weekday":[],"by_month_day":[],"exdates":[]}},
+        {"title":"Fixed half hour","start_at":"2026-08-23T02:00:00.000Z","timezone":"-03:30"},
+        {"title":"Positive fixed half hour","start_at":"2026-08-23T20:00:00.000Z","timezone":"+0530"},
+        {"title":"Published legacy alias","start_at":"2026-08-24T00:15:00.000Z","timezone":"cst"},
+        {"title":"Unicode minus offset","start_at":"2026-08-23T02:00:00.000Z","timezone":"−03:30"},
+        {"title":"Fixed System V zone","start_at":"2026-08-23T02:00:00.000Z","timezone":"SystemV/EST5"},
+        {"title":"Mail date","start_at":"Sun, 23 Aug 2026 23:30:00 -0200"},
+        {"title":"Local clock","start_at":"2026-08-26T00:30:00"},
+        {"title":"Unknown zone","start_at":"2026-08-24T00:15:00.000Z","timezone":" Mars/Olympus ","recurrence":{"freq":"daily","count":1}},
+        {"title":"Far past daily","start_at":"2023-11-26T10:00:00.000Z","recurrence":{"freq":"daily"}},
+        {"title":"Last day","start_at":"2027-08-22T09:59:59.999Z","recurrence":{"freq":"daily"}},
+        {"title":"Exclusive edge","start_at":"2027-08-22T10:00:00.000Z","recurrence":{"freq":"daily"}},
+        {"title":"Too far ahead","start_at":"2027-08-23T10:00:00.000Z","recurrence":{"freq":"weekly"}},
+        {"title":"One-time after window","start_at":"2028-08-23T10:00:00.000Z"},
+        {"title":"Tie","start_at":"2026-08-28T00:15:00.000Z","end_at":"2026-08-28T02:15:00.000Z","recurrence":{"freq":"daily","count":1}},
+        {"title":"Tie","start_at":"2026-08-28T00:15:00.000Z","end_at":"2026-08-28T01:15:00.000Z","recurrence":{"freq":"daily","count":1}},
+        {"title":"Equal duration","start_at":"2026-08-24T18:45:00.000Z","end_at":"2026-08-25T00:15:00.000+05:30","recurrence":{"freq":"daily","count":2}},
+        {"title":"Date only","start_at":"2026-08-27","recurrence":{"freq":"daily","count":2}},
+        {"title":"\u{feff}Marked\u{feff}","start_at":"2026-08-24T10:00:00.000Z","timezone":"\u{feff}UTC","recurrence":{"freq":"\u{feff}wee\u{212a}ly","count":3,"by_weekday":["\u{feff}MON"],"until":" 2026-09-24 ","exdates":[" Mon, 31 Aug 2026 10:00:00 GMT "]}},
+        {"title":"Rolled date","start_at":"2027-02-29T01:00:00Z","recurrence":{"freq":"daily","count":2}}
+    ]);
+    scheduled["deadline"] = json!("Tue, 25 Aug 2026 23:30:00 -0200");
+    scheduled["reminders"] =
+        json!([{"at":"2026-08-25","text":" Padded "},{"at":"2026-08-26","text":"\u{85}"}]);
+    let mut closed = item("sample-closed", "Task", "closed", 0);
+    closed["events"] = json!([{"title":"Closed event fills first slot","start_at":CLOCK,"timezone":"Pacific/Auckland","recurrence":{"freq":"monthly","count":1}}]);
+    let mut items = vec![focus, scheduled, closed];
+    // Date-only, offset-free and mail spellings rank by their instant.
+    for (name, deadline) in [
+        ("late", "2026-08-29T10:00:00.000Z"),
+        ("day", "2026-08-28"),
+        ("clock", "2026-08-28T12:00:00"),
+        ("mail", "Thu, 27 Aug 2026 23:30:00 -0200"),
+        ("soon", "2026-08-26T10:00:00.000Z"),
+    ] {
+        let mut due = item(&format!("sample-due-{name}"), "Task", "open", 0);
+        due["deadline"] = json!(deadline);
+        items.push(due);
+    }
+    for (name, invalid) in [
+        (
+            "freq",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"fortnightly"}}),
+        ),
+        (
+            "start",
+            json!({"start_at":"not-a-date","recurrence":{"freq":"daily"}}),
+        ),
+        ("end", json!({"start_at":CLOCK,"end_at":"not-a-date"})),
+        (
+            "until",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"weekly","until":"not-a-date"}}),
+        ),
+        (
+            "until-tie",
+            json!({"start_at":"2026-08-23T00:15:00.000+05:30","recurrence":{"freq":"daily","until":"2026-08-22T18:45:00.000Z"}}),
+        ),
+        (
+            "marked-until",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"daily","until":"\u{feff}2026-09-24T10:00:00.000Z"}}),
+        ),
+        (
+            "marked-exdate",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"daily","exdates":["\u{feff}2026-08-24T10:00:00.000Z"]}}),
+        ),
+        ("separator", json!({"start_at":"2026-08-23X10:00:00Z"})),
+        (
+            "exdate",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"monthly","exdates":["not-a-date"]}}),
+        ),
+        (
+            "count",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"daily","count":0}}),
+        ),
+        (
+            "weekday",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"weekly","by_weekday":["bad"]}}),
+        ),
+        (
+            "month-day",
+            json!({"start_at":CLOCK,"recurrence":{"freq":"yearly","by_month_day":[32]}}),
+        ),
+    ] {
+        let mut edited = item(&format!("sample-invalid-{name}"), "Task", "open", 1);
+        edited["events"] = json!([invalid, {"start_at":CLOCK,"title":"Omitted with invalid item"}]);
+        items.push(edited);
+    }
+    for (name, field, invalid) in [
+        ("deadline", "deadline", json!("not-a-date")),
+        (
+            "reminder",
+            "reminders",
+            json!([{"at":"not-a-date","text":"x"}]),
+        ),
+        (
+            "blank-reminder",
+            "reminders",
+            json!([{"at":CLOCK,"text":" "}]),
+        ),
+        (
+            "marked-reminder",
+            "reminders",
+            json!([{"at":CLOCK,"text":"\u{feff}"}]),
+        ),
+    ] {
+        let mut edited = item(&format!("sample-invalid-{name}"), "Task", "open", 1);
+        edited[field] = invalid;
+        items.push(edited);
+    }
+    fixture(root.path(), &items)?;
+    let authoritative = calendar_authoritative_bytes(&pm)?;
+
+    for limit in ["50", "1"] {
+        for json in [true, false] {
+            let mut args = vec![
+                "--pm-path",
+                path,
+                "context",
+                "--limit",
+                limit,
+                "--token-budget",
+                "16000",
+            ];
+            if json {
+                args.push("--json");
+            }
+            let runtime = pm.join("runtime");
+            if runtime.exists() {
+                fs::remove_dir_all(&runtime)?;
+            }
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert!(
+                expected.status.success(),
+                "{}",
+                String::from_utf8_lossy(&expected.stderr)
+            );
+            assert_eq!(calendar_authoritative_bytes(&pm)?, authoritative);
+            let actual = native(root.path(), &args)?;
+            assert_eq!(calendar_authoritative_bytes(&pm)?, authoritative);
+            compare(&expected, &actual, &args);
+            if json {
+                let output: Value = serde_json::from_slice(&expected.stdout)?;
+                let rows = output["agenda"]["events"]
+                    .as_array()
+                    .ok_or("missing agenda rows")?;
+                assert_eq!(output["summary"]["total_items"], 8);
+                assert_eq!(output["warnings"].as_array().map(Vec::len), Some(16));
+                if limit == "1" {
+                    assert!(rows.is_empty());
+                } else {
+                    assert!(rows.iter().any(|row| row["event_title"] == "Daily offset"
+                        && row["at"] == "2026-08-23T00:15:00.000+05:30"
+                        && row["event_end"] == "2026-08-22T19:45:00.000Z"));
+                    assert!(rows.iter().any(|row| row["event_title"] == "Reference zone"
+                        && row["date"] == "2026-08-22"
+                        && row["reference_only"] == true));
+                    for title in [
+                        "Far past daily",
+                        "Exclusive edge",
+                        "Too far ahead",
+                        "Closed event fills first slot",
+                    ] {
+                        assert!(
+                            !rows.iter().any(|row| row["event_title"] == title),
+                            "{title}"
+                        );
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }

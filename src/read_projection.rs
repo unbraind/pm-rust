@@ -27,7 +27,19 @@ pub(crate) fn decode(
     content: &str,
     projection: Projection,
 ) -> Result<ItemDocument, PmRustError> {
-    crate::item::decode_item(path, &project_text(content, projection))
+    let mut document = crate::item::decode_item(path, &project_text(content, projection))?;
+    if matches!(
+        projection,
+        Projection::Context | Projection::ContextSections
+    ) && crate::orientation_context::normalize_context_schedule(&mut document.metadata.extra)
+        .is_none()
+    {
+        return Err(PmRustError::InvalidItemDocument {
+            path: path.to_owned(),
+            reason: "invalid deadline, reminder or event".to_owned(),
+        });
+    }
+    Ok(document)
 }
 
 /// Returns exactly the decoder input shared by execution and cost planning.

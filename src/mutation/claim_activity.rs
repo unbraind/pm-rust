@@ -71,16 +71,19 @@ fn date_part(value: &str) -> Option<(u8, &str)> {
 
 /// Parses a stored timestamp as epoch milliseconds for activity comparisons.
 pub(crate) fn parse_stored_timestamp(value: &str) -> Option<i64> {
-    parse_stored_timestamp_in_zone(value, TimeZone::system).or_else(|| {
-        jiff::fmt::rfc2822::DateTimeParser::new()
-            .parse_timestamp(value)
-            .ok()
-            .map(jiff::Timestamp::as_millisecond)
-    })
+    parse_stored_timestamp_in_zone(value, TimeZone::system).or_else(|| parse_mail_date(value))
+}
+
+/// Parses the RFC 2822 spelling that JavaScript dates also accept.
+pub(crate) fn parse_mail_date(value: &str) -> Option<i64> {
+    jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(value)
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
 }
 
 /// Resolves offset-free clocks in the supplied zone when the stored value needs it.
-fn parse_stored_timestamp_in_zone(value: &str, zone: fn() -> TimeZone) -> Option<i64> {
+pub(crate) fn parse_stored_timestamp_in_zone(value: &str, zone: fn() -> TimeZone) -> Option<i64> {
     let expanded = value.starts_with(['+', '-']);
     let (year, tail) = value.split_at_checked(if expanded { 7 } else { 4 })?;
     if year == "-000000" {

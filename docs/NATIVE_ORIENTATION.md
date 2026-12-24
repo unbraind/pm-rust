@@ -38,12 +38,60 @@ Deferred context flags: `--for`, `--date`, `--from`, `--to`, `--past`, `--type`,
 `--tag`, `--priority`, `--assignee`, `--assignee-filter` / `--assignee_filter`,
 `--sprint`, `--release`, `--parent`, `--format markdown|json|ndjson`, `--fields`,
 `--section`, `--activity-limit`, `--stale-threshold`, and
-`--explain-ranking` / `--explain_ranking`. Workspace-memory rollups at 10,000 items, non-weekly recurrence and
-non-UTC scheduled events are explicit native context refusals. Invalid or stale
-derived ranking snapshots also refuse explicitly. Semantic claim affinity and
+`--explain-ranking` / `--explain_ranking`. Workspace-memory rollups at 10,000 items
+and invalid or stale derived ranking snapshots are explicit native context refusals. Semantic claim affinity and
 trusted delivered-and-touched feedback contribute to native ranking; required
 claim identities enter packing before optional candidates. Plain authoritative
 reads do not write cache or usage state.
+
+Brief context expands scheduled events using the rules in the pinned
+`@unbrained/pm-cli` 2026.12.20 calendar.
+
+| Frequency | Candidate steps in UTC |
+| --- | --- |
+| Daily | Every interval of 24 hours from the stored start. |
+| Weekly | Every interval of Monday-based weeks. Use the specified weekdays in Monday-to-Sunday order, or the start weekday. |
+| Monthly | Every interval of months from the start month. Use the specified month days in ascending order, or the start day. |
+| Yearly | Every interval of years in the start month, with the same month-day selection as monthly. |
+
+The default interval is one. Empty filter lists use the default selection and
+duplicate entries collapse. `by_weekday` and `by_month_day` also filter
+candidates for every frequency. Invalid month days are skipped, so a series on
+the 31st skips April and a February 29 series skips non-leap years. Candidates
+before the event start, filtered candidates and exclusions do not spend
+`count`. Eligible candidates before the current clock do spend it. `until` is
+inclusive using the oracle's timestamp comparator, which breaks ties between
+equal instants by comparing their stored strings. Exclusions are canonicalized
+to UTC with milliseconds. The first daily candidate retains the original start
+string, so a noncanonical first start can survive an exclusion for the same
+instant. Subsequent daily candidates and other frequencies use canonical UTC
+strings.
+
+The recurrence window runs from the context clock through the next 365 UTC days,
+with an exclusive end. The oracle starts iterating at the original event, with
+at most 1,000 frequency steps and 1,000 emitted occurrences per event. An old
+rule can spend every step before the window opens. One-time events have no
+recurrence horizon. Closed items can consume calendar slots before context
+removes their rows.
+
+A recurring end is the occurrence instant plus the original positive elapsed
+duration. If different spellings of the same instant pass the oracle's end
+validation, each occurrence retains the stored end string. Timezone labels
+never move the start or end. Timed rows derive their calendar
+date in the event's zone, so the date can change around DST transitions even
+though the occurrence UTC time stays fixed. All-day rows use the first ten
+characters of the occurrence. An unrecognized timezone label is retained and
+its date falls back to UTC. Native reads use Jiff's bundled IANA data and
+the zone abbreviations and retired names that Intl accepts. The
+System V names with daylight saving time (such as `SystemV/EST5EDT`) fall back to UTC. Node builds with different timezone database versions can disagree
+on local dates when a region changes its rules.
+
+Hand-edited items with unrecognized recurrence frequencies, reminders without
+text, or invalid event, reminder or deadline dates are omitted with an item-read
+warning. ISO and RFC 2822 dates are read; other spellings that only JavaScript
+accepts (`Dec 27, 2026`) also omit the item. A clock without an offset
+uses the host's time zone. The oracle accepts some overflow
+dates, such as a stored February 29 in a non-leap year, as a March 1 instant.
 
 Default extension diagnostics cover static manifests with `name`, `version`,
 `entry`, descriptive metadata, priority, minimum-version and capability declarations.

@@ -1,0 +1,21 @@
+id: pm-rust-symlinked-root-cursors
+title: Page cursors differ from the published CLI when --pm-path goes through a symlink
+description: "With an explicit --pm-path through a symlink the published CLI hashes the path as written, while pm-rust hashes the resolved path. The cursors of list and context then have different fingerprints, so a cursor from one program is refused by the other. Discovery from the working directory agrees."
+type: Issue
+pm_format_version: 4
+status: open
+priority: 3
+tags[3]: native,pagination,parity
+created_at: "2026-12-24T14:00:05.690Z"
+updated_at: "2026-12-24T14:00:05.690Z"
+author: claude-orchestrator
+acceptance_criteria: "list and context return the same cursor as the published CLI for a direct path, a symlinked --pm-path and discovery from a symlinked working directory, on Linux and macOS."
+deferred_fields[3]{field,reason}:
+  assignee,Not scheduled yet
+  deadline,Not scheduled yet
+  estimated_minutes,Not scheduled yet
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-rust-ufzy,related,"2026-12-24T14:00:05.690Z",claude-orchestrator,"cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/workspace.rs,project,query_root_path
+body: "Seen on macOS runners, where the temporary directory is a symlink (/var to /private/var), and reproduced on Linux on 2026-12-24 with list --limit 1 and context --limit 1."

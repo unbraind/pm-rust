@@ -5,6 +5,7 @@
 ### Features
 
 - Read canonical pm workspaces without a JavaScript runtime ([pm-rust-o2yr](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-o2yr.toon)) _type:Feature; status:closed; P1; release:0.1.0-alpha.1_
+- Support published recurrence and event timezones in native brief context ([pm-rust-context-recurrence-timezones](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-context-recurrence-timezones.toon)) _type:Feature; status:closed; P3_
 - Discover exact native command and SDK contracts in one bounded call ([pm-rust-native-capabilities](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-native-capabilities.toon)) _type:Feature; status:closed; P2_
 - Preview canonical item admission without native tracker writes ([pm-rust-admission-previews](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-admission-previews.toon)) _type:Feature; status:closed; P2_
 - Resume native agents from bounded incremental mutation cursors ([pm-rust-native-changes](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-native-changes.toon)) _type:Feature; status:closed; P2_

@@ -38,13 +38,13 @@ Native reads execute no extension code and write no tracker state. Core intents
 refuse workspace `context-intents.json` declarations and installed extension
 directories with `unsupported_native_context`, even when extension diagnostics
 are omitted. Unknown intents receive the same typed native boundary. Ordinary
-non-intent reads retain their established extension policy. Nonweekly recurrence,
-non-UTC schedules, 10000-item memory rollups and uncertified derived ranking state
-continue to refuse explicitly. Invalid scalar, array or null `context` settings
+non-intent reads retain their established extension policy. Workspace-memory
+rollups at 10,000 items and uncertified derived ranking state still receive
+explicit refusals. Invalid scalar, array or null `context` settings
 receive `unsupported_native_context`; the published schema-warning fallback
 remains a follow-up. Missing and object-valued context settings remain allowed.
 
-Remaining calendar, timezone, memory and derived recovery work is specified in
+Remaining workspace-memory and derived recovery work is specified in
 [pm-rust-context-calendar-memory](../.agents/pm/features/pm-rust-context-calendar-memory.toon).
 Richer history, canonical output continuation, remaining filters and custom
 intent declarations are specified in
