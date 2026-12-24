@@ -754,3 +754,156 @@ fn history_output_shared_boundaries() -> TestResult {
     );
     Ok(())
 }
+
+/// Holds both history collections across wire ceilings and the full-projection override.
+#[test]
+fn history_output_bounded_diff_matrix_matches_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("bounded history diffs") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[])?;
+    let history = root.path().join(".agents/pm/history");
+    let mut failures = Vec::new();
+    for (name, count, width) in [
+        ("sample-many", 180, 7),
+        ("sample-long", 3, 3800),
+        ("sample-mixed", 36, 410),
+    ] {
+        let rows: Vec<_> = (0..count).map(|index| json!({
+            "ts": super::CLOCK, "op":"update", "author":"fixture",
+            "message": format!("{index} {}", "note ".repeat(70)),
+            "patch":[
+                {"op":"replace","path":"/body","value":format!("{index}\n{}", "é界".repeat(width))},
+                {"op":"add","path":"/metadata/tags","value":["one","two","three"]}
+            ]
+        })).collect();
+        fs::write(history.join(format!("{name}.jsonl")), json_lines(&rows))?;
+        let mut projections = vec![
+            &["--diff"][..],
+            &["--compact", "--diff", "--order=oldest_first"],
+            &["--provenance", "--field=body"],
+            &["--full", "--field=tags"],
+            &["--provenance", "--diff", "--limit=3"],
+        ];
+        if name == "sample-long" {
+            projections.extend([
+                &["--diff", "--limit=9007199254740992"][..],
+                &["--diff", "--limit=\u{feff}2"],
+                &["--diff", "--limit=+3"],
+            ]);
+        }
+        for format in ["--format=json", "--format=toon"] {
+            for options in &projections {
+                let mut args = vec!["history", name, format];
+                args.extend_from_slice(options);
+                let expected = oracle(&driver, root.path(), &args)?;
+                let actual = native(root.path(), &args)?;
+                if actual.status.code() != expected.status.code()
+                    || actual.stdout != expected.stdout
+                    || actual.stderr != expected.stderr
+                {
+                    failures.push(format!(
+                        "{args:?}: status {:?}/{:?}, stdout lengths {}/{}, stderr equal {}",
+                        actual.status.code(),
+                        expected.status.code(),
+                        actual.stdout.len(),
+                        expected.stdout.len(),
+                        actual.stderr == expected.stderr
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+/// Compares history validation and dependency receipts in both wire encodings.
+#[test]
+fn history_output_error_encoding_matches_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("history error encoding") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[item("sample-a", "Task", "open", 1)])?;
+    let mut failures = Vec::new();
+    for config in ["toon", "json"] {
+        let path = root.path().join(".agents/pm/settings.json");
+        let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        settings["output"]["default_format"] = json!(config);
+        fs::write(path, serde_json::to_vec(&settings)?)?;
+        for flags in [
+            &["--limit=bad"][..],
+            &["--order=bad"],
+            &["--compact", "--full"],
+            &["--provenance", "--full"],
+            &["--provenance-filter", "unknown=x"],
+            &["--provenance-filter", "role="],
+            &["--strict-exit"],
+            &["--fail-on-warn"],
+            &["--strict-exit", "--fail-on-warn"],
+            &[
+                "--harness=unknown",
+                "--agent-instance=unknown",
+                "--diff",
+                "--field=",
+                "--provenance-summary",
+                "--verify",
+                "--limit=bad",
+            ],
+        ] {
+            for format in [&[][..], &["--format=toon"], &["--format=json"]] {
+                let mut args = vec!["history", "sample-a"];
+                args.extend_from_slice(flags);
+                args.extend_from_slice(format);
+                let expected = oracle(&driver, root.path(), &args)?;
+                assert_eq!(expected.status.code(), Some(2), "{args:?}");
+                failures.extend(differences(&expected, &native(root.path(), &args)?, &args));
+            }
+        }
+    }
+    for flags in [
+        &["--format", " JSON ", "--order=bad"][..],
+        &["--format=json", "--format=", "--order=bad"],
+        &["--format=json", "--format=invalid", "--order=bad"],
+        &["--format=json", "--output-format=toon", "--order=bad"],
+        &["--format=toon", "--output-format=json", "--order=bad"],
+        &["--json", "--format=invalid"],
+        &["--format=invalid"],
+    ] {
+        let mut args = vec!["history", "sample-a"];
+        args.extend_from_slice(flags);
+        failures.extend(differences(
+            &oracle(&driver, root.path(), &args)?,
+            &native(root.path(), &args)?,
+            &args,
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "{} cases diverged\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(6)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    Ok(())
+}

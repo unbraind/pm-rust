@@ -6,6 +6,7 @@ Oracle 2026.12.20. The command inventory comes from `history --help --json` and 
 | --- | --- | --- |
 | Item ID | Exact ID, short ID, current case-insensitive lookup, retained renamed/deleted stream, missing ID, unsafe filename | Native lookup or typed diagnostic |
 | `--id <item-id>` | Legacy alias advertised by scoped contracts | Typed refusal. Use the positional ID. |
+| `_workspace` | Workspace journal selected in place of an item ID | Typed refusal pending workspace journal certification |
 | None, `--compact` | Newest first with original line index, total, selected count, order and limit | Native |
 | `--full`, `--provenance` | Raw patch rows oldest first, or patch-free provenance newest first. Projection flags are exclusive | Native or usage refusal |
 | `--order` | Exact `oldest_first` and `newest_first`; the last occurrence wins | Native or usage refusal |
@@ -14,7 +15,7 @@ Oracle 2026.12.20. The command inventory comes from `history --help --json` and 
 | `--provenance-filter` | Repeatable CSV predicates; trimmed, case-insensitive dimension names and exact values; OR within a dimension, AND across dimensions | Native or typed predicate refusal |
 | `--provenance-summary` | Completeness over the filtered stream before limit | Native |
 | `--diff`, `--field` | Replay before/after fields; exact field spelling including spaces and empty values; last field wins | Native for admitted patches, typed refusal for unsupported shapes |
-| `--verify`, `--strict-exit`, `--fail-on-warn` | Verify complete stream before filtering and limiting; strict exit requires verification | Native for admitted streams, typed refusal for unsupported verification modes |
+| `--verify`, `--strict-exit`, `--fail-on-warn` | Verify complete stream before filtering and limiting; strict exit requires verification | Native for admitted streams, typed refusal for bridge verification |
 | `--json`, `--format`, `--output-format` | Configured default or TOON, explicit JSON or TOON; command format trims and folds case | Native for admitted encodings, usage refusal for conflicting or invalid encoding |
 | `--pm-path`, `--path` | Bootstrap path aliases, explicit lexical cursor root or working-directory discovery | Native |
 | `--lean`, `--token-accounting`, `--output-include`, `--output-limit`, `--output-budget`, `--output-session`, `--output-cursor`, `--output-row-contract` | Host output controls | Typed refusal pending certification |
@@ -47,3 +48,14 @@ for an explicitly symlinked path. The restored control passed.
 Targeted Linux LLVM runs covered all 1,184 changed source regions and all 150
 changed branches using the best compiled copies. The Windows GNU and macOS
 targets also passed compile checks.
+
+## Bounded diffs and error encoding
+
+| Combination | Published behavior |
+| --- | --- |
+| Default ceiling with `--diff` or `--field` | Preserve strings and nested collections within diff rows. Measure the delivered encoding while reducing eligible collections, including the diff row collection. |
+| `--full` with `--diff` or `--field` | Deliver the unbounded full projection. |
+| `--limit` in a ceiling receipt | Disclose the legacy amount control only for a positive safe decimal integer after ECMAScript whitespace trimming. The history limit itself still accepts JavaScript Number forms. |
+| Explicit `--output-format=toon` | Use readable errors even when another option requests JSON. |
+| `--json`, `--output-format=json`, or valid `--format=json` | Deliver structured errors. The last nonempty command-local format is trimmed and compared case-insensitively. A configured default only selects successful output. |
+| Strict exit without verification | Report missing `--verify` when `--strict-exit` is present. With only `--fail-on-warn`, report both missing flags and suggest the first missing flag, matching the oracle. |

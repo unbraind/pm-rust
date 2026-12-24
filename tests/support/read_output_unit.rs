@@ -21,11 +21,11 @@ fn intent_declarations_are_immutable_during_wire_compaction()
             // proof-behavior
             assert_eq!(source["context_intent"], declaration);
             let mut candidates = Vec::new();
-            super::collections(&source, "", &mut candidates, true);
+            super::collections(&source, "", &mut candidates, true, None);
             // proof-behavior
             assert_eq!(candidates, vec![("/activity".to_owned(), 2)]);
             let mut output = crate::ListOutput::from(source);
-            super::compact_collections(&mut output, toon, 1, true, |_| {});
+            super::compact_collections(&mut output, toon, 1, true, None, |_| {});
             // proof-behavior
             assert_eq!(output["context_intent"], declaration);
             // proof-behavior
@@ -1352,7 +1352,7 @@ fn historical_compaction_finds_a_fitting_prefix() {
             crate::ListOutput::from(json!({"context_intent":{"included_field_groups":groups}}));
         let full = super::measure(&output, toon);
         let budget = full / 2;
-        super::compact_collections(&mut output, toon, budget, false, |_| {});
+        super::compact_collections(&mut output, toon, budget, false, None, |_| {});
         let retained = output["context_intent"]["included_field_groups"]
             .as_array()
             .map(Vec::len);
@@ -1363,4 +1363,47 @@ fn historical_compaction_finds_a_fitting_prefix() {
             json!(["context_intent.included_field_groups"])
         );
     }
+}
+
+/// Diff retention uses whole rows even when their nested values dominate the response size.
+#[test]
+fn history_budget_keeps_exact_diff_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let text = "é".repeat(500);
+    let changes = json!([
+        {"field":"body","before":text,"after":text},
+        {"field":"tags","after":["one","two","three"]}
+    ]);
+    let rows = (0..40)
+        .map(|index| json!({"index":index,"changes":changes}))
+        .collect::<Vec<_>>();
+    let source = json!({
+        "count":rows.len(),
+        "total":rows.len(),
+        "projection":{"row_key":"compact_history"},
+        "compact_history":rows.iter().map(|row| json!({"index":row["index"],"message":text})).collect::<Vec<_>>(),
+        "diff":rows
+    });
+    for toon in [false, true] {
+        let options = ListOptions {
+            toon,
+            ..Default::default()
+        };
+        let result = super::apply_orientation(
+            source.clone().into(),
+            &options,
+            "history",
+            &["compact_history", "diff"],
+            None,
+        )?;
+        let delivered = result["diff"].as_array().ok_or("missing diff rows")?;
+        assert!((1..rows.len()).contains(&delivered.len()));
+        assert_eq!(delivered[0]["changes"], changes);
+        assert_eq!(result["read_output"]["strings_compacted"], true);
+        assert_eq!(result["read_output"]["rows_compacted"], true);
+        assert_eq!(
+            result["output_budget_truncation"]["continuation_available"],
+            true
+        );
+    }
+    Ok(())
 }

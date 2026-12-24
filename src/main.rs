@@ -1232,15 +1232,7 @@ fn validate_claim_target(
 
 /// Resolves explicit wire encoding before the legacy JSON switch for error output.
 fn json_requested(args: &[String]) -> bool {
-    let parsed = Invocation::parse(args);
-    parsed
-        .options
-        .iter()
-        .rfind(|option| option.name == "output-format")
-        .map_or_else(
-            || parsed.options.iter().any(|option| option.name == "json"),
-            |option| option.value == Some("json"),
-        )
+    Invocation::parse(args).json_errors(args)
 }
 
 /// Resolves the tracker start path from raw arguments, mirroring the native parser.
@@ -2378,7 +2370,8 @@ fn orientation_error_json(
     let args = orientation_arguments(args);
     let command = &args[0];
     let mut context = context.clone();
-    if detail.starts_with("--strict-exit requires --verify") {
+    let missing_verification = detail.starts_with("--strict-exit requires --verify");
+    if missing_verification {
         context["code"] = serde_json::json!("invalid_argument_value");
     }
 
@@ -2496,10 +2489,20 @@ fn orientation_error_json(
     if let Some(flag) = context.get("flag") {
         result["refusal"] = serde_json::json!({"surface":flag,"rejected_value":context["value"],"exit_code":exit_code});
     }
-    if detail.starts_with("--strict-exit requires --verify") {
-        result["recovery"]["missing"] = serde_json::json!(["--verify"]);
+    if missing_verification {
+        let mut missing = vec!["--verify"];
+        if !Invocation::parse(&args)
+            .options
+            .iter()
+            .any(|option| args[option.start] == "--strict-exit")
+        {
+            missing.insert(0, "--strict-exit");
+            result["refusal"] =
+                serde_json::json!({"surface":"--strict-exit","exit_code":exit_code});
+        }
         let mut retry = args.clone();
-        retry.push("--verify".to_owned());
+        retry.push(missing[0].to_owned());
+        result["recovery"]["missing"] = serde_json::json!(missing);
         set_recovery_command(&mut result["recovery"], "suggested_retry", &retry);
     }
     if !json_requested(&args)
@@ -3526,20 +3529,20 @@ fn write_readable_refusal_to(
                 .join(", ")
         ));
     }
-    if close_evidence || terminal_close {
-        if let Some(missing) = payload["recovery"]["missing"].as_array() {
-            parts.push(format!(
-                "  missing: {}",
-                missing
-                    .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        if let Some(command) = payload["recovery"]["next_best_command"].as_str() {
-            parts.push(format!("  next_best_command: {command}"));
-        }
+    if let Some(missing) = payload["recovery"]["missing"].as_array() {
+        parts.push(format!(
+            "  missing: {}",
+            missing
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if (close_evidence || terminal_close)
+        && let Some(command) = payload["recovery"]["next_best_command"].as_str()
+    {
+        parts.push(format!("  next_best_command: {command}"));
     }
 
     append_recovery_domains(&mut parts, &payload["recovery"]);

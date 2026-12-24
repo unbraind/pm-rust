@@ -2573,11 +2573,17 @@ fn context_deferred_format_refusals_keep_output_encoding() -> TestResult {
         let plain = native(root.path(), &args)?;
         assert_eq!(plain.status.code(), Some(2));
         assert!(plain.stdout.is_empty());
-        assert!(
-            String::from_utf8_lossy(&plain.stderr)
-                .contains("Native context does not support --format;"),
-            "{args:?}"
-        );
+        if format == "json" {
+            let payload: Value = serde_json::from_slice(&plain.stderr)?;
+            assert_eq!(payload["code"], "unsupported_native_option");
+            assert_eq!(payload["flag"], "--format");
+        } else {
+            assert!(
+                String::from_utf8_lossy(&plain.stderr)
+                    .contains("Native context does not support --format;"),
+                "{args:?}"
+            );
+        }
 
         let format_arg = format!("--format={format}");
         for args in [

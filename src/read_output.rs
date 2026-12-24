@@ -134,7 +134,7 @@ pub(crate) fn compact_strings(value: &mut Value) -> bool {
 
 /// Compacts item values while preserving caller-owned declaration and cursor envelopes.
 pub(crate) fn compact_strings_with_intent(value: &mut Value, preserve_intent: bool) -> bool {
-    compact_strings_at(value, preserve_intent, true)
+    compact_strings_at(value, preserve_intent, true, None)
 }
 
 /// Recognizes the published suffix so repeated budgeting preserves the original omitted count.
@@ -156,7 +156,12 @@ fn already_compacted(text: &str) -> bool {
 }
 
 /// Protects only envelope metadata, including opaque producer and output cursors.
-fn compact_strings_at(value: &mut Value, preserve_intent: bool, envelope: bool) -> bool {
+fn compact_strings_at(
+    value: &mut Value,
+    preserve_intent: bool,
+    envelope: bool,
+    exact_row_key: Option<&str>,
+) -> bool {
     match value {
         Value::String(text) if text.encode_utf16().count() > 240 && !already_compacted(text) => {
             let units = text.encode_utf16().take(240).collect::<Vec<_>>();
@@ -173,15 +178,16 @@ fn compact_strings_at(value: &mut Value, preserve_intent: bool, envelope: bool) 
             true
         }
         Value::Array(rows) => rows.iter_mut().fold(false, |changed, row| {
-            compact_strings_at(row, false, false) | changed
+            compact_strings_at(row, false, false, None) | changed
         }),
         Value::Object(map) => map.iter_mut().fold(false, |changed, (key, row)| {
             // Cursor names inside item metadata still follow the ordinary string budget.
             (!(key == "focus_row_states"
                 || (envelope
                     && (matches!(key.as_str(), "next_cursor" | "output_cursor")
-                        || (preserve_intent && key == "context_intent"))))
-                && compact_strings_at(row, false, false))
+                        || (preserve_intent && key == "context_intent")
+                        || exact_row_key == Some(key.as_str()))))
+                && compact_strings_at(row, false, false, None))
                 | changed
         }),
         _ => false,
@@ -194,11 +200,16 @@ fn collections(
     pointer: &str,
     candidates: &mut Vec<(String, usize)>,
     preserve_intent: bool,
+    exact_row_pointer: Option<&str>,
 ) {
     match value {
         Value::Array(rows) => {
             if rows.len() > 1 {
                 candidates.push((pointer.to_owned(), rows.len()));
+            }
+            // Exact row collections may be shortened only between whole rows.
+            if exact_row_pointer == Some(pointer) {
+                return;
             }
             for (index, row) in rows.iter().enumerate() {
                 collections(
@@ -206,6 +217,7 @@ fn collections(
                     &format!("{pointer}/{index}"),
                     candidates,
                     preserve_intent,
+                    exact_row_pointer,
                 );
             }
         }
@@ -238,6 +250,7 @@ fn collections(
                     &format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1")),
                     candidates,
                     preserve_intent,
+                    exact_row_pointer,
                 );
             }
         }
@@ -405,7 +418,7 @@ fn receipt_for_encoding(
     let legacy_limit = options
         .limit
         .as_deref()
-        .is_some_and(|raw| raw.trim().parse::<usize>().is_ok_and(|n| n > 0));
+        .is_some_and(|raw| crate::list::integer(raw, 1).is_ok());
     if options.output_limit.is_some() || legacy_limit || options.no_truncate {
         dimensions.push("amount");
     }
@@ -747,6 +760,7 @@ fn compact_collections(
     toon: bool,
     budget: usize,
     preserve_intent: bool,
+    exact_row_pointer: Option<&str>,
     mut finalize: impl FnMut(&mut ListOutput),
 ) {
     for _ in 0..64 {
@@ -755,7 +769,13 @@ fn compact_collections(
             break;
         }
         let mut candidates = Vec::new();
-        collections(&result.value, "", &mut candidates, preserve_intent);
+        collections(
+            &result.value,
+            "",
+            &mut candidates,
+            preserve_intent,
+            exact_row_pointer,
+        );
         candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let Some((pointer, length)) = candidates.first() else {
             break;
@@ -833,7 +853,14 @@ fn compact_rows(
         );
         refresh_list_budget(page, toon, state.intent_feasible);
     };
-    compact_collections(result, toon, budget, policy.preserve_intent, finalize_rows);
+    compact_collections(
+        result,
+        toon,
+        budget,
+        policy.preserve_intent,
+        None,
+        finalize_rows,
+    );
     finalize(
         &mut result.value,
         state,
@@ -1144,19 +1171,31 @@ pub(crate) fn apply_orientation_with_encoding(
         let focus_row_states = result["summary"]["focus_row_states"].clone();
         // A compatibility projection is measured only after delivery is impossible;
         // its compacted declaration is never returned to a caller.
+        let exact_diff = command == "history";
         let compact = |target: &mut ListOutput, preserve_intent: bool| {
-            let changed = compact_strings_with_intent(&mut target.value, preserve_intent);
+            let changed = if exact_diff {
+                compact_strings_at(&mut target.value, preserve_intent, true, Some("diff"))
+            } else {
+                compact_strings_with_intent(&mut target.value, preserve_intent)
+            };
             target.value["read_output"]["strings_compacted"] = json!(changed);
-            compact_collections(target, options.toon, budget, preserve_intent, |page| {
-                let value = &mut page.value;
-                // Binary-search probes can grow after a fitting shorter prefix.
-                // Always classify from the captured full response, never a prior probe.
-                if focus_row_states.is_object() {
-                    value["summary"]["focus_row_states"] = focus_row_states.clone();
-                }
-                finalize_orientation(value, &states, budget, source, &hints, measured, command);
-                update_orientation_output(page, options.toon);
-            });
+            compact_collections(
+                target,
+                options.toon,
+                budget,
+                preserve_intent,
+                exact_diff.then_some("/diff"),
+                |page| {
+                    let value = &mut page.value;
+                    // Binary-search probes can grow after a fitting shorter prefix.
+                    // Always classify from the captured full response, never a prior probe.
+                    if focus_row_states.is_object() {
+                        value["summary"]["focus_row_states"] = focus_row_states.clone();
+                    }
+                    finalize_orientation(value, &states, budget, source, &hints, measured, command);
+                    update_orientation_output(page, options.toon);
+                },
+            );
             update_orientation_output(target, options.toon);
         };
         compact(&mut result, true);
