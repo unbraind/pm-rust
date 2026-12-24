@@ -655,7 +655,7 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
         .or_else(|| parse_stored_timestamp_in_zone(raw, || jiff::tz::TimeZone::UTC))?;
     time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).ok()
 }
-/// Intl aliases absent from IANA, with optional post-1966 rules for System V.
+/// Zone abbreviations and retired names that Intl accepts and IANA lacks.
 const CALENDAR_ZONE_ALIASES: &str = include_str!("orientation_context/calendar_zones.tsv");
 /// Uses the event's zone for timed dates, retaining the UTC fallback for unknown names.
 fn event_day(event: &Value, at: &str) -> String {
@@ -673,23 +673,16 @@ fn event_day(event: &Value, at: &str) -> String {
     let minus = zone.strip_prefix('−').map(|digits| format!("-{digits}"));
     let zone = minus.as_deref().unwrap_or(zone);
     let alias = CALENDAR_ZONE_ALIASES.lines().find_map(|line| {
-        let (alias, value) = line.split_once('\t')?;
-        alias.eq_ignore_ascii_case(zone).then_some(value)
+        let (alias, name) = line.split_once('\t')?;
+        alias.eq_ignore_ascii_case(zone).then_some(name)
     });
-    let (zone, rule) = alias
-        .and_then(|alias| alias.split_once('|'))
-        .unwrap_or((alias.unwrap_or(zone), ""));
+    let zone = alias.unwrap_or(zone);
     let db = TimeZoneDatabase::bundled();
-    let tz = if let Some((cutoff, rule)) = rule.split_once('|')
-        && cutoff.parse().is_ok_and(|second| at.as_second() >= second)
-    {
-        TimeZone::posix(rule)
-    } else if zone.starts_with(['+', '-'])
+    let tz = if zone.starts_with(['+', '-'])
         && matches!(
             zone.as_bytes(),
             [_, _, _] | [_, _, _, _, _] | [_, _, _, b':', _, _]
-        )
-    {
+        ) {
         jiff::fmt::temporal::DateTimeParser::new().parse_time_zone_with(&db, zone)
     } else {
         db.get(zone)
@@ -1037,7 +1030,8 @@ fn agenda(
             ));
         }
         for event in item["events"].as_array().into_iter().flatten() {
-            for at in event_dates(event, now) {
+            // One event's dates ascend, so only its first `limit` rows can survive the shared cap.
+            for at in event_dates(event, now).into_iter().take(limit) {
                 events.push((at, "event", event["description"].clone(), Some(event)));
             }
         }

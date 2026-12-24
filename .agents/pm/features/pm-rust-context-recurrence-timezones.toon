@@ -2,23 +2,31 @@ id: pm-rust-context-recurrence-timezones
 title: Support published recurrence and event timezones in native brief context
 description: "Remove the tracker-wide refusal for nonweekly recurrence and non-UTC event labels. Match the pinned published CLI calendar expansion for daily, weekly, monthly and yearly events, including hand-edited input."
 type: Feature
-status: in_progress
+status: closed
 priority: 3
 tags[2]: oracle,orientation
 created_at: "2026-12-24T05:29:10.431Z"
-updated_at: "2026-12-24T06:10:41.749Z"
+updated_at: "2026-12-24T06:29:03.614Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T06:29:03.597Z"
+completed_at: "2026-12-24T06:29:03.597Z"
 author: codex-sol
+estimated_minutes: 90
 acceptance_criteria: "Fixed-clock non-git differential fixtures match JSON and TOON bytes and exit codes, preserve authoritative files, and exercise retained workspace-memory and snapshot refusals.; Document the published rules and defects, verify each rule with a focused break check, and measure native and oracle time and memory before and after."
 parent: pm-rust-s6j4
+resolution: "One shared expansion for daily, weekly, monthly and yearly rules with the published filters, caps and timezone dates"
+expected_result: Native context output matches the pinned pm CLI for recurring and zoned events
+actual_result: "Differential tests match in JSON, TOON and exit codes; a real scratch tracker gives the same agenda"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rust-context-calendar-memory,related,"2026-12-24T05:29:10.431Z",codex-sol,"cli:create:dep",detected
-comments[6]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-24T05:29:13.628Z",codex-sol,"Plan: compare the shipped calendar code and fixed-clock oracle probes, extend the existing expansion, then verify both encodings and measure the same scratch workload."
   "2026-12-24T05:38:16.160Z",codex-sol,"Published probes confirmed UTC stepping with IANA or fixed-offset calendar-date projection, including both DST changes. Unknown timezone labels survive with a UTC date. Invalid frequency or unparseable dates omit the entire item with an item-read warning. Published quirks retained: a noncanonical daily seed can evade a canonical exclusion, calendar slots are capped before closed rows are removed, and hand-edited February 29 can roll into March in a non-leap year."
   "2026-12-24T05:49:01.869Z",codex-sol,"Node 26.13 Intl uses IANA 2026e and the bundled Rust data is 2026f. Sampled zone offsets from 2026 through early 2028 differ for Cuba; native preserves the oracle fall transition there. Node 24 uses 2026b and also differs for Morocco and parts of Canada. The oracle package does not pin the Node timezone database. Legacy Intl names, fixed offsets and System V labels are covered; checked dates use the Node 26 oracle."
   "2026-12-24T06:00:49.039Z",codex-sol,"Both calendar differentials passed in the full orientation target before the linked runner timed out at six minutes. Resuming the unfinished cases separately. Linked unit checks passed for all 52 context tests and three read-projection tests at quick depth. All 33 focused break checks failed as expected with one rule changed at a time; restored the original source afterward. Also preserved the published equal-instant end spelling when its positive-duration check fails, and canonical ordering for simultaneous events."
   "2026-12-24T06:08:44.542Z",codex-sol,"One instrumented Rust unit binary covered 243 of 243 changed executable lines in the calendar, projection and shared timestamp parser. Its 55 selected tests passed. Benchmark: 160 tasks and 960 recurring events, fixed clock, fresh derived runtime per invocation, three runs and median wall time plus peak RSS. Native debug before 0.30 s and 19072 KiB (exit 2). Native debug after 4.40 s and 74624 KiB (exit 0). Node 26 oracle before 3.98 s and 307448 KiB and after 3.38 s and 295156 KiB (exit 0). Successful JSON bytes matched in every paired run."
   "2026-12-24T06:10:40.543Z",codex-sol,"All 60 orientation differential tests passed across the original 41 completed cases and the 19-case continuation. Both calendar comparisons also passed in the dedicated linked run with identical JSON, TOON and exit status, and byte-identical authoritative files after both reads. Formatting, warnings-as-errors Clippy, private rustdoc, changelog, documentation, retained-history and CI contract checks passed. The local strict tracker health gate is blocked by installed extension version skew and merge-driver drift. The all-object identity audit encounters an existing unreachable object with an unapproved author. Workspace-memory rollups and snapshot recovery retain their refusal tests."
+  "2026-12-24T06:29:01.397Z",claude-orchestrator,"Orchestrator review: the hard-coded Cuba rule and the System V zone rules are gone, because a fixed rule goes stale with the next timezone data update. Those names now fall back to the bundled data or UTC. One event contributes at most the agenda limit of rows, since its dates ascend. Optimized build on 160 tasks with 960 recurring events: 5.5 s and 742 MiB before, 0.28 s and 53 MiB after; the published pm 2026.12.20 needs 22 s and 1.5 GiB. Agenda output is identical."
 files[8]{path,scope}:
   Cargo.lock,project
   Cargo.toml,project
@@ -36,4 +44,5 @@ docs[3]{path,scope}:
   docs/NATIVE_CONTEXT_INTENTS.md,project
   docs/NATIVE_CONTEXT_SECTIONS.md,project
   docs/NATIVE_ORIENTATION.md,project
+close_reason: Added every recurrence frequency and event timezones to the native brief context
 body: ""

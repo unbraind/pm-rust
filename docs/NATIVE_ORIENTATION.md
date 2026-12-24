@@ -81,10 +81,10 @@ never move the start or end. Timed rows derive their calendar
 date in the event's zone, so the date can change around DST transitions even
 though the occurrence UTC time stays fixed. All-day rows use the first ten
 characters of the occurrence. An unrecognized timezone label is retained and
-its date falls back to UTC. Native reads use Jiff's bundled IANA data, with
-compatibility for Intl legacy names and the Cuba rules observed in the Node 26
-oracle. Node builds with different timezone database versions can disagree on
-local dates when a region changes its rules.
+its date falls back to UTC. Native reads use Jiff's bundled IANA data and
+the zone abbreviations and retired names that Intl accepts. System V names fall
+back to UTC. Node builds with different timezone database versions can disagree
+on local dates when a region changes its rules.
 
 Hand-edited items with unrecognized recurrence frequencies or invalid event
 dates are omitted with an item-read warning. The oracle accepts some overflow
