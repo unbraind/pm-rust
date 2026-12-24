@@ -82,12 +82,15 @@ date in the event's zone, so the date can change around DST transitions even
 though the occurrence UTC time stays fixed. All-day rows use the first ten
 characters of the occurrence. An unrecognized timezone label is retained and
 its date falls back to UTC. Native reads use Jiff's bundled IANA data and
-the zone abbreviations and retired names that Intl accepts. System V names fall
-back to UTC. Node builds with different timezone database versions can disagree
+the zone abbreviations and retired names that Intl accepts. The
+System V names with daylight saving time (such as `SystemV/EST5EDT`) fall back to UTC. Node builds with different timezone database versions can disagree
 on local dates when a region changes its rules.
 
-Hand-edited items with unrecognized recurrence frequencies or invalid event
-dates are omitted with an item-read warning. The oracle accepts some overflow
+Hand-edited items with unrecognized recurrence frequencies, reminders without
+text, or invalid event, reminder or deadline dates are omitted with an item-read
+warning. ISO and RFC 2822 dates are read; other spellings that only JavaScript
+accepts (`Dec 27, 2026`) also omit the item. A clock without an offset
+uses the host's time zone. The oracle accepts some overflow
 dates, such as a stored February 29 in a non-leap year, as a March 1 instant.
 
 Default extension diagnostics cover static manifests with `name`, `version`,

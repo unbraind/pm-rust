@@ -31,12 +31,12 @@ pub(crate) fn decode(
     if matches!(
         projection,
         Projection::Context | Projection::ContextSections
-    ) && let Some(events) = document.metadata.extra.get_mut("events")
-        && crate::orientation_context::normalize_context_events(events).is_none()
+    ) && crate::orientation_context::normalize_context_schedule(&mut document.metadata.extra)
+        .is_none()
     {
         return Err(PmRustError::InvalidItemDocument {
             path: path.to_owned(),
-            reason: "invalid scheduled event".to_owned(),
+            reason: "invalid deadline, reminder or event".to_owned(),
         });
     }
     Ok(document)

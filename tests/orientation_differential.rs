@@ -2807,6 +2807,9 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
         {"title":"Positive fixed half hour","start_at":"2026-08-23T20:00:00.000Z","timezone":"+0530"},
         {"title":"Published legacy alias","start_at":"2026-08-24T00:15:00.000Z","timezone":"cst"},
         {"title":"Unicode minus offset","start_at":"2026-08-23T02:00:00.000Z","timezone":"−03:30"},
+        {"title":"Fixed System V zone","start_at":"2026-08-23T02:00:00.000Z","timezone":"SystemV/EST5"},
+        {"title":"Mail date","start_at":"Sun, 23 Aug 2026 23:30:00 -0200"},
+        {"title":"Local clock","start_at":"2026-08-26T00:30:00"},
         {"title":"Unknown zone","start_at":"2026-08-24T00:15:00.000Z","timezone":" Mars/Olympus ","recurrence":{"freq":"daily","count":1}},
         {"title":"Far past daily","start_at":"2023-11-26T10:00:00.000Z","recurrence":{"freq":"daily"}},
         {"title":"Last day","start_at":"2027-08-22T09:59:59.999Z","recurrence":{"freq":"daily"}},
@@ -2819,6 +2822,8 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
         {"title":"Date only","start_at":"2026-08-27","recurrence":{"freq":"daily","count":2}},
         {"title":"Rolled date","start_at":"2027-02-29T01:00:00Z","recurrence":{"freq":"daily","count":2}}
     ]);
+    scheduled["deadline"] = json!("Tue, 25 Aug 2026 23:30:00 -0200");
+    scheduled["reminders"] = json!([{"at":"2026-08-25","text":" Padded "}]);
     let mut closed = item("sample-closed", "Task", "closed", 0);
     closed["events"] = json!([{"title":"Closed event fills first slot","start_at":CLOCK,"timezone":"Pacific/Auckland","recurrence":{"freq":"monthly","count":1}}]);
     let mut items = vec![focus, scheduled, closed];
@@ -2836,6 +2841,11 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
             "until",
             json!({"start_at":CLOCK,"recurrence":{"freq":"weekly","until":"not-a-date"}}),
         ),
+        (
+            "until-tie",
+            json!({"start_at":"2026-08-23T00:15:00.000+05:30","recurrence":{"freq":"daily","until":"2026-08-22T18:45:00.000Z"}}),
+        ),
+        ("separator", json!({"start_at":"2026-08-23X10:00:00Z"})),
         (
             "exdate",
             json!({"start_at":CLOCK,"recurrence":{"freq":"monthly","exdates":["not-a-date"]}}),
@@ -2855,6 +2865,23 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
     ] {
         let mut edited = item(&format!("sample-invalid-{name}"), "Task", "open", 1);
         edited["events"] = json!([invalid, {"start_at":CLOCK,"title":"Omitted with invalid item"}]);
+        items.push(edited);
+    }
+    for (name, field, invalid) in [
+        ("deadline", "deadline", json!("not-a-date")),
+        (
+            "reminder",
+            "reminders",
+            json!([{"at":"not-a-date","text":"x"}]),
+        ),
+        (
+            "blank-reminder",
+            "reminders",
+            json!([{"at":CLOCK,"text":" "}]),
+        ),
+    ] {
+        let mut edited = item(&format!("sample-invalid-{name}"), "Task", "open", 1);
+        edited[field] = invalid;
         items.push(edited);
     }
     fixture(root.path(), &items)?;
@@ -2894,7 +2921,7 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
                     .as_array()
                     .ok_or("missing agenda rows")?;
                 assert_eq!(output["summary"]["total_items"], 3);
-                assert_eq!(output["warnings"].as_array().map(Vec::len), Some(8));
+                assert_eq!(output["warnings"].as_array().map(Vec::len), Some(13));
                 if limit == "1" {
                     assert!(rows.is_empty());
                 } else {

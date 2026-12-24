@@ -1610,6 +1610,33 @@ fn recurring_calendar_closed_slot() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Omits items whose deadline or reminders the published reader rejects.
+#[test]
+fn schedule_validation() -> Result<(), Box<dyn std::error::Error>> {
+    for (schedule, valid) in [
+        (json!({}), true),
+        (json!({"deadline":"Sun, 23 Aug 2026 10:00:00 GMT"}), true),
+        (json!({"deadline":null}), false),
+        (json!({"deadline":"2026-08-23X10:00:00Z"}), false),
+        (json!({"reminders":null}), false),
+        (json!({"reminders":[{"at":"invalid","text":"x"}]}), false),
+        (json!({"reminders":[{"at":NOW,"text":" "}]}), false),
+        (json!({"events":[{"start_at":"invalid"}]}), false),
+    ] {
+        let mut schedule = schedule.as_object().cloned().ok_or("schedule object")?;
+        assert_eq!(
+            normalize_context_schedule(&mut schedule).is_some(),
+            valid,
+            "{schedule:?}"
+        );
+    }
+    let mut padded = json!({"reminders":[{"at":NOW,"text":" Call "}]});
+    normalize_context_schedule(padded.as_object_mut().ok_or("schedule object")?);
+    assert_eq!(padded["reminders"][0]["text"], "Call");
+    assert_eq!(utc_day("Sun, 23 Aug 2026 23:30:00 -0200"), "2026-08-24");
+    Ok(())
+}
+
 /// Keeps timezone projection, elapsed duration and hand-edited event validation independent.
 #[test]
 fn recurring_calendar_labels_and_validation() -> Result<(), Box<dyn std::error::Error>> {
@@ -1624,6 +1651,7 @@ fn recurring_calendar_labels_and_validation() -> Result<(), Box<dyn std::error::
         ("+05", "2026-08-22T19:00:00.000Z", "2026-08-23"),
         ("-03:3", "2026-08-23T02:00:00.000Z", "2026-08-23"),
         ("cst", "2026-08-24T00:15:00.000Z", "2026-08-23"),
+        ("SystemV/EST5", "2026-08-23T02:00:00.000Z", "2026-08-22"),
         ("−03:30", "2026-08-23T02:00:00.000Z", "2026-08-22"),
         ("Mars/Olympus", "2026-08-22T18:45:00.000Z", "2026-08-22"),
     ] {
@@ -1687,6 +1715,8 @@ fn recurring_calendar_labels_and_validation() -> Result<(), Box<dyn std::error::
         json!({"start_at":NOW,"recurrence":{"freq":"unknown"}}),
         json!({"start_at":NOW,"recurrence":{"freq":"daily","count":0}}),
         json!({"start_at":NOW,"recurrence":{"freq":"daily","until":"2026-08-22"}}),
+        json!({"start_at":"2026-08-23T00:15:00.000+05:30","recurrence":{"freq":"daily","until":"2026-08-22T18:45:00.000Z"}}),
+        json!({"start_at":"2026-08-23X10:00:00Z"}),
         json!({"start_at":NOW,"recurrence":{"freq":"daily","by_weekday":["bad"]}}),
         json!({"start_at":NOW,"recurrence":{"freq":"monthly","by_month_day":[32]}}),
         json!({"start_at":NOW,"recurrence":{"freq":"monthly","exdates":["invalid"]}}),

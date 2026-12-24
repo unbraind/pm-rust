@@ -626,9 +626,9 @@ fn container(id: &str, corpus: &[Value], lifecycle: &Lifecycle) -> bool {
 }
 /// Produces the UTC calendar day of a valid timestamp.
 fn utc_day(value: &str) -> String {
-    time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).map_or_else(
-        |_| value.get(..10).unwrap_or_default().to_owned(),
-        |date| date.to_offset(time::UtcOffset::UTC).date().to_string(),
+    calendar_instant(value).map_or_else(
+        || value.get(..10).unwrap_or_default().to_owned(),
+        |date| date.date().to_string(),
     )
 }
 /// Formats an absolute instant using the oracle's millisecond UTC spelling.
@@ -647,12 +647,15 @@ fn calendar_timestamp(date: time::OffsetDateTime) -> String {
 }
 /// Parses the stored calendar timestamp at JavaScript's millisecond precision.
 fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
-    use crate::mutation::claim_activity::{epoch_millis, parse_stored_timestamp_in_zone};
+    use crate::mutation::claim_activity::{
+        epoch_millis, parse_mail_date, parse_stored_timestamp_in_zone,
+    };
     let millis = time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
         .ok()
-        .filter(|_| raw.get(17..19) != Some("60"))
+        .filter(|_| raw.as_bytes().get(10) == Some(&b'T') && raw.get(17..19) != Some("60"))
         .map(epoch_millis)
-        .or_else(|| parse_stored_timestamp_in_zone(raw, || jiff::tz::TimeZone::UTC))?;
+        .or_else(|| parse_stored_timestamp_in_zone(raw, jiff::tz::TimeZone::system))
+        .or_else(|| parse_mail_date(raw))?;
     time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).ok()
 }
 /// Zone abbreviations and retired names that Intl accepts and IANA lacks.
@@ -699,17 +702,35 @@ fn weekday_index(token: &str) -> Option<u8> {
         .position(|day| *day == token)
         .and_then(|index| u8::try_from(index).ok())
 }
+/// Validates and normalizes every scheduled field before the item enters context.
+pub(crate) fn normalize_context_schedule(item: &mut serde_json::Map<String, Value>) -> Option<()> {
+    if let Some(deadline) = item.get("deadline") {
+        calendar_instant(deadline.as_str()?)?;
+    }
+    if let Some(reminders) = item.get_mut("reminders") {
+        for reminder in reminders.as_array_mut()? {
+            calendar_instant(text(reminder, "at"))?;
+            let message = text(reminder, "text").trim();
+            if message.is_empty() {
+                return None;
+            }
+            reminder["text"] = json!(message);
+        }
+    }
+    item.get_mut("events")
+        .map_or(Some(()), normalize_context_events)
+}
 /// Validates and normalizes hand-edited events before the item enters context.
-pub(crate) fn normalize_context_events(events: &mut Value) -> Option<()> {
+fn normalize_context_events(events: &mut Value) -> Option<()> {
     let events = events.as_array_mut()?;
     for event in &mut *events {
-        let start_raw = text(event, "start_at");
-        let start = calendar_instant(start_raw)?;
+        let start_raw = text(event, "start_at").to_owned();
+        let start = calendar_instant(&start_raw)?;
         if let Some(end) = event.get("end_at") {
             let end = end.as_str()?;
             if !calendar_instant(end)?
                 .cmp(&start)
-                .then_with(|| crate::collation::compare(end, start_raw))
+                .then_with(|| crate::collation::compare(end, &start_raw))
                 .is_gt()
             {
                 return None;
@@ -747,7 +768,7 @@ pub(crate) fn normalize_context_events(events: &mut Value) -> Option<()> {
             }
             if let Some(until) = rule.get_mut("until") {
                 let trimmed = until.as_str()?.trim();
-                if calendar_instant(trimmed)? < start {
+                if calendar_instant(trimmed)? < start || date_compare(trimmed, &start_raw).is_lt() {
                     return None;
                 }
                 *until = json!(trimmed);
@@ -1501,6 +1522,8 @@ impl Workspace {
                 Err(error) => return Err(error),
             }
         }
+        // The published reader reports unreadable items in localized path order.
+        item_warnings.sort_by(|a, b| crate::collation::compare(a, b));
         #[cfg(test)]
         crate::lifecycle_admission::before_path_read(self.pm_root());
         let lifecycle = if settings_fallback {
