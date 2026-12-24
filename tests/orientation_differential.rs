@@ -2777,7 +2777,9 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
     let scratch = tempfile::tempdir()?;
     let driver = orientation_driver(scratch.path(), &published)?;
     let root = tempfile::tempdir()?;
-    let pm = root.path().join(".agents/pm");
+    // An explicit symlinked root hashes differently; pm-rust-symlinked-root-cursors tracks that.
+    let project = root.path().canonicalize()?;
+    let pm = project.join(".agents/pm");
     let path = pm.to_str().ok_or("scratch tracker path must be UTF-8")?;
     assert!(
         oracle(
