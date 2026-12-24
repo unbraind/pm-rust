@@ -69,15 +69,24 @@ fn workspace() -> Result<(tempfile::TempDir, Workspace), Box<dyn std::error::Err
 #[test]
 fn history_refuses_the_journal_and_invalid_limits() -> Result<(), Box<dyn std::error::Error>> {
     let (_root, workspace) = workspace()?;
-    let invalid = super::HistoryOptions {
-        limit: Some("-1".to_owned()),
-        ..Default::default()
-    };
-    assert!(workspace.history("sample-one", &invalid).is_err());
+    for (order, limit) in [(None, Some("-1")), (Some("sideways"), None)] {
+        let invalid = super::HistoryOptions {
+            order: order.map(str::to_owned),
+            limit: limit.map(str::to_owned),
+            ..Default::default()
+        };
+        assert!(workspace.history("sample-one", &invalid).is_err());
+    }
     // Without a prefix, only the normalized form of `#_workspace` names the journal.
-    for (id, settings) in [
-        ("_workspace", json!({"id_prefix":"sample-"})),
-        ("#_workspace", json!({})),
+    for (id, settings, refusal) in [
+        (
+            "_workspace",
+            json!({"id_prefix":"sample-"}),
+            "workspace journal",
+        ),
+        ("#_workspace", json!({}), "workspace journal"),
+        ("absent", json!({}), "Item absent not found"),
+        (" ", json!({}), "not found"),
     ] {
         let Err(error) = workspace.history_from_settings(
             id,
@@ -88,7 +97,7 @@ fn history_refuses_the_journal_and_invalid_limits() -> Result<(), Box<dyn std::e
         ) else {
             return Err(format!("{id} must be refused").into());
         };
-        assert!(error.to_string().contains("workspace journal"), "{error}");
+        assert!(error.to_string().contains(refusal), "{error}");
     }
     Ok(())
 }
