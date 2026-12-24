@@ -32,6 +32,7 @@
 
 ### Bug Fixes
 
+- Cover native recovery refusals on Windows ([pm-rust-windows-recovery-coverage](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-windows-recovery-coverage.toon)) _type:Issue; status:closed; P1_
 - Windows release gate fails Clippy pedantic on Windows-only code ([pm-rust-m1fg](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-m1fg.toon)) _type:Issue; status:closed; P1_
 - Fix the unused import that breaks Windows and macOS release checks ([pm-rust-cross-platform-clippy](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-cross-platform-clippy.toon)) _type:Issue; status:closed; P1_
 - The SDK's stale-lock cleanup step does not name the tracker ([pm-rust-github-209f88df620c-303](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-303.toon)) _type:Issue; status:closed; P2_
