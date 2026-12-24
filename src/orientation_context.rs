@@ -658,6 +658,15 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
     use crate::mutation::claim_activity::{
         epoch_millis, parse_mail_date, parse_stored_timestamp_in_zone,
     };
+    let trimmed = trim_control(raw);
+    if trimmed != raw {
+        // JavaScript rejects a padded ISO time, but reads a padded date as local midnight.
+        return match trimmed.as_bytes().get(10) {
+            None => calendar_instant(&format!("{trimmed}T00:00:00")),
+            Some(b'T') => None,
+            Some(_) => calendar_instant(trimmed),
+        };
+    }
     let millis = time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
         .ok()
         .filter(|_| raw.as_bytes().get(10) == Some(&b'T') && raw.get(17..19) != Some("60"))
@@ -718,7 +727,7 @@ pub(crate) fn normalize_context_schedule(item: &mut serde_json::Map<String, Valu
     if let Some(reminders) = item.get_mut("reminders") {
         for reminder in reminders.as_array_mut()? {
             calendar_instant(text(reminder, "at"))?;
-            let message = text(reminder, "text").trim();
+            let message = trim_control(text(reminder, "text"));
             if message.is_empty() {
                 return None;
             }
@@ -735,7 +744,7 @@ fn normalize_context_rule(
     start_raw: &str,
 ) -> Option<()> {
     let rule = rule.as_object_mut()?;
-    let freq = rule.get("freq")?.as_str()?.trim().to_ascii_lowercase();
+    let freq = trim_control(rule.get("freq")?.as_str()?).to_lowercase();
     if !matches!(freq.as_str(), "daily" | "weekly" | "monthly" | "yearly") {
         return None;
     }
@@ -751,8 +760,10 @@ fn normalize_context_rule(
         rule.shift_remove("interval");
     }
     if let Some(until) = rule.get_mut("until") {
-        let trimmed = until.as_str()?.trim();
-        if calendar_instant(trimmed)? < start || date_compare(trimmed, start_raw).is_lt() {
+        // The published reader checks a date as written and trims it afterwards.
+        let raw = until.as_str()?;
+        let trimmed = trim_control(raw);
+        if calendar_instant(raw)? < start || date_compare(trimmed, start_raw).is_lt() {
             return None;
         }
         *until = json!(trimmed);
@@ -765,15 +776,15 @@ fn normalize_context_rule(
         for value in values.as_array()? {
             let value = match key {
                 "by_weekday" => {
-                    let token = value.as_str()?.trim().to_ascii_lowercase();
+                    let token = trim_control(value.as_str()?).to_lowercase();
                     weekday_index(&token)?;
                     json!(token)
                 }
                 "by_month_day" => json!(value.as_u64().filter(|n| (1..=31).contains(n))?),
                 _ => {
-                    let at = value.as_str()?.trim();
+                    let at = value.as_str()?;
                     calendar_instant(at)?;
-                    json!(at)
+                    json!(trim_control(at))
                 }
             };
             if !unique.contains(&value) {
@@ -806,7 +817,7 @@ fn normalize_context_events(events: &mut Value) -> Option<()> {
         }
         for key in ["title", "description", "location", "timezone"] {
             if let Some(value) = event.get_mut(key) {
-                let trimmed = value.as_str()?.trim();
+                let trimmed = trim_control(value.as_str()?);
                 if trimmed.is_empty() {
                     return None;
                 }
