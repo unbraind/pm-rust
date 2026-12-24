@@ -172,15 +172,16 @@ impl Workspace {
     /// Returns the same discovery errors as [Self::discover].
     #[doc(hidden)]
     pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
-        let mut workspace = Self::discover(start)?;
-        workspace.query_root_override = Some(
-            query_root_path(
-                &workspace.query_pm_root,
-                &workspace.pm_root,
-                explicit || cfg!(windows),
-            )
-            .to_owned(),
-        );
+        let start = if explicit {
+            start.to_path_buf()
+        } else {
+            follow_links(start).map_err(|source| PmRustError::Io {
+                path: start.to_path_buf(),
+                source,
+            })?
+        };
+        let mut workspace = Self::discover(&start)?;
+        workspace.query_root_override = Some(workspace.query_pm_root.clone());
         Ok(workspace)
     }
 
@@ -659,6 +660,33 @@ fn read_item_text(path: &Path) -> Result<String, PmRustError> {
 /// Strictly decodes the complete authoritative file selected by its listing entry.
 fn read_item(path: &Path) -> Result<ItemDocument, PmRustError> {
     decode_item(path, &read_item_text(path)?)
+}
+
+/// Resolves every link as Node's `realpathSync` does. All other components keep
+/// their spelling, so a Windows short name stays short, unlike in `canonicalize`.
+fn follow_links(start: &Path) -> io::Result<PathBuf> {
+    // Canonicalizing first refuses missing paths and link cycles.
+    let absolute =
+        std::path::absolute(start).and_then(|path| fs::canonicalize(&path).map(|_| path))?;
+    let reversed = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|part| PathBuf::from(part.as_os_str())).collect()
+    };
+    let mut pending = reversed(&absolute);
+    let mut resolved = PathBuf::new();
+    while let Some(part) = pending.pop() {
+        if part == Path::new("..") {
+            resolved.pop();
+            continue;
+        }
+        let next = resolved.join(part);
+        if let Ok(target) = fs::read_link(&next) {
+            pending.extend(reversed(&target));
+        } else {
+            resolved = next;
+        }
+    }
+    Ok(resolved)
 }
 
 /// Matches Node's working-directory spelling without expanding Windows aliases.

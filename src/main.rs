@@ -2469,12 +2469,12 @@ fn orientation_error_json(
             .split_whitespace()
             .next()
             .filter(|name| matches!(*name, "--limit" | "--order"))
-        && let Some(value) = Invocation::parse(&args)
+    {
+        let value = Invocation::parse(&args)
             .options
             .iter()
             .find(|option| option.name == &control[2..])
-            .and_then(|option| option.value)
-    {
+            .and_then(|option| option.value);
         result["refusal"] =
             serde_json::json!({"surface":control,"rejected_value":value,"exit_code":exit_code});
     }

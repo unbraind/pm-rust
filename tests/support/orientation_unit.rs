@@ -65,6 +65,33 @@ fn workspace() -> Result<(tempfile::TempDir, Workspace), Box<dyn std::error::Err
     let workspace = Workspace::discover(root.path())?;
     Ok((root, workspace))
 }
+/// The library refuses the workspace journal and invalid limits like the command does.
+#[test]
+fn history_refuses_the_journal_and_invalid_limits() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace) = workspace()?;
+    let invalid = super::HistoryOptions {
+        limit: Some("-1".to_owned()),
+        ..Default::default()
+    };
+    assert!(workspace.history("sample-one", &invalid).is_err());
+    // Without a prefix, only the normalized form of `#_workspace` names the journal.
+    for (id, settings) in [
+        ("_workspace", json!({"id_prefix":"sample-"})),
+        ("#_workspace", json!({})),
+    ] {
+        let Err(error) = workspace.history_from_settings(
+            id,
+            &super::HistoryOptions::default(),
+            &settings,
+            (false, None),
+            crate::read_output::OrientationEncoding::default(),
+        ) else {
+            return Err(format!("{id} must be refused").into());
+        };
+        assert!(error.to_string().contains("workspace journal"), "{error}");
+    }
+    Ok(())
+}
 /// Context preserves the path and source when an opened history stream fails.
 #[test]
 fn context_history_reports_open_handle_faults() -> Result<(), Box<dyn std::error::Error>> {

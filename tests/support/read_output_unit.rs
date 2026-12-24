@@ -855,6 +855,53 @@ fn orientation_explicit_toon_receipt_describes_encoding() -> Result<(), Box<dyn 
     Ok(())
 }
 
+/// Every requested control appears with its dimension and its canonical or alias spelling.
+#[test]
+fn receipts_name_each_requested_control() {
+    for (command, control, dimension, canonical) in [
+        ("list", "--full", "include", false),
+        ("list", "--brief", "include", false),
+        ("context", "--section", "include", false),
+        ("history", "--compact", "include", false),
+        ("history", "--limit", "amount", false),
+        ("history", "--no-truncate", "amount", false),
+        ("history", "--output-limit", "amount", true),
+        ("history", "--output-budget", "cost", true),
+        ("context", "--token-budget", "cost", false),
+        ("history", "--format", "encoding", false),
+        ("history", "--output-format", "encoding", true),
+    ] {
+        let value = |name: &str| (control == name).then(|| "900".to_owned());
+        let encoding = super::OrientationEncoding {
+            format: control == "--format",
+            output_format: control == "--output-format",
+        };
+        for (default_budget, toon) in [(false, false), (true, false), (true, true)] {
+            let options = ListOptions {
+                full: control == "--full",
+                brief: ["--brief", "--section", "--compact"].contains(&control),
+                no_truncate: control == "--no-truncate",
+                limit: value("--limit"),
+                output_limit: value("--output-limit"),
+                output_budget: value("--output-budget"),
+                token_budget: value("--token-budget"),
+                toon,
+                ..Default::default()
+            };
+            let receipt = super::receipt_for_encoding(&options, default_budget, command, encoding);
+            let (used, aliases) = if canonical {
+                (json!([control]), json!([]))
+            } else {
+                (json!(null), json!([control]))
+            };
+            assert_eq!(receipt["requested_dimensions"], json!([dimension]));
+            assert_eq!(receipt["canonical_options_used"], used, "{receipt}");
+            assert_eq!(receipt["legacy_aliases_used"], aliases, "{receipt}");
+            assert_eq!(receipt["budget_source"].is_string(), default_budget);
+        }
+    }
+}
+
 /// Final self-referential receipts never advertise a ceiling smaller than the retained packet.
 #[test]
 fn stabilized_orientation_receipts_respect_final_ceilings() -> Result<(), Box<dyn std::error::Error>>
