@@ -75,7 +75,9 @@ pub struct ListResult {
 pub struct Workspace {
     pm_root: PathBuf,
     query_pm_root: PathBuf,
-    session_query_identity: Option<PathBuf>,
+    query_root_override: Option<PathBuf>,
+    /// Reads use private snapshot storage instead of the published path.
+    snapshot: bool,
 }
 
 /// Two workspaces are equal when they name the same canonical tracker.
@@ -135,19 +137,12 @@ impl Workspace {
                     .and_then(Path::file_name)
                     .is_some_and(|name| name == ".agents")
             {
-                return Ok(Self {
-                    pm_root: current,
-                    query_pm_root: query_current,
-                    session_query_identity: None,
-                });
+                return Ok(Self::discovered(current, query_current));
             }
             let candidate = current.join(".agents/pm");
             if !candidate.is_symlink() && candidate.join("settings.json").is_file() {
-                return Ok(Self {
-                    pm_root: candidate,
-                    query_pm_root: query_current.join(".agents").join("pm"),
-                    session_query_identity: None,
-                });
+                let lexical = query_current.join(".agents").join("pm");
+                return Ok(Self::discovered(candidate, lexical));
             }
             if !current.pop() {
                 return Err(PmRustError::TrackerNotFound {
@@ -158,19 +153,53 @@ impl Workspace {
         }
     }
 
+    /// Keeps the lexical spelling only while it names the discovered tracker. A
+    /// link that changes the directory depth ends the lexical walk elsewhere.
+    fn discovered(pm_root: PathBuf, lexical: PathBuf) -> Self {
+        let same = |path: &Path| fs::canonicalize(path).ok();
+        let named = same(&lexical).is_some_and(|path| Some(path) == same(&pm_root));
+        Self {
+            query_pm_root: if named { lexical } else { pm_root.clone() },
+            pm_root,
+            query_root_override: None,
+            snapshot: false,
+        }
+    }
+
+    /// Discovers the tracker with the published cursor identity for this invocation.
+    ///
+    /// # Errors
+    /// Returns the same discovery errors as [Self::discover].
+    #[doc(hidden)]
+    pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
+        let start = if explicit {
+            start.to_path_buf()
+        } else {
+            follow_links(start).map_err(|source| PmRustError::Io {
+                path: start.to_path_buf(),
+                source,
+            })?
+        };
+        let mut workspace = Self::discover(&start)?;
+        workspace.query_root_override = Some(workspace.query_pm_root.clone());
+        Ok(workspace)
+    }
+
     /// Rebinds private snapshot storage while retaining published cursor identity.
     pub(crate) fn with_read_snapshot(&self, pm_root: PathBuf) -> Self {
         Self {
             pm_root,
             query_pm_root: self.query_pm_root.clone(),
-            session_query_identity: Some(self.query_pm_root().to_path_buf()),
+            query_root_override: Some(self.query_pm_root().to_path_buf()),
+            snapshot: true,
         }
     }
 
     /// Simulates snapshot recovery from a native source name independent of the test filesystem.
     #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn with_test_query_root(mut self, query_root: PathBuf) -> Self {
-        self.session_query_identity = Some(query_root);
+        self.query_root_override = Some(query_root);
+        self.snapshot = true;
         self
     }
 
@@ -182,17 +211,18 @@ impl Workspace {
 
     /// Returns the platform's working-directory spelling for published query hashes.
     pub(crate) fn query_pm_root(&self) -> &Path {
-        self.session_query_identity
+        self.query_root_override
             .as_deref()
             .unwrap_or_else(|| query_root_path(&self.query_pm_root, &self.pm_root, cfg!(windows)))
     }
 
-    /// Selects snapshot storage or the ordinary published read-path spelling.
+    /// Selects snapshot storage or the ordinary published read path. The cursor
+    /// spelling never changes where files are read.
     pub(crate) fn read_pm_root(&self) -> &Path {
-        if self.session_query_identity.is_some() {
+        if self.snapshot {
             &self.pm_root
         } else {
-            self.query_pm_root()
+            query_root_path(&self.query_pm_root, &self.pm_root, cfg!(windows))
         }
     }
 
@@ -632,9 +662,40 @@ fn read_item(path: &Path) -> Result<ItemDocument, PmRustError> {
     decode_item(path, &read_item_text(path)?)
 }
 
+/// Resolves every link as Node's `realpathSync` does. All other components keep
+/// their spelling, so a Windows short name stays short, unlike in `canonicalize`.
+fn follow_links(start: &Path) -> io::Result<PathBuf> {
+    // Canonicalizing first refuses missing paths and link cycles.
+    let absolute =
+        std::path::absolute(start).and_then(|path| fs::canonicalize(&path).map(|_| path))?;
+    let reversed = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|part| PathBuf::from(part.as_os_str())).collect()
+    };
+    let mut pending = reversed(&absolute);
+    let mut resolved = PathBuf::new();
+    while let Some(part) = pending.pop() {
+        if part == Path::new("..") {
+            resolved.pop();
+            continue;
+        }
+        let next = resolved.join(part);
+        // A bare `C:` names the current folder of that drive, which can itself be
+        // a link. Only a named component is followed, or the walk never ends.
+        if next.file_name().is_some()
+            && let Ok(target) = fs::read_link(&next)
+        {
+            pending.extend(reversed(&target));
+        } else {
+            resolved = next;
+        }
+    }
+    Ok(resolved)
+}
+
 /// Matches Node's working-directory spelling without expanding Windows aliases.
-fn query_root_path<'a>(resolved: &'a Path, canonical: &'a Path, windows: bool) -> &'a Path {
-    if windows { resolved } else { canonical }
+fn query_root_path<'a>(resolved: &'a Path, canonical: &'a Path, lexical: bool) -> &'a Path {
+    if lexical { resolved } else { canonical }
 }
 
 /// Reads every entry in a directory while retaining the path in typed errors.

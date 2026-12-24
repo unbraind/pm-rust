@@ -1,0 +1,57 @@
+id: pm-rust-native-history-output
+title: Match pinned history read output in Rust
+description: "Certify native history projections, filters, diffs and verification against the pinned CLI in read-only non-Git trackers."
+type: Task
+pm_format_version: 4
+status: closed
+priority: 3
+tags[3]: history,native,parity
+created_at: "2026-12-24T15:56:53.780Z"
+updated_at: "2026-12-24T18:39:35.414Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T18:39:33.853Z"
+completed_at: "2026-12-24T18:39:33.853Z"
+author: codex-sol
+estimated_minutes: 240
+acceptance_criteria: "Compare stdout, stderr and exit status in seeded JSON and TOON cases including malformed options, missing and retained streams, redacted records and broken integrity; explicitly refuse uncertified combinations; run targeted coverage and release checks."
+parent: pm-rust-context-history-output
+resolution: "Added native history output with every projection, filter, limit, order, field diff and integrity check of the published CLI, in JSON and TOON."
+expected_result: The acceptance criteria of this item are met.
+actual_result: 141 explicit and seeded in-repo comparisons match the pinned CLI byte for byte. 206 of 208 random option combinations on copies of two real trackers match as well; the other two are the documented workspace journal refusal.
+comments[8]{created_at,author,text}:
+  "2026-12-24T15:57:40.470Z",codex-sol,"Inventoried pinned history help and contracts in docs/native-history-output.md. The differential exercises projection, filters, diff and verification combinations before implementation. Missing streams remain absent in native reads."
+  "2026-12-24T16:16:24.457Z",codex-sol,"The first valid corpus matched 96 of 100 cases, including real redaction and a broken chain. Four byte differences were in option and missing-stream diagnostics. The same six cursor cases passed on Linux. Targeted coverage and the final receipts are pending."
+  "2026-12-24T17:05:24.883Z",codex-sol,"The linked primary LLVM run passed all eight targeted tests. Seed 0x7d9020261220aae1 generated 64 combinations alongside 41 boundary cases. Stdout, stderr and status matched. The removal proof detected the filter, replay-prefix and explicit-path regressions independently, and both restored controls passed. Shared-path coverage is being measured separately."
+  "2026-12-24T17:18:39.614Z",codex-sol,"Targeted Linux LLVM runs covered 1184 of 1184 changed regions and 150 of 150 changed branches using the best compiled copies. The primary test run executed eight tests, and supplemental runs verified the retained library, shared output, and diagnostic boundaries. Windows GNU and macOS orientation targets passed compile checks. The option table and remaining typed refusals are documented in docs/native-history-output.md."
+  "2026-12-24T17:42:06.404Z",codex-sol,"Round 2 extends the oracle differential to bounded history packets, command-local error encodings, and strict verification dependencies. Real tracker evidence stays outside the repository."
+  "2026-12-24T17:51:33.772Z",codex-sol,"Round 2 verified the published reducer with synthetic histories and recovered byte parity on the three reported success packets. History budgeting protects diff row contents and still admits the diff collection as a candidate. The shared error encoder now follows explicit format precedence, and dependency diagnostics report the missing literal flags. Checking infeasible packets and the seeded comparisons next."
+  "2026-12-24T18:23:35.154Z",codex-sol,"Round 2 targeted LLVM runs passed 18 tests and covered all 157 changed source regions and 34 changed branches in the best compiled copies. The differential covers 36 bounded delivery cases and 67 usage and dependency cases. The linked targeted unit command passed through pm test. Formatting, Clippy, rustdoc, both changelog recipes, and whitespace checks passed. The six reported real-tracker cases pass against the pinned oracle in scratch copies."
+  "2026-12-24T18:32:21.673Z",codex-sol,"Real-tracker Round 2 comparison on scratch copies used the supplied hist.mjs with the pinned CLI. Seed 24022026 matched 199 of 200 and seed 12209713 matched 199 of 200, with one certified workspace-journal refusal each. Seed 24122027 matched all 200. No DIFF cases. Each capped initial run continued from the verified next generator state, exercising the exact remaining cases with the unchanged harness. The six reported failures and three isolated amount-receipt regressions pass on the corrected code."
+files[13]{path,scope}:
+  src/cli.rs,project
+  src/history_output.rs,project
+  src/invocation.rs,project
+  src/lib.rs,project
+  src/list.rs,project
+  src/main.rs,project
+  src/orientation_context.rs,project
+  src/orientation.rs,project
+  src/read_output.rs,project
+  tests/orientation_differential.rs,project
+  tests/support/history_output_differential.rs,project
+  tests/support/main_unit.rs,project
+  tests/support/read_output_unit.rs,project
+tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_RUST_REQUIRE_PUBLISHED_CLI=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --test orientation_differential -- history_output history_matches_oracle bounded_history_and_refusals_match_oracle history_invalid_filename_matches_oracle symlinked_root_cursors_match_oracle context_recurrence_timezones_match_oracle --test-threads=2,project,codex-sol,"2026-12-24T16:47:08.316Z",local_mutation,feat/native-history-output
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_RUST_REQUIRE_PUBLISHED_CLI=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --lib --test orientation_differential -- history_output_library_retained_boundaries history_output_shared_boundaries history_configuration_failures record_envelopes_and_replay_hashes orientation_explicit_toon_receipt_describes_encoding history_api_verified_projection --test-threads=2,project,codex-sol,"2026-12-24T17:03:07.316Z",local_mutation,feat/native-history-output
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_RUST_REQUIRE_PUBLISHED_CLI=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --bin pm-rust --test orientation_differential -- history_recovery_tracks_present_scalar_operands history_output_library_retained_boundaries --test-threads=2,project,codex-sol,"2026-12-24T17:07:25.652Z",local_mutation,feat/native-history-output
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 PM_RUST_REQUIRE_PUBLISHED_CLI=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --lib --bin pm-rust -- packet_budget_recovery_replays_preserved_queries review154_canonical_recovery_reuses_bounded_producers assurance_discovery_withholds_unrepresentable_scope orientation_error_recovery_contract history_recovery_tracks_present_scalar_operands --test-threads=2,project,codex-sol,"2026-12-24T17:17:44.482Z",local_mutation,feat/native-history-output
+  PM_RUST_REQUIRE_PUBLISHED_CLI=1 PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --test orientation_differential -- history_output_bounded_diff_matrix_matches_oracle history_output_error_encoding_matches_oracle scoped_history_retry_matches_published_bytes context_deferred_format_refusals_keep_output_encoding --test-threads=2,project,codex-sol,"2026-12-24T18:00:16.755Z",local_mutation,feat/native-history-output
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 CARGO_BUILD_JOBS=2 cargo +1.90.0 test --locked --bin pm-rust -- explicit_error_encoding_has_the_published_precedence orientation_error_recovery_contract scoped_close_refusals_keep_argv_and_readable_evidence --test-threads=2,project,codex-sol,"2026-12-24T18:00:37.661Z",local_mutation,feat/native-history-output
+  PM_RUST_REQUIRE_PUBLISHED_CLI=1 PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --lib --bin pm-rust --test orientation_differential -- history_output_bounded_diff_matrix_matches_oracle history_output_error_encoding_matches_oracle scoped_history_retry_matches_published_bytes context_deferred_format_refusals_keep_output_encoding history_budget_keeps_exact_diff_rows explicit_error_encoding_has_the_published_precedence orientation_error_recovery_contract closure_recovery_and_refusal_boundaries round14_last_output_format_controls_refusal intent_declarations_are_immutable_during_wire_compaction orientation_budget_recovery_boundaries historical_compaction_finds_a_fitting_prefix orientation_wire_string_compaction_retains_fitting_rows growing_compaction_probes_preserve_custom_focus_classifications scoped_close_refusals_keep_argv_and_readable_evidence round5_human_and_scope_refusal_corpus page_limits_offsets_and_deleted_item_fallback --test-threads=2,project,codex-sol,"2026-12-24T18:23:18.954Z",local_mutation,feat/native-history-output
+  PM_TELEMETRY_DISABLED=1 PM_SENTRY_DISABLED=1 CARGO_BUILD_JOBS=2 cargo +nightly-2026-08-06 llvm-cov --locked --branch --no-report --bin pm-rust -- round5_partial_recovery_producer_shapes --test-threads=2,project,codex-sol,"2026-12-24T18:23:26.496Z",local_mutation,feat/native-history-output
+docs[2]{path,scope}:
+  docs/native-history-output.md,project
+  README.md,project
+close_reason: "Added native history output with every projection, filter, limit, order, field diff and integrity check of the published CLI, in JSON and TOON."
+body: ""

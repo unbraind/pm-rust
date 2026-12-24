@@ -90,7 +90,13 @@ impl<'a> Invocation<'a> {
                         | "pm-path"
                         | "path"
                         | "author"
+                        | "format"
                         | "output-format"
+                        | "output-include"
+                        | "output-limit"
+                        | "output-budget"
+                        | "output-session"
+                        | "output-cursor"
                         | "timestamp"
                         | "expect-hash"
                 );
@@ -157,6 +163,29 @@ impl<'a> Invocation<'a> {
         result
     }
 
+    /// Selects the published error encoding from explicit command-line switches.
+    #[must_use]
+    pub fn json_errors(&self, args: &[String]) -> bool {
+        let last_nonempty = |name| {
+            self.options
+                .iter()
+                .filter(|option| option.name == name)
+                .filter_map(|option| option.value)
+                .filter(|value| !value.is_empty())
+                .next_back()
+        };
+        let output_format = last_nonempty("output-format");
+        output_format != Some("toon")
+            && (output_format == Some("json")
+                || self
+                    .options
+                    .iter()
+                    .any(|option| args[option.start] == "--json")
+                || last_nonempty("format").is_some_and(|format| {
+                    crate::orientation::trim_control(format).eq_ignore_ascii_case("json")
+                }))
+    }
+
     /// Explicit tracker scope is meaningful only before the command.
     #[must_use]
     pub fn scope(&self) -> Option<&'a str> {
@@ -170,7 +199,8 @@ impl<'a> Invocation<'a> {
     #[must_use]
     pub fn is_identity_or_format(&self, index: usize) -> bool {
         self.options.iter().any(|option| {
-            option.start == index && matches!(option.name, "author" | "json" | "output-format")
+            option.start == index
+                && matches!(option.name, "author" | "json" | "format" | "output-format")
         })
     }
 }

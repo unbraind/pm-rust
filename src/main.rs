@@ -135,6 +135,10 @@ fn run_with_io(
     writer: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let discover = || Workspace::discover(&cli.workspace);
+    let discover_query = || {
+        let explicit = Invocation::parse(&raw_invocation()).scope().is_some();
+        Workspace::discover_for_query(&cli.workspace, explicit)
+    };
     match cli.command {
         Command::Capabilities {
             protocol,
@@ -305,7 +309,7 @@ fn run_with_io(
             json,
             timestamp,
         } => {
-            let workspace = discover()?;
+            let workspace = discover_query()?;
             if format.is_some() && json {
                 return Err(Box::new(pm_rust::PmRustError::CommandRefusal {
                     detail: "Cannot combine --json with --format markdown|toon".to_owned(),
@@ -335,14 +339,24 @@ fn run_with_io(
         Command::History {
             id,
             limit,
+            order,
             full,
             compact,
+            provenance,
+            provenance_summary,
+            harness,
+            agent_instance,
+            provenance_filter,
+            diff,
+            field,
             verify,
             strict_exit,
+            format,
+            output_format,
             json,
         } => {
             let workspace = discover()?;
-            if full && compact {
+            if u8::from(full) + u8::from(compact) + u8::from(provenance) > 1 {
                 return Err(Box::new(pm_rust::PmRustError::CommandRefusal {detail:"History projection options are mutually exclusive. Use --compact, --provenance, or --full.".to_owned(),exit_code:2,context:serde_json::json!({})}));
             }
             if strict_exit && !verify {
@@ -354,17 +368,28 @@ fn run_with_io(
                     context: serde_json::json!({}),
                 }));
             }
-            let result = workspace.history(
+            let (result, json) = workspace.history_for_cli(
                 &id,
-                &pm_rust::HistoryOptions {
+                pm_rust::HistoryOptions {
                     limit,
-                    verify,
+                    order,
                     full,
                     compact,
-                    toon: !json,
+                    provenance,
+                    provenance_summary,
+                    harness,
+                    agent_instance,
+                    provenance_filter,
+                    diff,
+                    field,
+                    verify,
+                    ..Default::default()
                 },
+                format.as_deref(),
+                output_format.as_deref(),
+                json,
             )?;
-            write_search_to(&mut std::io::stdout().lock(), &result, json)?;
+            write_search_to(writer, &result, json)?;
             if strict_exit && result["verification"]["ok"] == false {
                 return Err(Box::new(pm_rust::PmRustError::HistoryVerificationFailed));
             }
@@ -466,7 +491,7 @@ fn run_with_io(
             sort,
             order,
         } => {
-            let workspace = discover()?;
+            let workspace = discover_query()?;
             let filters = ItemFilter {
                 status,
                 item_type,
@@ -1110,7 +1135,10 @@ fn close_payload(
 /// Normalizes bootstrap guards, collection notes and item namespaces for Clap.
 fn native_arguments(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     if !args.iter().skip(1).any(|arg| {
-        arg == "item" || arg == "--note" || arg.as_encoded_bytes().starts_with(b"--expect-hash")
+        arg == "item"
+            || arg == "--note"
+            || arg == "history"
+            || arg.as_encoded_bytes().starts_with(b"--expect-hash")
     }) {
         return args;
     }
@@ -1120,16 +1148,18 @@ fn native_arguments(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     let invocation = Invocation::parse(&raw);
-    // Clap owns the guard on update only. Move leading shared guards after
-    // the verb for parsing, retaining the original argv for diagnostics.
-    if let Some(index) = invocation.command.filter(|&index| raw[index] == "update") {
+    // Move supported host options to the subcommand that declares them in Clap.
+    // The original invocation still drives recovery output.
+    if let Some(index) = invocation.command {
         let mut verb = index + 1;
-        for option in invocation
-            .options
-            .iter()
-            .rev()
-            .filter(|opt| opt.bootstrap && opt.name == "expect-hash" && opt.value.is_some())
-        {
+        for option in invocation.options.iter().rev().filter(|option| {
+            option.bootstrap
+                && match raw[index].as_str() {
+                    "update" => option.name == "expect-hash" && option.value.is_some(),
+                    "history" => matches!(option.name, "json" | "output-format"),
+                    _ => false,
+                }
+        }) {
             let width = option.end - option.start;
             args[option.start + 1..=verb].rotate_left(width);
             verb -= width;
@@ -1202,15 +1232,7 @@ fn validate_claim_target(
 
 /// Resolves explicit wire encoding before the legacy JSON switch for error output.
 fn json_requested(args: &[String]) -> bool {
-    let parsed = Invocation::parse(args);
-    parsed
-        .options
-        .iter()
-        .rfind(|option| option.name == "output-format")
-        .map_or_else(
-            || parsed.options.iter().any(|option| option.name == "json"),
-            |option| option.value == Some("json"),
-        )
+    Invocation::parse(args).json_errors(args)
 }
 
 /// Resolves the tracker start path from raw arguments, mirroring the native parser.
@@ -1373,11 +1395,21 @@ fn run_cli() -> ExitCode {
                     ],
                     "history" => vec![
                         "--limit",
+                        "--order",
                         "--full",
                         "--compact",
+                        "--provenance",
+                        "--provenance-summary",
+                        "--harness",
+                        "--agent-instance",
+                        "--provenance-filter",
+                        "--diff",
+                        "--field",
                         "--verify",
                         "--strict-exit",
                         "--fail-on-warn",
+                        "--format",
+                        "--output-format",
                         "--json",
                     ],
                     _ => vec![
@@ -1668,10 +1700,14 @@ fn bind_recovery_examples(payload: &mut serde_json::Value) {
         return;
     };
     // Enum recovery consumes one value per occurrence.
-    let flag = payload["refusal"]["surface"]
-        .as_str()
-        .and_then(|surface| surface.strip_prefix("--"))
-        .unwrap_or_default();
+    let flag = if payload["detail"] == "History --format must be one of json|toon" {
+        "format"
+    } else {
+        payload["refusal"]["surface"]
+            .as_str()
+            .and_then(|surface| surface.strip_prefix("--"))
+            .unwrap_or_default()
+    };
     let mut matching = invocation.options.iter().filter(|opt| opt.name == flag);
     let retry = matching
         .next()
@@ -2271,10 +2307,7 @@ fn command_error_json(
         }
         return payload;
     }
-    if args
-        .first()
-        .is_some_and(|arg| matches!(arg.as_str(), "context" | "history" | "deps"))
-    {
+    if matches!(command_word(args), Some("context" | "history" | "deps")) {
         return orientation_error_json(detail, context, args, exit_code);
     }
     if args.first().is_some_and(|arg| arg == "search") {
@@ -2307,8 +2340,11 @@ fn unhandled_error_json(detail: &str, exit_code: u8) -> serde_json::Value {
 
 /// Preserves published context aliases and the dependency namespace in recovery arguments.
 fn orientation_arguments(args: &[String]) -> Vec<String> {
+    let command = command_word(args);
+    let (context, deps) = (command == Some("context"), command == Some("deps"));
+    let index = Invocation::parse(args).command.unwrap_or_default();
     let mut args = args.to_vec();
-    if args.first().is_some_and(|arg| arg == "context") {
+    if context {
         for arg in &mut args {
             if arg == "--token_budget" || arg.starts_with("--token_budget=") {
                 *arg = arg.replacen("--token_budget", "--token-budget", 1);
@@ -2317,10 +2353,17 @@ fn orientation_arguments(args: &[String]) -> Vec<String> {
             }
         }
     }
-    if args.first().is_some_and(|arg| arg == "deps") {
-        args.insert(0, "item".to_owned());
+    if deps {
+        args.insert(index, "item".to_owned());
     }
     args
+}
+
+/// Finds the command behind any leading global switches.
+fn command_word(args: &[String]) -> Option<&str> {
+    Invocation::parse(args)
+        .command
+        .map(|index| args[index].as_str())
 }
 
 /// Matches orientation command failures to the published problem envelope.
@@ -2332,9 +2375,10 @@ fn orientation_error_json(
     exit_code: u8,
 ) -> serde_json::Value {
     let args = orientation_arguments(args);
-    let command = &args[0];
+    let command = &command_word(&args).unwrap_or_default().to_owned();
     let mut context = context.clone();
-    if detail.starts_with("--strict-exit requires --verify") {
+    let missing_verification = detail.starts_with("--strict-exit requires --verify");
+    if missing_verification {
         context["code"] = serde_json::json!("invalid_argument_value");
     }
 
@@ -2363,6 +2407,12 @@ fn orientation_error_json(
                 context[key] = value;
             }
         }
+    }
+    if detail == "History --format must be one of json|toon" {
+        context["next_steps"] = serde_json::json!([
+            "Allowed values: json|toon",
+            "Run \"pm history --help\" to confirm command-specific constraints."
+        ]);
     }
     let mut result = ownership_error_json(detail, &context, &args);
     if command != "history" {
@@ -2408,6 +2458,29 @@ fn orientation_error_json(
             .collect();
         result["refusal"] = command_refusal_detail(detail, &expanded, exit_code);
     }
+    if detail == "History --format must be one of json|toon" {
+        let domain = serde_json::json!(["json", "toon"]);
+        result["recovery"]["allowed_values"] = domain.clone();
+        result["refusal"] =
+            serde_json::json!({"surface":"history","legal_domain":domain,"exit_code":exit_code});
+    } else if command == "history"
+        && context["code"] == "invalid_argument_value"
+        && let Some((control, value)) = detail
+            .split_whitespace()
+            .next()
+            .filter(|name| matches!(*name, "--limit" | "--order"))
+            .and_then(|control| {
+                let invocation = Invocation::parse(&args);
+                let mut options = invocation.options.iter();
+                let option = options.find(|option| option.name == &control[2..]);
+                option
+                    .and_then(|option| option.value)
+                    .map(|value| (control, value))
+            })
+    {
+        result["refusal"] =
+            serde_json::json!({"surface":control,"rejected_value":value,"exit_code":exit_code});
+    }
     if let Some(domain) = context["recovery"].get("allowed_values") {
         result["recovery"]["allowed_values"] = domain.clone();
         // Published section diagnostics identify the first supplied operand,
@@ -2426,10 +2499,20 @@ fn orientation_error_json(
     if let Some(flag) = context.get("flag") {
         result["refusal"] = serde_json::json!({"surface":flag,"rejected_value":context["value"],"exit_code":exit_code});
     }
-    if detail.starts_with("--strict-exit requires --verify") {
-        result["recovery"]["missing"] = serde_json::json!(["--verify"]);
+    if missing_verification {
+        let mut missing = vec!["--verify"];
+        if !Invocation::parse(&args)
+            .options
+            .iter()
+            .any(|option| args[option.start] == "--strict-exit")
+        {
+            missing.insert(0, "--strict-exit");
+            result["refusal"] =
+                serde_json::json!({"surface":"--strict-exit","exit_code":exit_code});
+        }
         let mut retry = args.clone();
-        retry.push("--verify".to_owned());
+        retry.push(missing[0].to_owned());
+        result["recovery"]["missing"] = serde_json::json!(missing);
         set_recovery_command(&mut result["recovery"], "suggested_retry", &retry);
     }
     if !json_requested(&args)
@@ -3199,7 +3282,8 @@ fn command_refusal_detail(detail: &str, args: &[String], exit_code: u8) -> serde
         }
         return serde_json::json!({"surface":surface,"exit_code":exit_code});
     }
-    serde_json::json!({"surface":args[0],"exit_code":exit_code})
+    let surface = parsed.command.map_or(&args[0], |index| &args[index]);
+    serde_json::json!({"surface":surface,"exit_code":exit_code})
 }
 
 /// Extracts closure refusal flags from prose and recovery evidence in oracle order.
@@ -3456,20 +3540,20 @@ fn write_readable_refusal_to(
                 .join(", ")
         ));
     }
-    if close_evidence || terminal_close {
-        if let Some(missing) = payload["recovery"]["missing"].as_array() {
-            parts.push(format!(
-                "  missing: {}",
-                missing
-                    .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        if let Some(command) = payload["recovery"]["next_best_command"].as_str() {
-            parts.push(format!("  next_best_command: {command}"));
-        }
+    if let Some(missing) = payload["recovery"]["missing"].as_array() {
+        parts.push(format!(
+            "  missing: {}",
+            missing
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if (close_evidence || terminal_close)
+        && let Some(command) = payload["recovery"]["next_best_command"].as_str()
+    {
+        parts.push(format!("  next_best_command: {command}"));
     }
 
     append_recovery_domains(&mut parts, &payload["recovery"]);

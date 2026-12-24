@@ -178,18 +178,48 @@ pub enum Command {
         /// Latest record count.
         #[arg(long, allow_hyphen_values = true)]
         limit: Option<String>,
+        /// Chronological delivery order.
+        #[arg(long, allow_hyphen_values = true)]
+        order: Option<String>,
         /// Full entries instead of compact timeline rows.
         #[arg(long)]
         full: bool,
         /// Explicit default compact rows.
         #[arg(long)]
         compact: bool,
+        /// Patch-free attribution rows.
+        #[arg(long)]
+        provenance: bool,
+        /// Count provenance completeness before limiting the output.
+        #[arg(long)]
+        provenance_summary: bool,
+        /// Exact recorded or vocabulary-resolved harnesses.
+        #[arg(long, action = clap::ArgAction::Append, allow_hyphen_values = true)]
+        harness: Vec<String>,
+        /// Exact recorded agent instances.
+        #[arg(long, action = clap::ArgAction::Append, allow_hyphen_values = true)]
+        agent_instance: Vec<String>,
+        /// Exact dimension=value predicates.
+        #[arg(long, action = clap::ArgAction::Append, allow_hyphen_values = true)]
+        provenance_filter: Vec<String>,
+        /// Replay before and after changed values.
+        #[arg(long)]
+        diff: bool,
+        /// Replay one exact changed field.
+        #[arg(long, allow_hyphen_values = true)]
+        field: Option<String>,
         /// Verify record hashes and replay.
         #[arg(long)]
         verify: bool,
         /// Fail when verification reports an error.
         #[arg(long, alias = "fail-on-warn")]
         strict_exit: bool,
+        /// Select JSON or TOON for this command.
+        #[arg(long, allow_hyphen_values = true)]
+        format: Option<String>,
+        /// Select the host JSON or TOON encoding.
+        #[arg(long)]
+        output_format: Option<String>,
         /// Emit JSON.
         #[arg(long)]
         json: bool,

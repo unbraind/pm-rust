@@ -9,10 +9,14 @@ fn history_invalid_id_precedes_corpus_lookup() -> Result<(), Box<dyn std::error:
         workspace.pm_root().join("tasks/corrupt.toon"),
         "not an item",
     )?;
-    for prefix in ["sample-", ""] {
+    for settings in [
+        json!({"id_prefix":"sample-","item_format":"toon"}),
+        json!({"id_prefix":"","item_format":"toon"}),
+        json!({"item_format":"toon"}),
+    ] {
         fs::write(
             workspace.pm_root().join("settings.json"),
-            json!({"id_prefix":prefix,"item_format":"toon"}).to_string(),
+            settings.to_string(),
         )?;
         for id in ["../../outside-x", "with:colon", "back\\slash", "null\0byte"] {
             let error = workspace
@@ -28,7 +32,8 @@ fn history_invalid_id_precedes_corpus_lookup() -> Result<(), Box<dyn std::error:
                 "Invalid history item id: expected a single filename."
             );
         }
-        if prefix.is_empty() {
+        // Any configured prefix, also an empty one, turns a dot into an ordinary name.
+        if settings.get("id_prefix").is_none() {
             for id in [".", ".."] {
                 assert_eq!(
                     workspace
@@ -59,6 +64,42 @@ fn workspace() -> Result<(tempfile::TempDir, Workspace), Box<dyn std::error::Err
     )?;
     let workspace = Workspace::discover(root.path())?;
     Ok((root, workspace))
+}
+/// The library refuses the workspace journal and invalid limits like the command does.
+#[test]
+fn history_refuses_the_journal_and_invalid_limits() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace) = workspace()?;
+    for (order, limit) in [(None, Some("-1")), (Some("sideways"), None)] {
+        let invalid = super::HistoryOptions {
+            order: order.map(str::to_owned),
+            limit: limit.map(str::to_owned),
+            ..Default::default()
+        };
+        assert!(workspace.history("sample-one", &invalid).is_err());
+    }
+    // Without a prefix, only the normalized form of `#_workspace` names the journal.
+    for (id, settings, refusal) in [
+        (
+            "_workspace",
+            json!({"id_prefix":"sample-"}),
+            "workspace journal",
+        ),
+        ("#_workspace", json!({}), "workspace journal"),
+        ("absent", json!({}), "Item absent not found"),
+        (" ", json!({}), "not found"),
+    ] {
+        let Err(error) = workspace.history_from_settings(
+            id,
+            &super::HistoryOptions::default(),
+            &settings,
+            (false, None),
+            crate::read_output::OrientationEncoding::default(),
+        ) else {
+            return Err(format!("{id} must be refused").into());
+        };
+        assert!(error.to_string().contains(refusal), "{error}");
+    }
+    Ok(())
 }
 /// Context preserves the path and source when an opened history stream fails.
 #[test]

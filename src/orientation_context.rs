@@ -1947,7 +1947,10 @@ impl Workspace {
             "context",
             &["high_level", "low_level"],
             explicit_budget,
-            explicit_toon,
+            crate::read_output::OrientationEncoding {
+                format: explicit_toon,
+                output_format: false,
+            },
         )
         .map(|mut result| {
             result.settings_warning = settings_fallback;

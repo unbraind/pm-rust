@@ -18,6 +18,7 @@ mod command_line;
 pub mod discovery;
 mod error;
 mod history;
+mod history_output;
 mod identity_probes;
 #[doc(hidden)]
 pub mod invocation;

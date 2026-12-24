@@ -92,6 +92,94 @@ fn query_discovery_keeps_resolved_input_spelling() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// A cursor spelling must name the tracker, and it never changes the read path.
+#[test]
+fn query_override_names_the_tracker_and_keeps_the_read_path()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let tracker = directory.path().join("work/project/.agents/pm");
+    let nested = directory.path().join("work/project/src/nested");
+    std::fs::create_dir_all(&tracker)?;
+    std::fs::create_dir_all(&nested)?;
+    std::fs::write(tracker.join("settings.json"), "{}")?;
+    for explicit in [false, true] {
+        let ordinary = super::Workspace::discover(&nested)?;
+        let workspace = super::Workspace::discover_for_query(&nested, explicit)?;
+        assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
+        if !explicit {
+            assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
+        }
+    }
+    #[cfg(unix)]
+    {
+        // The link is less deep than its target, so its lexical ancestors are other folders.
+        let link = directory.path().join("link");
+        std::os::unix::fs::symlink(&nested, &link)?;
+        let workspace = super::Workspace::discover_for_query(&link, true)?;
+        assert_eq!(workspace.query_pm_root(), workspace.pm_root());
+        let alias = directory.path().join("alias");
+        std::os::unix::fs::symlink(directory.path().join("work/project"), &alias)?;
+        let workspace = super::Workspace::discover_for_query(&alias, true)?;
+        assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
+        // The tracker folder itself can lie behind a link inside the project.
+        let linked = directory.path().join("linked");
+        std::fs::create_dir(&linked)?;
+        std::os::unix::fs::symlink(
+            directory.path().join("work/project/.agents"),
+            linked.join(".agents"),
+        )?;
+        let other = directory.path().join("other");
+        std::os::unix::fs::symlink(&linked, &other)?;
+        let workspace = super::Workspace::discover_for_query(&other, true)?;
+        assert_eq!(workspace.query_pm_root(), other.join(".agents/pm"));
+    }
+    Ok(())
+}
+
+/// Implicit discovery follows links and keeps every other component as written.
+#[test]
+fn followed_links_match_the_published_working_directory() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = tempfile::tempdir()?;
+    // A link target is followed too, so the fixture starts from a path without links.
+    let base = super::follow_links(directory.path())?;
+    assert_eq!(
+        std::fs::canonicalize(&base)?,
+        std::fs::canonicalize(directory.path())?
+    );
+    let nested = base.join("project/src");
+    std::fs::create_dir_all(&nested)?;
+    std::fs::create_dir_all(base.join("project/.agents/pm"))?;
+    std::fs::write(base.join("project/.agents/pm/settings.json"), "{}")?;
+    assert_eq!(super::follow_links(&nested)?, nested);
+    let missing = base.join("missing");
+    for explicit in [false, true] {
+        assert!(matches!(
+            super::Workspace::discover_for_query(&missing, explicit),
+            Err(PmRustError::Io { path, source })
+                if path == missing && source.kind() == io::ErrorKind::NotFound
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&nested, base.join("absolute"))?;
+        symlink("project/../absolute", base.join("relative"))?;
+        symlink("loop", base.join("loop"))?;
+        for link in ["absolute", "relative"] {
+            assert_eq!(super::follow_links(&base.join(link))?, nested, "{link}");
+            let workspace = super::Workspace::discover_for_query(&base.join(link), false)?;
+            assert_eq!(workspace.query_pm_root(), base.join("project/.agents/pm"));
+        }
+        assert_eq!(
+            super::follow_links(&base.join("absolute/.."))?,
+            base.join("project")
+        );
+        assert!(super::follow_links(&base.join("loop")).is_err());
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn verbatim_windows_parent_path_reaches_the_component_fold()

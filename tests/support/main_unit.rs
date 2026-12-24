@@ -2104,6 +2104,29 @@ fn explicit_error_encoding_has_the_published_precedence() {
         (vec!["--json", "--output-format", "toon"], false),
         (vec!["--output-format=json"], true),
         (vec!["--output-format=toon"], false),
+        (
+            vec!["history", "sample-a", "--format", " \u{feff}JSON "],
+            true,
+        ),
+        (vec!["context", "--format=json", "--format="], true),
+        (vec!["context", "--format=json", "--format=invalid"], false),
+        (vec!["history", "sample-a", "--json=false"], false),
+        (vec!["search", "sample", "--", "--json"], false),
+        (
+            vec!["list", "--format=json", "--output-format=invalid"],
+            true,
+        ),
+        (vec!["list", "--format=json", "--output-format=toon"], false),
+        (
+            vec![
+                "list",
+                "--format=toon",
+                "--output-format=json",
+                "--output-format=",
+            ],
+            true,
+        ),
+        (vec!["update", "sample-a", "--title=--json"], false),
     ] {
         assert_eq!(
             super::json_requested(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()),
@@ -4670,4 +4693,40 @@ fn scoped_close_refusals_keep_argv_and_readable_evidence() -> Result<(), Box<dyn
     assert!(text.contains("provided_fields: --validate-close"));
     assert!(text.contains("missing: --resolution"));
     Ok(())
+}
+
+/// Number and order diagnostics carry only operands present in the recorded invocation.
+#[test]
+fn history_recovery_tracks_present_scalar_operands() {
+    let context = serde_json::json!({"code":"invalid_argument_value"});
+    for (tail, detail, expected) in [
+        (
+            Some("--limit=bad"),
+            "--limit must be a non-negative number",
+            serde_json::json!({"surface":"--limit","rejected_value":"bad","exit_code":2}),
+        ),
+        (
+            Some("--order=first"),
+            "--order must be oldest_first or newest_first",
+            serde_json::json!({"surface":"--order","rejected_value":"first","exit_code":2}),
+        ),
+        (
+            None,
+            "--limit must be a non-negative number",
+            serde_json::json!({"surface":"history","exit_code":2}),
+        ),
+        (
+            Some("--format=invalid"),
+            "History --format must be one of json|toon",
+            serde_json::json!({"surface":"history","legal_domain":["json","toon"],"exit_code":2}),
+        ),
+    ] {
+        let args = ["history", "sample-a"]
+            .into_iter()
+            .chain(tail)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let payload = super::orientation_error_json(detail, &context, &args, 2);
+        assert_eq!(payload["refusal"], expected);
+    }
 }

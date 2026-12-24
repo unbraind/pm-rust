@@ -290,7 +290,7 @@ pub struct ListOptions {
 
 /// Parses the safe integer domain shared by the native and published controls.
 pub(crate) fn integer(raw: &str, minimum: usize) -> Result<usize, PmRustError> {
-    let normalized = raw.trim();
+    let normalized = crate::orientation::trim_control(raw);
     if normalized.is_empty() || !normalized.bytes().all(|b| b.is_ascii_digit()) {
         return Err(PmRustError::InvalidReadRequest {
             reason: "output control must be an integer".to_owned(),

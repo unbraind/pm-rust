@@ -1,0 +1,20 @@
+id: pm-rust-history-host-read-contracts
+title: Certify remaining host controls and workspace history reads
+description: "Certify the inherited history host output switches, workspace journal reads and verification of bridged histories against the pinned CLI. Retain typed refusals where the native contract is incomplete."
+type: Task
+pm_format_version: 4
+status: open
+priority: 3
+tags[3]: follow-up,history,native
+created_at: "2026-12-24T16:16:11.357Z"
+updated_at: "2026-12-24T16:26:57.828Z"
+assignee: codex-sol
+author: codex-sol
+estimated_minutes: 240
+acceptance_criteria: "Compare stdout, stderr, status and zero native writes across the deferred controls, workspace-state results and bridge verification. Preserve existing context deferrals."
+deferred_fields[1]{field,reason}:
+  deadline,No delivery deadline assigned.
+parent: pm-rust-context-history-output
+docs[1]{path,scope}:
+  docs/native-history-output.md,project
+body: ""
