@@ -683,11 +683,11 @@ fn event_day(event: &Value, at: &str) -> String {
     let zone = text(event, "timezone");
     let minus = zone.strip_prefix('−').map(|digits| format!("-{digits}"));
     let zone = minus.as_deref().unwrap_or(zone);
-    let alias = CALENDAR_ZONE_ALIASES.lines().find_map(|line| {
-        let (alias, name) = line.split_once('\t')?;
-        alias.eq_ignore_ascii_case(zone).then_some(name)
-    });
-    let zone = alias.unwrap_or(zone);
+    let zone = CALENDAR_ZONE_ALIASES
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(zone))
+        .map_or(zone, |(_, name)| name);
     let db = TimeZoneDatabase::bundled();
     let tz = if zone.starts_with(['+', '-'])
         && matches!(
@@ -728,6 +728,66 @@ pub(crate) fn normalize_context_schedule(item: &mut serde_json::Map<String, Valu
     item.get_mut("events")
         .map_or(Some(()), normalize_context_events)
 }
+/// Validates and normalizes one recurrence rule against its event's start.
+fn normalize_context_rule(
+    rule: &mut Value,
+    start: time::OffsetDateTime,
+    start_raw: &str,
+) -> Option<()> {
+    let rule = rule.as_object_mut()?;
+    let freq = rule.get("freq")?.as_str()?.trim().to_ascii_lowercase();
+    if !matches!(freq.as_str(), "daily" | "weekly" | "monthly" | "yearly") {
+        return None;
+    }
+    rule["freq"] = json!(freq);
+    for key in ["interval", "count"] {
+        if let Some(value) = rule.get(key)
+            && value.as_u64()? == 0
+        {
+            return None;
+        }
+    }
+    if rule.get("interval") == Some(&json!(1)) {
+        rule.shift_remove("interval");
+    }
+    if let Some(until) = rule.get_mut("until") {
+        let trimmed = until.as_str()?.trim();
+        if calendar_instant(trimmed)? < start || date_compare(trimmed, start_raw).is_lt() {
+            return None;
+        }
+        *until = json!(trimmed);
+    }
+    for key in ["by_weekday", "by_month_day", "exdates"] {
+        let Some(values) = rule.get_mut(key) else {
+            continue;
+        };
+        let mut unique = Vec::new();
+        for value in values.as_array()? {
+            let value = match key {
+                "by_weekday" => {
+                    let token = value.as_str()?.trim().to_ascii_lowercase();
+                    weekday_index(&token)?;
+                    json!(token)
+                }
+                "by_month_day" => json!(value.as_u64().filter(|n| (1..=31).contains(n))?),
+                _ => {
+                    let at = value.as_str()?.trim();
+                    calendar_instant(at)?;
+                    json!(at)
+                }
+            };
+            if !unique.contains(&value) {
+                unique.push(value);
+            }
+        }
+        if unique.is_empty() {
+            rule.shift_remove(key);
+        } else {
+            *values = json!(unique);
+        }
+    }
+    Some(())
+}
 /// Validates and normalizes hand-edited events before the item enters context.
 fn normalize_context_events(events: &mut Value) -> Option<()> {
     let events = events.as_array_mut()?;
@@ -744,7 +804,6 @@ fn normalize_context_events(events: &mut Value) -> Option<()> {
                 return None;
             }
         }
-        let event = event.as_object_mut()?;
         for key in ["title", "description", "location", "timezone"] {
             if let Some(value) = event.get_mut(key) {
                 let trimmed = value.as_str()?.trim();
@@ -761,55 +820,7 @@ fn normalize_context_events(events: &mut Value) -> Option<()> {
             return None;
         }
         if let Some(rule) = event.get_mut("recurrence") {
-            let freq = text(rule, "freq").trim().to_ascii_lowercase();
-            if !matches!(freq.as_str(), "daily" | "weekly" | "monthly" | "yearly") {
-                return None;
-            }
-            rule["freq"] = json!(freq);
-            for key in ["interval", "count"] {
-                if rule.get(key).is_some() && rule[key].as_u64()? == 0 {
-                    return None;
-                }
-            }
-            if rule["interval"] == 1 {
-                rule.as_object_mut()?.shift_remove("interval");
-            }
-            if let Some(until) = rule.get_mut("until") {
-                let trimmed = until.as_str()?.trim();
-                if calendar_instant(trimmed)? < start || date_compare(trimmed, &start_raw).is_lt() {
-                    return None;
-                }
-                *until = json!(trimmed);
-            }
-            for key in ["by_weekday", "by_month_day", "exdates"] {
-                let Some(values) = rule.get_mut(key) else {
-                    continue;
-                };
-                let mut unique = Vec::new();
-                for value in values.as_array()? {
-                    let value = match key {
-                        "by_weekday" => {
-                            let token = value.as_str()?.trim().to_ascii_lowercase();
-                            weekday_index(&token)?;
-                            json!(token)
-                        }
-                        "by_month_day" => json!(value.as_u64().filter(|n| (1..=31).contains(n))?),
-                        _ => {
-                            let at = value.as_str()?.trim();
-                            calendar_instant(at)?;
-                            json!(at)
-                        }
-                    };
-                    if !unique.contains(&value) {
-                        unique.push(value);
-                    }
-                }
-                if unique.is_empty() {
-                    rule.as_object_mut()?.shift_remove(key);
-                } else {
-                    *values = json!(unique);
-                }
-            }
+            normalize_context_rule(rule, start, &start_raw)?;
         }
     }
     events.sort_by(|a, b| {
@@ -879,7 +890,8 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
             || vec![start.day()],
             |days| {
                 days.iter()
-                    .filter_map(|day| u8::try_from(day.as_u64()?).ok())
+                    .filter_map(Value::as_u64)
+                    .filter_map(|day| u8::try_from(day).ok())
                     .collect()
             },
         ),

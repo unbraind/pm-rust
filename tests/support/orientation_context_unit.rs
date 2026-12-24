@@ -1637,6 +1637,62 @@ fn schedule_validation() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Refuses every wrongly typed event field without a partial result.
+#[test]
+fn wrongly_typed_event_fields_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let event = |fields: Value| {
+        let mut event = json!({"start_at":NOW});
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            event[key] = value.clone();
+        }
+        json!([event])
+    };
+    let rule = |fields: Value| {
+        let mut rule = json!({"freq":"weekly"});
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            rule[key] = value.clone();
+        }
+        event(json!({"recurrence":rule}))
+    };
+    for events in [
+        json!("not a list"),
+        json!([5]),
+        event(json!({"end_at":5})),
+        event(json!({"end_at":"not a date"})),
+        event(json!({"title":5})),
+        event(json!({"recurrence":5})),
+        event(json!({"recurrence":{}})),
+        event(json!({"recurrence":{"freq":5}})),
+        rule(json!({"interval":"2"})),
+        rule(json!({"count":0})),
+        rule(json!({"until":5})),
+        rule(json!({"until":"not a date"})),
+        rule(json!({"by_weekday":"mon"})),
+        rule(json!({"by_weekday":[1]})),
+        rule(json!({"by_weekday":["someday"]})),
+        rule(json!({"by_month_day":[32]})),
+        rule(json!({"exdates":[5]})),
+        rule(json!({"exdates":["not a date"]})),
+    ] {
+        let mut item = json!({"events":events});
+        assert!(
+            normalize_context_schedule(item.as_object_mut().ok_or("item object")?).is_none(),
+            "{item}"
+        );
+    }
+    let mut valid = json!({"events":rule(json!({"interval":1,"by_weekday":[]}))});
+    normalize_context_schedule(valid.as_object_mut().ok_or("item object")?).ok_or("valid event")?;
+    assert_eq!(valid["events"][0]["recurrence"], json!({"freq":"weekly"}));
+    assert_eq!(
+        event_end(
+            &json!({"start_at":NOW,"end_at":"2030-01-01T00:00:00Z","recurrence":{"freq":"yearly"}}),
+            "9999-06-01T00:00:00.000Z"
+        ),
+        "2030-01-01T00:00:00Z"
+    );
+    Ok(())
+}
+
 /// Keeps timezone projection, elapsed duration and hand-edited event validation independent.
 #[test]
 fn recurring_calendar_labels_and_validation() -> Result<(), Box<dyn std::error::Error>> {
