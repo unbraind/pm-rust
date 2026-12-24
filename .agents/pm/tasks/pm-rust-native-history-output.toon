@@ -7,7 +7,7 @@ status: in_progress
 priority: 3
 tags[3]: history,native,parity
 created_at: "2026-12-24T15:56:53.780Z"
-updated_at: "2026-12-24T18:32:26.814Z"
+updated_at: "2026-12-24T18:39:08.662Z"
 author: codex-sol
 estimated_minutes: 240
 acceptance_criteria: "Compare stdout, stderr and exit status in seeded JSON and TOON cases including malformed options, missing and retained streams, redacted records and broken integrity; explicitly refuse uncertified combinations; run targeted coverage and release checks."

@@ -7,7 +7,7 @@ status: in_progress
 priority: 3
 tags[3]: native,pagination,parity
 created_at: "2026-12-24T14:00:05.690Z"
-updated_at: "2026-12-24T17:19:01.235Z"
+updated_at: "2026-12-24T18:39:13.649Z"
 author: claude-orchestrator
 acceptance_criteria: "list and context return the same cursor as the published CLI for a direct path, a symlinked --pm-path and discovery from a symlinked working directory, on Linux and macOS."
 deferred_fields[2]{field,reason}:
