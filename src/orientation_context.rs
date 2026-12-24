@@ -660,11 +660,13 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
     };
     let trimmed = trim_control(raw);
     if trimmed != raw {
-        if raw.contains(['\u{2028}', '\u{2029}']) {
+        let rest = trimmed.trim_start_matches(|c| matches!(c, '0'..='9' | '+' | '-'));
+        // JavaScript rejects a line separator behind the date or directly before its digits.
+        let separators = ['\u{2028}', '\u{2029}'];
+        let (before, after) = raw.split_once(trimmed).unwrap_or_default();
+        if after.contains(separators) || rest != trimmed && before.ends_with(separators) {
             return None;
         }
-        // JavaScript rejects a padded ISO time, but reads a padded date as local midnight.
-        let rest = trimmed.trim_start_matches(|c| matches!(c, '0'..='9' | '+' | '-'));
         return match rest.chars().next() {
             None => calendar_instant(&format!("{trimmed}T00:00:00")),
             // A colon is an ISO separator only behind leading padding.

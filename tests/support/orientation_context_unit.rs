@@ -1630,6 +1630,8 @@ fn schedule_validation() -> Result<(), Box<dyn std::error::Error>> {
         (json!({"deadline":"2026-08-31:10:00:00Z "}), true),
         (json!({"deadline":"2026-08-31:10:00:00Z \u{2028}"}), false),
         (json!({"deadline":"2026-08-31\u{2029}"}), false),
+        (json!({"deadline":" \u{2028}2026-08-31"}), false),
+        (json!({"deadline":"\u{2028} 2026-08-31 10:00"}), true),
         (json!({"deadline":"2026-08-31\u{a0}"}), true),
         (json!({"deadline":" 2026-08-31;10:00:00Z "}), true),
         (json!({"deadline":"\u{feff}2026-08-31,10:00:00"}), true),
