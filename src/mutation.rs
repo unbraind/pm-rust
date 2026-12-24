@@ -1666,12 +1666,21 @@ fn lock_contention_error(source: &std::io::Error) -> bool {
     }
     #[cfg(windows)]
     {
-        matches!(source.raw_os_error(), Some(32 | 33))
+        lock_sharing_violation(source)
     }
     #[cfg(not(windows))]
     {
         false
     }
+}
+
+/// Recognizes the two Windows codes for a file that another handle holds.
+///
+/// Diagnostic reads use only these codes. A denied permission does not go away
+/// by waiting, so it stays an I/O error that names the path.
+#[cfg(windows)]
+fn lock_sharing_violation(source: &std::io::Error) -> bool {
+    matches!(source.raw_os_error(), Some(32 | 33))
 }
 
 /// Creates and initializes a new lock file without replacing another writer.
@@ -3631,12 +3640,10 @@ fn ownership_lock_refusal(pm_root: &Path, id: &str, waited_ms: u128) -> PmRustEr
     let path = pm_root.join("locks").join(format!("{id}.lock"));
     let raw = match read_optional(&path) {
         Ok(raw) => raw.unwrap_or_default(),
-        // The diagnostic read can hit the same sharing or pending-delete
-        // window that blocked acquisition. Owner metadata is optional then.
+        // The diagnostic read can hit the same exclusive handle that blocked
+        // acquisition. Owner metadata is optional then.
         #[cfg(windows)]
-        Err(PmRustError::Io { source, .. }) if lock_error_is_contention(&path, &source) => {
-            String::new()
-        }
+        Err(PmRustError::Io { source, .. }) if lock_sharing_violation(&source) => String::new(),
         Err(error) => return error,
     };
     let value: Value = crate::strict_json::from_str(&raw).unwrap_or(Value::Null);
@@ -4453,7 +4460,7 @@ fn session_lock_refusal(
         // its wait-and-retry advice survives instead of stale-lock recovery.
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => return error,
         #[cfg(windows)]
-        Err(source) if lock_error_is_contention(&path, &source) => return error,
+        Err(source) if lock_sharing_violation(&source) => return error,
         Err(_) => String::new(),
     };
     let receipt = crate::strict_json::from_str(&raw);

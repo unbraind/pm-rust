@@ -7,7 +7,7 @@ status: closed
 priority: 1
 tags[3]: ci,coverage,windows
 created_at: "2026-12-23T22:22:49.963Z"
-updated_at: "2026-12-24T01:37:12.080Z"
+updated_at: "2026-12-24T01:44:21.919Z"
 closed_at: "2026-12-24T01:37:12.039Z"
 completed_at: "2026-12-24T01:37:12.039Z"
 author: codex-sol
@@ -15,7 +15,7 @@ acceptance_criteria: "Exercise the missing recovery paths with native Windows pa
 resolution: Windows sharing violations on a held lock map to the published lock conflict instead of a raw I/O error; tests cover the Windows recovery branches
 expected_result: The Windows release gate passes with 100 percent coverage and unchanged thresholds
 actual_result: Run 51472076994 passes the Windows release gate; macOS had no machine and stays unverified
-comments[9]{created_at,author,text}:
+comments[10]{created_at,author,text}:
   "2026-12-23T22:22:53.885Z",codex-sol,Use in-memory native strings for missing recovery branches whenever the operation already accepts a path independently of storage. Audit unreadable lock and identity behavior before deciding whether a branch needs a Windows test or a platform guard.
   "2026-12-23T22:28:06.176Z",codex-sol,The Windows report includes incomplete function copies and one-sided branches in addition to lines. Keep legacy Unix permission-denial reclamation and compile that state only on Unix. Windows sharing and pending-delete errors remain contention through both ownership and session diagnostics. Test exactness with native in-memory path values and retain a real NTFS close dispatch fixture. APFS does not need to store malformed names for the new unit tests.
   "2026-12-23T22:36:28.697Z",codex-sol,"A real exclusive Windows handle now exercises the first incumbent identity open directly. That open obtains file type and native identity from one handle and uses the reparse-point flag so a link is rejected based on its own metadata. The first Linux run reached 683 passing library tests while the unrelated exhaustive context budget sweep continued. Stop that run and use the repository quick depth for the affected targets, then run focused recovery coverage."
@@ -25,6 +25,7 @@ comments[9]{created_at,author,text}:
   "2026-12-23T23:07:11.055Z",claude-orchestrator,"CI Deep run 51457985985 on Windows: 671 library tests passed and one failed. ownership_lock_filesystem_faults_remain_faults still expected the raw sharing violation that this change turns into a lock conflict; the matching consumer test had been updated already. The October expectation recorded the behavior of that time for coverage. pm-rust-wshr later classified sharing violations as contention, and the published CLI does the same for a busy lock file. The test and the ownership parity document now state the conflict. Structural faults keep the original I/O error."
   "2026-12-24T00:20:41.216Z",claude-orchestrator,"Second Windows release run (51460270593): all tests pass, coverage 99.99 percent. Remaining: five functions in src/main.rs whose branches were spread over the unit-test copy and the executable copy, and the gate counts the best single copy. Three unit tests now cover them in one copy: redacted other arguments in identity refusals, the recovery advice that remains, and the encoding of mutation refusals. Measured on Linux with the three Unix-only unit tests skipped: no gap left in these functions. No production code changed."
   "2026-12-24T01:37:11.064Z",claude-orchestrator,"Third CI Deep run 51472076994 on 47de70a: Windows release gate green with 100 percent coverage, Linux full, Linux release with npm and Bun, and native latency on Linux and Windows green. The two macOS jobs were cancelled because GitHub assigned no machine; they carry no result."
+  "2026-12-24T01:44:21.918Z",claude-orchestrator,"Review of #310: the diagnostic read treated every denied open on Windows as contention, which hid a missing permission behind retry advice. It now accepts only the two sharing codes 32 and 33; a denied permission stays an I/O error with its path, as before this change."
 files[12]{path,scope}:
   src/lib.rs,project
   src/main.rs,project

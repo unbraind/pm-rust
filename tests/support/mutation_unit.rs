@@ -3798,7 +3798,13 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
         let source = std::io::Error::from_raw_os_error(code);
         assert!(lock_error_is_contention(&path, &source));
         assert!(!lock_error_is_contention(&occupied, &source));
+        assert!(lock_sharing_violation(&source));
     }
+    // Acquisition retries a denied open because a pending delete looks the same.
+    // A diagnostic read keeps it as an I/O error, since waiting grants no access.
+    let denied = std::io::Error::from_raw_os_error(5);
+    assert!(lock_error_is_contention(&path, &denied));
+    assert!(!lock_sharing_violation(&denied));
     assert!(!lock_error_is_contention(
         &path,
         &std::io::Error::from_raw_os_error(34)
