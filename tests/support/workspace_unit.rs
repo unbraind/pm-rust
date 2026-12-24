@@ -121,6 +121,17 @@ fn query_override_names_the_tracker_and_keeps_the_read_path()
         std::os::unix::fs::symlink(directory.path().join("work/project"), &alias)?;
         let workspace = super::Workspace::discover_for_query(&alias, true)?;
         assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
+        // The tracker folder itself can lie behind a link inside the project.
+        let linked = directory.path().join("linked");
+        std::fs::create_dir(&linked)?;
+        std::os::unix::fs::symlink(
+            directory.path().join("work/project/.agents"),
+            linked.join(".agents"),
+        )?;
+        let other = directory.path().join("other");
+        std::os::unix::fs::symlink(&linked, &other)?;
+        let workspace = super::Workspace::discover_for_query(&other, true)?;
+        assert_eq!(workspace.query_pm_root(), other.join(".agents/pm"));
     }
     Ok(())
 }

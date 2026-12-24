@@ -587,8 +587,14 @@ fn protected_history_pointer(pointer: &str) -> bool {
         protected
     })
 }
-/// Applies strict JSON-patch operations to an isolated replay value.
+/// Applies a strict JSON patch whose result must still be an item document.
 pub(crate) fn apply_patch(document: &mut Value, changes: &Value) -> Option<()> {
+    apply_operations(document, changes)?;
+    (document["metadata"].is_object() && document["body"].is_string()).then_some(())
+}
+
+/// Applies strict JSON-patch operations to an isolated replay value.
+pub(crate) fn apply_operations(document: &mut Value, changes: &Value) -> Option<()> {
     for change in changes.as_array().into_iter().flatten() {
         let (Some(op), Some(pointer)) = (change["op"].as_str(), change["path"].as_str()) else {
             continue;
@@ -604,9 +610,9 @@ pub(crate) fn apply_patch(document: &mut Value, changes: &Value) -> Option<()> {
             }
             let value = document.pointer(&from)?.clone();
             if op == "move" {
-                apply_patch(document, &json!([{"op":"remove","path":from}]))?;
+                apply_operations(document, &json!([{"op":"remove","path":from}]))?;
             }
-            apply_patch(
+            apply_operations(
                 document,
                 &json!([{"op":"add","path":pointer,"value":value}]),
             )?;
@@ -673,7 +679,7 @@ pub(crate) fn apply_patch(document: &mut Value, changes: &Value) -> Option<()> {
             _ => return None,
         }
     }
-    (document["metadata"].is_object() && document["body"].is_string()).then_some(())
+    Some(())
 }
 
 /// Computes a history digest using the selected algorithm and number encoding.

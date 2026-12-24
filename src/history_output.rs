@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::collections::refusal;
 use crate::orientation::{
-    HistoryOptions, apply_patch, changed_field, complete_receipt, invalid,
+    HistoryOptions, apply_operations, changed_field, complete_receipt, invalid,
     javascript_control_number, trim_control, verify_records,
 };
 use crate::{ItemDocument, ListOptions, ListOutput, PmRustError};
@@ -364,7 +364,9 @@ fn diffs(
         return Ok(result);
     }
     let mut before = json!({"metadata":{},"body":""});
-    for (index, entry) in entries.iter().enumerate() {
+    // Records after the last selected one cannot change its values.
+    let replayed = selected.last().map_or(0, |last| last + 1);
+    for (index, entry) in entries.iter().enumerate().take(replayed) {
         let patch = entry["patch"]
             .as_array()
             .filter(|patch| {
@@ -377,21 +379,14 @@ fn diffs(
                 unsupported("History diffs require string patch paths in each record.")
             })?;
         let mut next = before.clone();
-        let applied = apply_patch(&mut next, &entry["patch"]);
-        // JavaScript arrays and prototypes take properties that JSON objects cannot represent.
-        if next["metadata"].is_array()
-            || patch.iter().any(|op| {
-                ["path", "from"].iter().any(|key| {
-                    op[*key]
-                        .as_str()
-                        .is_some_and(|path| path.split('/').any(|part| part == "__proto__"))
-                })
-            })
-        {
+        let applied = apply_operations(&mut next, &entry["patch"]);
+        // A JavaScript array takes properties that a JSON array cannot represent.
+        if applied.is_some() && next["metadata"].is_array() {
             return Err(unsupported(
-                "History diffs require metadata objects without prototype paths.",
+                "History diffs cannot replay metadata that became an array.",
             ));
         }
+        let applied = applied.filter(|()| next["metadata"].is_object() && next["body"].is_string());
         let next = applied.map(|()| {
             json!({
                 "metadata":std::mem::take(&mut next["metadata"]),
@@ -403,6 +398,11 @@ fn diffs(
             let patch: Vec<_> = patch.iter().collect();
             let mut fields = changed_fields(&patch, true);
             fields.retain(|name| field.is_none_or(|field| field == name));
+            if fields.iter().any(|name| name == "__proto__") {
+                return Err(unsupported(
+                    "History diffs cannot show the inherited `__proto__` property.",
+                ));
+            }
             if field.is_none() || !fields.is_empty() {
                 let changes: Vec<_> = fields
                     .iter()

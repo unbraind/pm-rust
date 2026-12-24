@@ -137,21 +137,12 @@ impl Workspace {
                     .and_then(Path::file_name)
                     .is_some_and(|name| name == ".agents")
             {
-                return Ok(Self {
-                    pm_root: current,
-                    query_pm_root: query_current,
-                    query_root_override: None,
-                    snapshot: false,
-                });
+                return Ok(Self::discovered(current, query_current));
             }
             let candidate = current.join(".agents/pm");
             if !candidate.is_symlink() && candidate.join("settings.json").is_file() {
-                return Ok(Self {
-                    pm_root: candidate,
-                    query_pm_root: query_current.join(".agents").join("pm"),
-                    query_root_override: None,
-                    snapshot: false,
-                });
+                let lexical = query_current.join(".agents").join("pm");
+                return Ok(Self::discovered(candidate, lexical));
             }
             if !current.pop() {
                 return Err(PmRustError::TrackerNotFound {
@@ -162,6 +153,19 @@ impl Workspace {
         }
     }
 
+    /// Keeps the lexical spelling only while it names the discovered tracker. A
+    /// link that changes the directory depth ends the lexical walk elsewhere.
+    fn discovered(pm_root: PathBuf, lexical: PathBuf) -> Self {
+        let same = |path: &Path| fs::canonicalize(path).ok();
+        let named = same(&lexical).is_some_and(|path| Some(path) == same(&pm_root));
+        Self {
+            query_pm_root: if named { lexical } else { pm_root.clone() },
+            pm_root,
+            query_root_override: None,
+            snapshot: false,
+        }
+    }
+
     /// Discovers the tracker with the published cursor identity for this invocation.
     ///
     /// # Errors
@@ -169,14 +173,11 @@ impl Workspace {
     #[doc(hidden)]
     pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
         let mut workspace = Self::discover(start)?;
-        // A symlink that changes the directory depth makes the lexical walk end at another folder.
-        let names_tracker =
-            fs::canonicalize(&workspace.query_pm_root).is_ok_and(|path| path == workspace.pm_root);
         workspace.query_root_override = Some(
             query_root_path(
                 &workspace.query_pm_root,
                 &workspace.pm_root,
-                names_tracker && (explicit || cfg!(windows)),
+                explicit || cfg!(windows),
             )
             .to_owned(),
         );

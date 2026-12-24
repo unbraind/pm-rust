@@ -828,6 +828,7 @@ fn history_output_bounded_diff_matrix_matches_oracle() -> TestResult {
 
 /// Leading host switches, repeated controls, prefix changes and unusual field names.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn history_output_review_boundaries_match_oracle() -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("history review boundaries") else {
         return Ok(());
@@ -908,6 +909,32 @@ fn history_output_review_boundaries_match_oracle() -> TestResult {
                 "unsupported_native_value",
             )?;
         } else {
+            check(&["history", id, "--diff", "--json"])?;
+        }
+    }
+    // Only the state that leads to a selected record matters.
+    let row = |author: &str, patch: Value| json!({"ts":"2026-01-01T00:00:00.000Z","author":author,"op":"update","patch":patch,"before_hash":"x","after_hash":"y","author_metadata":{"harness":author}});
+    let title = json!([{"op":"add","path":"/metadata/title","value":"t"}]);
+    for (id, change) in [
+        (
+            "sample-later-array",
+            json!([{"op":"replace","path":"/metadata","value":["a"]}]),
+        ),
+        (
+            "sample-partial-array",
+            json!([{"op":"replace","path":"/metadata","value":[]},{"op":"test","path":"/body","value":"other"}]),
+        ),
+        (
+            "sample-moved-body",
+            json!([{"op":"move","from":"/body","path":"/metadata/old"},{"op":"add","path":"/body","value":"n"}]),
+        ),
+    ] {
+        fs::write(
+            tracker.join("history").join(format!("{id}.jsonl")),
+            json_lines(&[row("a", title.clone()), row("b", change)]),
+        )?;
+        check(&["history", id, "--diff", "--json", "--harness=a"])?;
+        if id != "sample-later-array" {
             check(&["history", id, "--diff", "--json"])?;
         }
     }
