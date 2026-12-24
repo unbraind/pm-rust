@@ -2827,6 +2827,18 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
     let mut closed = item("sample-closed", "Task", "closed", 0);
     closed["events"] = json!([{"title":"Closed event fills first slot","start_at":CLOCK,"timezone":"Pacific/Auckland","recurrence":{"freq":"monthly","count":1}}]);
     let mut items = vec![focus, scheduled, closed];
+    // Date-only, offset-free and mail spellings rank by their instant.
+    for (name, deadline) in [
+        ("late", "2026-08-29T10:00:00.000Z"),
+        ("day", "2026-08-28"),
+        ("clock", "2026-08-28T12:00:00"),
+        ("mail", "Thu, 27 Aug 2026 23:30:00 -0200"),
+        ("soon", "2026-08-26T10:00:00.000Z"),
+    ] {
+        let mut due = item(&format!("sample-due-{name}"), "Task", "open", 0);
+        due["deadline"] = json!(deadline);
+        items.push(due);
+    }
     for (name, invalid) in [
         (
             "freq",
@@ -2920,7 +2932,7 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
                 let rows = output["agenda"]["events"]
                     .as_array()
                     .ok_or("missing agenda rows")?;
-                assert_eq!(output["summary"]["total_items"], 3);
+                assert_eq!(output["summary"]["total_items"], 8);
                 assert_eq!(output["warnings"].as_array().map(Vec::len), Some(13));
                 if limit == "1" {
                     assert!(rows.is_empty());

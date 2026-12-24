@@ -107,6 +107,14 @@ fn rankable_timestamp(timestamp: &str) -> bool {
         })
 }
 
+/// Reads a deadline's instant in every stored spelling the agenda accepts.
+fn deadline_key(item: &Value) -> (Option<i128>, String) {
+    let raw = text(item, "deadline");
+    let instant = calendar_instant(raw)
+        .map(|at| i128::from(crate::mutation::claim_activity::epoch_millis(at)));
+    (instant, raw.to_owned())
+}
+
 /// Equal parsed instants share a rank coordinate regardless of their original offset spelling.
 fn recency_key(timestamp: &str) -> (Option<i128>, String) {
     let (instant, mut raw) = crate::list::timestamp_key(timestamp);
@@ -373,7 +381,7 @@ fn ranked(
                 .trim()
                 .eq_ignore_ascii_case(author.trim());
         let priority = item["priority"].as_f64().unwrap_or(0.0);
-        let deadline = crate::list::timestamp_key(text(item, "deadline")).0;
+        let deadline = deadline_key(item).0;
         #[allow(clippy::cast_precision_loss)]
         let pressure = deadline.zip(now_key).map_or(0.0, |(deadline, now)| {
             let days = (deadline - now) as f64 / 86_400_000.0;
@@ -1566,8 +1574,7 @@ impl Workspace {
             .drain(..)
             .map(|item| {
                 let absent = item["deadline"].is_null();
-                let deadline =
-                    (!absent).then(|| crate::list::timestamp_key(text(&item, "deadline")));
+                let deadline = (!absent).then(|| deadline_key(&item));
                 let updated = crate::list::timestamp_key(text(&item, "updated_at"));
                 (item, (absent, deadline), updated)
             })
