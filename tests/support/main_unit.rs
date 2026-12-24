@@ -1430,6 +1430,146 @@ fn identity_refusal_withholds_unrepresentable_scope() -> Result<(), Box<dyn std:
     Ok(())
 }
 
+/// Separate author values and enrolled credentials copied into other arguments stay redacted.
+#[test]
+fn identity_refusal_explains_redacted_other_arguments() -> Result<(), Box<dyn std::error::Error>> {
+    let detail = "Identity https://fixture:synthetic-secret@example.invalid has URL credentials";
+    for (source, setting, message, warns) in [
+        ("default_author", "author_default", "synthetic-secret", true),
+        ("PM_AUTHOR", "PM_AUTHOR", "ordinary", false),
+    ] {
+        let raw = ["claim", "sample-one", "--message", message, "--json"].map(str::to_owned);
+        let mut output = Vec::new();
+        super::write_identity_refusal(
+            &mut output,
+            source,
+            detail,
+            &raw,
+            &raw,
+            std::path::Path::new("."),
+        )?;
+        let text = String::from_utf8(output)?;
+        assert!(!text.contains("synthetic-secret"), "{text}");
+        let receipt: serde_json::Value = serde_json::from_str(&text)?;
+        let warning = format!(
+            "Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted]."
+        );
+        assert_eq!(receipt["next_steps"][0] == warning, warns, "{text}");
+        assert!(text.contains(&format!("Rerun with {setting} set to a plain name.")));
+    }
+
+    let raw = [
+        "claim",
+        "sample-one",
+        "--author",
+        "https://fixture:synthetic-secret@example.invalid",
+        "--json",
+    ]
+    .map(str::to_owned);
+    let mut output = Vec::new();
+    super::write_identity_refusal(
+        &mut output,
+        "--author",
+        "Identity contains URL credentials",
+        &raw,
+        &raw,
+        std::path::Path::new("."),
+    )?;
+    let receipt: serde_json::Value = serde_json::from_slice(&output)?;
+    assert_eq!(
+        receipt["recovery"]["normalized_args"],
+        serde_json::json!([
+            "claim",
+            "sample-one",
+            "--author",
+            "https://[redacted]@example.invalid",
+            "--json"
+        ])
+    );
+    Ok(())
+}
+
+/// Recovery advice distinguishes exact argv, rendered retries and usable examples.
+#[test]
+fn withheld_recovery_names_only_commands_that_remain() {
+    let exact = super::EXACT_RETRY_STEP;
+    for (command, payload, source, expected) in [
+        (
+            "close",
+            serde_json::json!({
+                "code":"close_validation_missing_fields",
+                "recovery":{"next_best_command":"pm update item-a","suggested_retry_args":["close"]},
+                "next_steps":["Run recovery.next_best_command.", "Run recovery.suggested_retry."]
+            }),
+            serde_json::json!({"recovery":{"suggested_retry_args":["close"]}}),
+            serde_json::json!([exact, "Run recovery.next_best_command."]),
+        ),
+        (
+            "close",
+            serde_json::json!({
+                "code":"command_failed", "exit_code":4,
+                "recovery":{"suggested_retry_args":["close"]}, "next_steps":["Inspect the item."]
+            }),
+            serde_json::Value::Null,
+            serde_json::json!([exact, "Inspect the item."]),
+        ),
+        (
+            "update",
+            serde_json::json!({
+                "code":"lock_conflict", "recovery":{"suggested_retry":"pm update item-a"},
+                "next_steps":["Confirm the owner."]
+            }),
+            serde_json::json!({"recovery":{"suggested_retry_args":["update"]}}),
+            serde_json::json!(["Confirm the owner."]),
+        ),
+        (
+            "close",
+            serde_json::json!({
+                "code":"duplicate_target_missing", "examples":["pm get item-b"],
+                "next_steps":["Check the target."]
+            }),
+            serde_json::Value::Null,
+            serde_json::json!(["Check the target."]),
+        ),
+    ] {
+        let mut payload = payload;
+        let raw = [command, "item-a"].map(str::to_owned);
+        super::complete_withheld_recovery(&mut payload, &source, &raw);
+        assert_eq!(payload["next_steps"], expected, "{payload}");
+    }
+}
+
+/// Mutation refusals select JSON or escaped prose by their published recovery contract.
+#[test]
+fn mutation_refusals_select_their_published_encoding() -> Result<(), Box<dyn std::error::Error>> {
+    let args = ["update", "item-a"].map(str::to_owned);
+    for (code, readable) in [
+        ("item_revision_conflict", true),
+        ("expect_hash_invalid", true),
+        ("expected_revision_duplicate", true),
+        ("command_failed", false),
+    ] {
+        let context = serde_json::json!({"code":code});
+        let source = serde_json::json!({
+            "code":code, "title":"Update\nrefused", "detail":"detail",
+            "recovery":{"provided_fields":["--title\u{7}"]}
+        });
+        let mut output = Vec::new();
+        super::write_command_refusal_to(&mut output, "detail", &context, &args, &source, None)?;
+        let text = String::from_utf8(output)?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).is_err(),
+            readable,
+            "{code}: {text}"
+        );
+        if readable {
+            assert!(text.contains(r"Update\nrefused"), "{text}");
+            assert!(text.contains(r"provided_fields: --title\x07"), "{text}");
+        }
+    }
+    Ok(())
+}
+
 /// Lossy diagnostics keep the cursor refusal shape before final recovery projection.
 #[cfg(any(unix, windows))]
 #[test]
