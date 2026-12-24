@@ -662,8 +662,7 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
     if trimmed != raw {
         // JavaScript rejects a padded ISO time, but reads a padded date as local midnight.
         let day = trimmed.split(['T', 't']).next().unwrap_or_default();
-        let numeric = day.starts_with(|c: char| matches!(c, '0'..='9' | '+' | '-'))
-            && !day.contains(char::is_whitespace);
+        let numeric = !day.is_empty() && day.chars().all(|c| matches!(c, '0'..='9' | '+' | '-'));
         return match (numeric, day == trimmed) {
             (true, true) => calendar_instant(&format!("{trimmed}T00:00:00")),
             (true, false) => None,
