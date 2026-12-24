@@ -664,7 +664,13 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
         let rest = trimmed.trim_start_matches(|c| matches!(c, '0'..='9' | '+' | '-'));
         return match rest.chars().next() {
             None => calendar_instant(&format!("{trimmed}T00:00:00")),
-            Some(c) if rest != trimmed && (c.is_ascii_alphabetic() || c == ':') => None,
+            // A colon is an ISO separator only behind leading padding.
+            Some(c)
+                if rest != trimmed
+                    && (c.is_ascii_alphabetic() || c == ':' && !raw.starts_with(trimmed)) =>
+            {
+                None
+            }
             Some(_) => calendar_instant(trimmed),
         };
     }
