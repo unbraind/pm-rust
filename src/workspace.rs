@@ -680,7 +680,11 @@ fn follow_links(start: &Path) -> io::Result<PathBuf> {
             continue;
         }
         let next = resolved.join(part);
-        if let Ok(target) = fs::read_link(&next) {
+        // A bare `C:` names the current folder of that drive, which can itself be
+        // a link. Only a named component is followed, or the walk never ends.
+        if next.file_name().is_some()
+            && let Ok(target) = fs::read_link(&next)
+        {
             pending.extend(reversed(&target));
         } else {
             resolved = next;
