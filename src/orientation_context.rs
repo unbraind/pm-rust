@@ -661,12 +661,11 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
     let trimmed = trim_control(raw);
     if trimmed != raw {
         // JavaScript rejects a padded ISO time, but reads a padded date as local midnight.
-        let day = trimmed.split(['T', 't']).next().unwrap_or_default();
-        let numeric = !day.is_empty() && day.chars().all(|c| matches!(c, '0'..='9' | '+' | '-'));
-        return match (numeric, day == trimmed) {
-            (true, true) => calendar_instant(&format!("{trimmed}T00:00:00")),
-            (true, false) => None,
-            _ => calendar_instant(trimmed),
+        let rest = trimmed.trim_start_matches(|c| matches!(c, '0'..='9' | '+' | '-'));
+        return match rest.chars().next() {
+            None => calendar_instant(&format!("{trimmed}T00:00:00")),
+            Some(c) if rest != trimmed && (c.is_ascii_alphabetic() || c == ':') => None,
+            Some(_) => calendar_instant(trimmed),
         };
     }
     let millis = time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
