@@ -3,17 +3,21 @@ title: Match pinned history read output in Rust
 description: "Certify native history projections, filters, diffs and verification against the pinned CLI in read-only non-Git trackers."
 type: Task
 pm_format_version: 4
-status: in_progress
+status: closed
 priority: 3
 tags[3]: history,native,parity
 created_at: "2026-12-24T15:56:53.780Z"
-updated_at: "2026-12-24T18:39:08.662Z"
+updated_at: "2026-12-24T18:39:35.414Z"
+deadline: "2026-12-24T00:00:00.000Z"
+closed_at: "2026-12-24T18:39:33.853Z"
+completed_at: "2026-12-24T18:39:33.853Z"
 author: codex-sol
 estimated_minutes: 240
 acceptance_criteria: "Compare stdout, stderr and exit status in seeded JSON and TOON cases including malformed options, missing and retained streams, redacted records and broken integrity; explicitly refuse uncertified combinations; run targeted coverage and release checks."
-deferred_fields[1]{field,reason}:
-  deadline,No delivery deadline assigned.
 parent: pm-rust-context-history-output
+resolution: "Added native history output with every projection, filter, limit, order, field diff and integrity check of the published CLI, in JSON and TOON."
+expected_result: The acceptance criteria of this item are met.
+actual_result: 141 explicit and seeded in-repo comparisons match the pinned CLI byte for byte. 206 of 208 random option combinations on copies of two real trackers match as well; the other two are the documented workspace journal refusal.
 comments[8]{created_at,author,text}:
   "2026-12-24T15:57:40.470Z",codex-sol,"Inventoried pinned history help and contracts in docs/native-history-output.md. The differential exercises projection, filters, diff and verification combinations before implementation. Missing streams remain absent in native reads."
   "2026-12-24T16:16:24.457Z",codex-sol,"The first valid corpus matched 96 of 100 cases, including real redaction and a broken chain. Four byte differences were in option and missing-stream diagnostics. The same six cursor cases passed on Linux. Targeted coverage and the final receipts are pending."
@@ -49,4 +53,5 @@ tests[8]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/native-history-output.md,project
   README.md,project
+close_reason: "Added native history output with every projection, filter, limit, order, field diff and integrity check of the published CLI, in JSON and TOON."
 body: ""
