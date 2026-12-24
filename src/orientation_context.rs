@@ -660,6 +660,9 @@ fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
     };
     let trimmed = trim_control(raw);
     if trimmed != raw {
+        if raw.contains(['\u{2028}', '\u{2029}']) {
+            return None;
+        }
         // JavaScript rejects a padded ISO time, but reads a padded date as local midnight.
         let rest = trimmed.trim_start_matches(|c| matches!(c, '0'..='9' | '+' | '-'));
         return match rest.chars().next() {
