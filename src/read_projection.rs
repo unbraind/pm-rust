@@ -27,7 +27,19 @@ pub(crate) fn decode(
     content: &str,
     projection: Projection,
 ) -> Result<ItemDocument, PmRustError> {
-    crate::item::decode_item(path, &project_text(content, projection))
+    let mut document = crate::item::decode_item(path, &project_text(content, projection))?;
+    if matches!(
+        projection,
+        Projection::Context | Projection::ContextSections
+    ) && let Some(events) = document.metadata.extra.get_mut("events")
+        && crate::orientation_context::normalize_context_events(events).is_none()
+    {
+        return Err(PmRustError::InvalidItemDocument {
+            path: path.to_owned(),
+            reason: "invalid scheduled event".to_owned(),
+        });
+    }
+    Ok(document)
 }
 
 /// Returns exactly the decoder input shared by execution and cost planning.

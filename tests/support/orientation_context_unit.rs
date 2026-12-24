@@ -896,7 +896,7 @@ fn context_api_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     assert_eq!(result["blocked_fallback"].as_array().map(Vec::len), Some(1));
     assert_eq!(result["summary"]["returned_focus"]["blocked"], 1);
-    blocked["events"] = json!([{"start_at":NOW,"recurrence":null}]);
+    blocked["events"] = json!([{"start_at":NOW}]);
     fs::write(
         workspace.pm_root().join("tasks/sample-blocked.toon"),
         toon_format::encode_default(&blocked)?,
@@ -921,7 +921,7 @@ fn context_api_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         workspace
             .context_with_global(&ContextOptions::default(), NOW, None)
-            .is_err()
+            .is_ok()
     );
     fs::remove_file(workspace.pm_root().join("tasks/sample-blocked.toon"))?;
     Ok(())
@@ -1398,14 +1398,12 @@ fn inherited_tags_and_extension_context() -> Result<(), Box<dyn std::error::Erro
         workspace.pm_root().join("tasks/sample-child.toon"),
         toon_format::encode_default(&child)?,
     )?;
-    let error = workspace
-        .context_with_global(&ContextOptions::default(), NOW, None)
-        .err()
-        .ok_or("expected deferred timezone refusal")?;
-    assert!(
-        error.to_string().contains("UTC weekly recurrence"),
-        "{error}"
-    );
+    fs::write(
+        extension.join("manifest.json"),
+        r#"{"name":"fixture","version":"1.0.0","entry":"entry.js"}"#,
+    )?;
+    let result = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert_eq!(result["agenda"]["events"][0]["date"], "2026-08-22");
     Ok(())
 }
 
@@ -1465,6 +1463,256 @@ fn weekly_calendar_contract() {
         )
     );
     assert_eq!(weekday_index("unknown"), None);
+}
+
+/// Pins UTC candidate selection and byte spelling independently of agenda rendering.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn recurring_calendar_boundaries() {
+    let occurrences = |start, rule| event_dates(&json!({"start_at":start,"recurrence":rule}), NOW);
+    assert_eq!(
+        occurrences(
+            "2026-08-19T10:00:00.000Z",
+            json!({
+                "freq":"daily","interval":2,"count":3,"until":"2026-08-27T10:00:00.000Z",
+                "exdates":["2026-08-21T12:00:00.000+02:00"]
+            })
+        ),
+        ["2026-08-23T10:00:00.000Z", "2026-08-25T10:00:00.000Z"]
+    );
+    assert_eq!(
+        occurrences(
+            "2026-08-23T00:15:00.000+05:30",
+            json!({
+                "freq":"daily","count":2,"exdates":["2026-08-22T18:45:00.000Z"]
+            })
+        ),
+        ["2026-08-23T00:15:00.000+05:30", "2026-08-23T18:45:00.000Z"]
+    );
+    assert_eq!(
+        occurrences(
+            "2026-08-19T10:00:00.000Z",
+            json!({
+                "freq":"daily","by_weekday":["wed","fri","sun"],"by_month_day":[19,21,22,23],
+                "until":"2026-08-26T10:00:00.000Z"
+            })
+        ),
+        ["2026-08-23T10:00:00.000Z"]
+    );
+    assert_eq!(
+        occurrences(
+            "2026-08-31T12:30:00.000Z",
+            json!({
+                "freq":"monthly","by_month_day":[31,30,31],"count":4,
+                "exdates":["2026-10-30T12:30:00.000Z"]
+            })
+        ),
+        [
+            "2026-08-31T12:30:00.000Z",
+            "2026-09-30T12:30:00.000Z",
+            "2026-10-31T12:30:00.000Z",
+            "2026-11-30T12:30:00.000Z"
+        ]
+    );
+    assert_eq!(
+        occurrences(
+            "2026-08-31T12:30:00.000Z",
+            json!({"freq":"monthly","interval":2,"count":4})
+        ),
+        [
+            "2026-08-31T12:30:00.000Z",
+            "2026-10-31T12:30:00.000Z",
+            "2026-12-31T12:30:00.000Z"
+        ]
+    );
+    assert_eq!(
+        event_dates(&json!({"start_at":"2028-08-23T10:00:00.000Z"}), NOW),
+        ["2028-08-23T10:00:00.000Z"]
+    );
+    let leap = json!({"start_at":"2024-02-29T04:30:00.000Z","recurrence":{"freq":"yearly","interval":2,"count":2}});
+    assert_eq!(
+        event_dates(&leap, "2027-08-22T10:00:00.000Z"),
+        ["2028-02-29T04:30:00.000Z"]
+    );
+    assert_eq!(
+        occurrences(
+            "2024-02-29T04:30:00.000Z",
+            json!({"freq":"yearly","count":4,"by_month_day":[28,29]})
+        ),
+        ["2027-02-28T04:30:00.000Z"]
+    );
+    assert!(occurrences("2023-11-26T10:00:00.000Z", json!({"freq":"daily"})).is_empty());
+    assert_eq!(
+        occurrences("2023-11-27T10:00:00.000Z", json!({"freq":"daily"})),
+        [NOW]
+    );
+    assert!(occurrences("2027-08-22T10:00:00.000Z", json!({"freq":"daily"})).is_empty());
+    assert_eq!(
+        occurrences("2027-08-22T09:59:59.999Z", json!({"freq":"daily"})),
+        ["2027-08-22T09:59:59.999Z"]
+    );
+    assert!(
+        occurrences(
+            "2026-08-23T10:00:00Z",
+            json!({"freq":"weekly","until":"2026-08-23T10:00:00Z"})
+        )
+        .is_empty()
+    );
+    assert!(
+        occurrences(
+            NOW,
+            json!({"freq":"monthly","interval":90_000_000,"count":2})
+        )
+        .len()
+            == 1
+    );
+    assert_eq!(occurrences(NOW, json!({"freq":"daily","until":NOW})), [NOW]);
+    assert!(
+        occurrences(
+            "2026-08-23T00:15:00.000+05:30",
+            json!({
+                "freq":"daily","until":"2026-08-22T18:45:00.000Z"
+            })
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        occurrences(
+            NOW,
+            json!({"freq":"weekly","by_weekday":["sat","sun"],"interval":0})
+        )
+        .len(),
+        1000
+    );
+    let ancient = "0050-08-22T10:00:00.000Z";
+    let rule = json!({"start_at":ancient,"recurrence":{"freq":"yearly","count":1}});
+    assert_eq!(
+        event_dates(&rule, "0100-08-22T10:00:00.000Z"),
+        ["0100-08-22T10:00:00.000Z"]
+    );
+    let rule = json!({"start_at":ancient,"recurrence":{"freq":"monthly","count":1}});
+    assert_eq!(
+        event_dates(&rule, "1950-08-22T10:00:00.000Z"),
+        ["1950-08-22T10:00:00.000Z"]
+    );
+}
+
+/// The published calendar takes its cap before removing terminal rows.
+#[test]
+fn recurring_calendar_closed_slot() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, _workspace, lifecycle) = workspace()?;
+    let mut closed = item("sample-closed", "closed");
+    closed["events"] = json!([{"start_at":NOW,"recurrence":{"freq":"monthly","count":1}}]);
+    let mut open = item("sample-open", "open");
+    open["events"] = json!([{"start_at":"2026-08-23T10:00:00.000Z"}]);
+    let (_, rows) = agenda(&[closed, open], &BTreeSet::new(), NOW, 1, &lifecycle);
+    assert!(rows.is_empty());
+    Ok(())
+}
+
+/// Keeps timezone projection, elapsed duration and hand-edited event validation independent.
+#[test]
+fn recurring_calendar_labels_and_validation() -> Result<(), Box<dyn std::error::Error>> {
+    for (zone, at, date) in [
+        ("America/New_York", "2026-11-01T04:30:00.000Z", "2026-11-01"),
+        ("America/New_York", "2026-11-02T04:30:00.000Z", "2026-11-01"),
+        ("US/Eastern", "2027-03-14T04:30:00.000Z", "2027-03-13"),
+        ("US/Eastern", "2027-03-15T04:30:00.000Z", "2027-03-15"),
+        ("Asia/Kolkata", "2026-08-22T18:45:00.000Z", "2026-08-23"),
+        ("-03:30", "2026-08-23T02:00:00.000Z", "2026-08-22"),
+        ("+0530", "2026-08-22T18:45:00.000Z", "2026-08-23"),
+        ("+05", "2026-08-22T19:00:00.000Z", "2026-08-23"),
+        ("-03:3", "2026-08-23T02:00:00.000Z", "2026-08-23"),
+        ("cst", "2026-08-24T00:15:00.000Z", "2026-08-23"),
+        ("America/Havana", "2026-11-05T04:30:00.000Z", "2026-11-04"),
+        ("Cuba", "2026-11-05T04:30:00.000Z", "2026-11-04"),
+        ("−03:30", "2026-08-23T02:00:00.000Z", "2026-08-22"),
+        ("SystemV/EST5EDT", "2027-03-15T04:30:00.000Z", "2027-03-14"),
+        ("SystemV/EST5EDT", "2027-05-01T04:30:00.000Z", "2027-05-01"),
+        ("SystemV/EST5EDT", "1966-05-01T04:30:00.000Z", "1966-04-30"),
+        ("SystemV/EST5", "2027-05-01T04:30:00.000Z", "2027-04-30"),
+        ("SystemV/unknown", "2027-05-01T04:30:00.000Z", "2027-05-01"),
+        ("Mars/Olympus", "2026-08-22T18:45:00.000Z", "2026-08-22"),
+    ] {
+        assert_eq!(event_day(&json!({"timezone":zone}), at), date);
+    }
+    assert_eq!(
+        event_day(
+            &json!({"all_day":true,"timezone":"America/New_York"}),
+            "2026-08-23T00:15:00.000Z"
+        ),
+        "2026-08-23"
+    );
+    assert_eq!(event_day(&json!({}), "invalid"), "");
+    assert_eq!(
+        event_end(
+            &json!({"start_at":"2026-10-31T04:30:00Z","end_at":"2026-10-31T06:00:00Z","recurrence":{"freq":"daily"}}),
+            "2026-11-02T04:30:00.000Z"
+        ),
+        "2026-11-02T06:00:00.000Z"
+    );
+    assert_eq!(
+        event_end(
+            &json!({"start_at":"2026-08-24T18:45:00.000Z","end_at":"2026-08-25T00:15:00.000+05:30","recurrence":{"freq":"daily"}}),
+            "2026-08-25T18:45:00.000Z"
+        ),
+        "2026-08-25T00:15:00.000+05:30"
+    );
+    let mut normalized = json!([{
+        "start_at":"2026-08-23","title":" Fixture ","timezone":" Mars/Olympus ",
+        "recurrence":{"freq":" MONTHLY ","interval":1,"until":"2027-01-01","by_month_day":[30,30],
+        "by_weekday":[" SUN ","sun"],"exdates":[]}
+    }]);
+    assert!(normalize_context_events(&mut normalized).is_some());
+    assert_eq!(
+        normalized,
+        json!([{
+            "start_at":"2026-08-23","title":"Fixture","timezone":"Mars/Olympus",
+            "recurrence":{"freq":"monthly","until":"2027-01-01","by_month_day":[30],"by_weekday":["sun"]}
+        }])
+    );
+    let mut same_at = json!([
+        {"start_at":NOW,"end_at":"2026-08-22T12:00:00.000Z","title":"Same"},
+        {"start_at":NOW,"end_at":"2026-08-22T11:00:00.000Z","title":"Same","recurrence":{"freq":"monthly"}},
+        {"start_at":NOW,"end_at":"2026-08-22T11:00:00.000Z","title":"Same","recurrence":{
+            "freq":"daily","exdates":["2026-08-24T10:00:00.000Z","2026-08-24T10:00:00.000Z"]
+        }}
+    ]);
+    assert!(normalize_context_events(&mut same_at).is_some());
+    assert_eq!(same_at[0]["end_at"], "2026-08-22T11:00:00.000Z");
+    assert_eq!(same_at[0]["recurrence"]["freq"], "daily");
+    assert_eq!(
+        same_at[0]["recurrence"]["exdates"],
+        json!(["2026-08-24T10:00:00.000Z"])
+    );
+    for malformed in [
+        json!({"start_at":"invalid"}),
+        json!({"start_at":NOW,"end_at":"invalid"}),
+        json!({"start_at":NOW,"end_at":NOW}),
+        json!({"start_at":NOW,"timezone":" "}),
+        json!({"start_at":NOW,"all_day":"yes"}),
+        json!({"start_at":NOW,"recurrence":{"freq":"unknown"}}),
+        json!({"start_at":NOW,"recurrence":{"freq":"daily","count":0}}),
+        json!({"start_at":NOW,"recurrence":{"freq":"daily","until":"2026-08-22"}}),
+        json!({"start_at":NOW,"recurrence":{"freq":"daily","by_weekday":["bad"]}}),
+        json!({"start_at":NOW,"recurrence":{"freq":"monthly","by_month_day":[32]}}),
+        json!({"start_at":NOW,"recurrence":{"freq":"monthly","exdates":["invalid"]}}),
+    ] {
+        assert!(normalize_context_events(&mut json!([malformed])).is_none());
+    }
+    let (_root, workspace, _) = workspace()?;
+    let mut edited = item("sample-bad-event", "open");
+    edited["events"] = json!([{"start_at":NOW,"recurrence":{"freq":"unknown"}}]);
+    fs::write(
+        workspace.pm_root().join("tasks/sample-bad-event.toon"),
+        toon_format::encode_default(&edited)?,
+    )?;
+    let result = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert_eq!(
+        result["warnings"],
+        json!(["item_list_item_read_failed:tasks/sample-bad-event.toon"])
+    );
+    Ok(())
 }
 
 /// Usage reads retain only a bounded tail and drop a clipped first line.
@@ -1566,14 +1814,24 @@ fn context_snapshot_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> 
         serde_json::to_vec(&snapshot)?,
     )?;
     assert!(context_state_boundary(&workspace, &[], None).is_ok());
+    let authoritative = fs::read(runtime.join("context-signals-context.json"))?;
     for cursor in ["one", "two"] {
         fs::write(
             runtime.join("metadata-cache-manifest.json"),
             serde_json::to_vec(&json!({"source_cursor":cursor}))?,
         )?;
+        let result = workspace.context_with_global(&ContextOptions::default(), NOW, None);
+        if cursor == "one" {
+            assert!(result.is_ok());
+        } else {
+            assert!(
+                matches!(result, Err(PmRustError::CommandRefusal { context, detail, .. })
+                if context["code"] == "unsupported_native_context" && detail.contains("invalid or stale derived ranking state"))
+            );
+        }
         assert_eq!(
-            context_state_boundary(&workspace, &[], None).is_ok(),
-            cursor == "one"
+            fs::read(runtime.join("context-signals-context.json"))?,
+            authoritative
         );
     }
     Ok(())
@@ -1677,17 +1935,17 @@ fn context_large_workspace_boundary() -> Result<(), Box<dyn std::error::Error>> 
             toon_format::encode_default(&row)?,
         )?;
     }
+    let result = workspace.context_with_global(
+        &ContextOptions {
+            no_extension_health: true,
+            ..Default::default()
+        },
+        NOW,
+        None,
+    );
     assert!(
-        workspace
-            .context_with_global(
-                &ContextOptions {
-                    no_extension_health: true,
-                    ..Default::default()
-                },
-                NOW,
-                None
-            )
-            .is_err()
+        matches!(result, Err(PmRustError::CommandRefusal { context, detail, .. })
+        if context["code"] == "unsupported_native_context" && detail.contains("10000 items"))
     );
     assert!(!workspace.pm_root().join("runtime").exists());
     Ok(())
@@ -1759,7 +2017,7 @@ fn distinct_tags_and_agenda_only() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         workspace
             .context_with_global(&ContextOptions::default(), NOW, None)
-            .is_err()
+            .is_ok()
     );
     Ok(())
 }

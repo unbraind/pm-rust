@@ -80,7 +80,7 @@ pub(crate) fn parse_stored_timestamp(value: &str) -> Option<i64> {
 }
 
 /// Resolves offset-free clocks in the supplied zone when the stored value needs it.
-fn parse_stored_timestamp_in_zone(value: &str, zone: fn() -> TimeZone) -> Option<i64> {
+pub(crate) fn parse_stored_timestamp_in_zone(value: &str, zone: fn() -> TimeZone) -> Option<i64> {
     let expanded = value.starts_with(['+', '-']);
     let (year, tail) = value.split_at_checked(if expanded { 7 } else { 4 })?;
     if year == "-000000" {

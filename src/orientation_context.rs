@@ -30,7 +30,10 @@ fn count(item: &Value, name: &str) -> usize {
 }
 /// Compares timestamps after normalizing offsets.
 fn date_compare(a: &str, b: &str) -> std::cmp::Ordering {
-    crate::list::timestamp_key(a).cmp(&crate::list::timestamp_key(b))
+    match calendar_instant(a).zip(calendar_instant(b)) {
+        Some((a, b)) if a != b => a.cmp(&b),
+        _ => crate::collation::compare(a, b),
+    }
 }
 /// Implements the structural status ordering before relevance scoring.
 fn status_rank(item: &Value, lifecycle: &Lifecycle) -> u8 {
@@ -642,11 +645,59 @@ fn calendar_timestamp(date: time::OffsetDateTime) -> String {
         date.millisecond()
     )
 }
-/// Parses an absolute calendar coordinate without consulting the process timezone.
+/// Parses the stored calendar timestamp at JavaScript's millisecond precision.
 fn calendar_instant(raw: &str) -> Option<time::OffsetDateTime> {
-    time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
+    use crate::mutation::claim_activity::{epoch_millis, parse_stored_timestamp_in_zone};
+    let millis = time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
         .ok()
-        .map(|date| date.to_offset(time::UtcOffset::UTC))
+        .filter(|_| raw.get(17..19) != Some("60"))
+        .map(epoch_millis)
+        .or_else(|| parse_stored_timestamp_in_zone(raw, || jiff::tz::TimeZone::UTC))?;
+    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).ok()
+}
+/// Intl aliases absent from IANA, with optional post-1966 rules for System V.
+const CALENDAR_ZONE_ALIASES: &str = include_str!("orientation_context/calendar_zones.tsv");
+/// Uses the event's zone for timed dates, retaining the UTC fallback for unknown names.
+fn event_day(event: &Value, at: &str) -> String {
+    use jiff::tz::{TimeZone, TimeZoneDatabase};
+    if event["all_day"] == true {
+        return at.get(..10).unwrap_or_default().to_owned();
+    }
+    let Some(at) = calendar_instant(at).and_then(|instant| {
+        jiff::Timestamp::from_millisecond(crate::mutation::claim_activity::epoch_millis(instant))
+            .ok()
+    }) else {
+        return utc_day(at);
+    };
+    let zone = text(event, "timezone");
+    let minus = zone.strip_prefix('−').map(|digits| format!("-{digits}"));
+    let zone = minus.as_deref().unwrap_or(zone);
+    let alias = CALENDAR_ZONE_ALIASES.lines().find_map(|line| {
+        let (alias, value) = line.split_once('\t')?;
+        alias.eq_ignore_ascii_case(zone).then_some(value)
+    });
+    let (zone, rule) = alias
+        .and_then(|alias| alias.split_once('|'))
+        .unwrap_or((alias.unwrap_or(zone), ""));
+    let db = TimeZoneDatabase::bundled();
+    let tz = if let Some((cutoff, rule)) = rule.split_once('|')
+        && cutoff.parse().is_ok_and(|second| at.as_second() >= second)
+    {
+        TimeZone::posix(rule)
+    } else if zone.starts_with(['+', '-'])
+        && matches!(
+            zone.as_bytes(),
+            [_, _, _] | [_, _, _, _, _] | [_, _, _, b':', _, _]
+        )
+    {
+        jiff::fmt::temporal::DateTimeParser::new().parse_time_zone_with(&db, zone)
+    } else {
+        db.get(zone)
+    };
+    tz.unwrap_or(TimeZone::UTC)
+        .to_datetime(at)
+        .date()
+        .to_string()
 }
 /// Maps the published weekday tokens onto Monday-based UTC offsets.
 fn weekday_index(token: &str) -> Option<u8> {
@@ -655,7 +706,121 @@ fn weekday_index(token: &str) -> Option<u8> {
         .position(|day| *day == token)
         .and_then(|index| u8::try_from(index).ok())
 }
-/// Expands weekly UTC recurrence with the published 365-day window and 1000-step cap.
+/// Validates and normalizes hand-edited events before the item enters context.
+pub(crate) fn normalize_context_events(events: &mut Value) -> Option<()> {
+    let events = events.as_array_mut()?;
+    for event in &mut *events {
+        let start_raw = text(event, "start_at");
+        let start = calendar_instant(start_raw)?;
+        if let Some(end) = event.get("end_at") {
+            let end = end.as_str()?;
+            if !calendar_instant(end)?
+                .cmp(&start)
+                .then_with(|| crate::collation::compare(end, start_raw))
+                .is_gt()
+            {
+                return None;
+            }
+        }
+        let event = event.as_object_mut()?;
+        for key in ["title", "description", "location", "timezone"] {
+            if let Some(value) = event.get_mut(key) {
+                let trimmed = value.as_str()?.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                *value = json!(trimmed);
+            }
+        }
+        if event
+            .get("all_day")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            return None;
+        }
+        if let Some(rule) = event.get_mut("recurrence") {
+            let freq = text(rule, "freq").trim().to_ascii_lowercase();
+            if !matches!(freq.as_str(), "daily" | "weekly" | "monthly" | "yearly") {
+                return None;
+            }
+            rule["freq"] = json!(freq);
+            for key in ["interval", "count"] {
+                if rule.get(key).is_some() && rule[key].as_u64()? == 0 {
+                    return None;
+                }
+            }
+            if rule["interval"] == 1 {
+                rule.as_object_mut()?.shift_remove("interval");
+            }
+            if let Some(until) = rule.get_mut("until") {
+                let trimmed = until.as_str()?.trim();
+                if calendar_instant(trimmed)? < start {
+                    return None;
+                }
+                *until = json!(trimmed);
+            }
+            for key in ["by_weekday", "by_month_day", "exdates"] {
+                let Some(values) = rule.get_mut(key) else {
+                    continue;
+                };
+                let mut unique = Vec::new();
+                for value in values.as_array()? {
+                    let value = match key {
+                        "by_weekday" => {
+                            let token = value.as_str()?.trim().to_ascii_lowercase();
+                            weekday_index(&token)?;
+                            json!(token)
+                        }
+                        "by_month_day" => json!(value.as_u64().filter(|n| (1..=31).contains(n))?),
+                        _ => {
+                            let at = value.as_str()?.trim();
+                            calendar_instant(at)?;
+                            json!(at)
+                        }
+                    };
+                    if !unique.contains(&value) {
+                        unique.push(value);
+                    }
+                }
+                if unique.is_empty() {
+                    rule.as_object_mut()?.shift_remove(key);
+                } else {
+                    *values = json!(unique);
+                }
+            }
+        }
+    }
+    events.sort_by(|a, b| {
+        let by = |key| crate::collation::compare(text(a, key), text(b, key));
+        date_compare(text(a, "start_at"), text(b, "start_at"))
+            .then_with(|| by("end_at").then_with(|| by("title")))
+            .then_with(|| (a["all_day"] == true).cmp(&(b["all_day"] == true)))
+            .then_with(|| {
+                by("timezone")
+                    .then_with(|| by("location"))
+                    .then_with(|| by("description"))
+            })
+            .then_with(|| {
+                crate::collation::compare(
+                    &crate::stringify_json(&a["recurrence"], false),
+                    &crate::stringify_json(&b["recurrence"], false),
+                )
+            })
+    });
+    Some(())
+}
+/// Expands the published UTC rules from the original start, with 1,000 steps
+/// and emitted rows per event, and a 365-day window exclusive at the far end.
+/// Daily steps by days, weekly anchors on Monday, monthly selects month days,
+/// and yearly uses the same month as the start. Missing days are skipped.
+/// Filters and exclusions precede count; eligible past occurrences spend count.
+/// Until is inclusive. Daily preserves the first timestamp spelling, even when
+/// that prevents a canonicalized exclusion from matching it. Duration is elapsed
+/// time. Timezone affects the timed row's date only, with UTC fallback.
+#[allow(
+    clippy::too_many_lines,
+    reason = "The shared candidate loop keeps filter and count ordering together"
+)]
 fn event_dates(event: &Value, now: &str) -> Vec<String> {
     let start_raw = text(event, "start_at");
     let Some(rule) = event.get("recurrence").filter(|rule| rule.is_object()) else {
@@ -664,65 +829,123 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
     let Some(start) = calendar_instant(start_raw) else {
         return Vec::new();
     };
+    let now_raw = now;
     let Some(now) = calendar_instant(now) else {
         return Vec::new();
     };
-    let until = rule["until"].as_str().and_then(calendar_instant);
-    let end = now + time::Duration::days(365);
-    let monday =
-        start.date() - time::Duration::days(i64::from(start.weekday().number_days_from_monday()));
-    let mut weekdays: Vec<_> = rule["by_weekday"].as_array().map_or_else(
-        || vec![start.weekday().number_days_from_monday()],
-        |days| {
-            days.iter()
-                .filter_map(Value::as_str)
-                .filter_map(weekday_index)
-                .collect()
-        },
-    );
-    weekdays.sort_unstable();
-    weekdays.dedup();
+    let until_raw = text(rule, "until");
+    let until = calendar_instant(until_raw);
+    let end = now.saturating_add(time::Duration::days(365));
+    let end_raw = calendar_timestamp(end);
+    let weekday = start.weekday().number_days_from_monday();
+    let monday = start.date() - time::Duration::days(i64::from(weekday));
+    let weekdays = rule["by_weekday"].as_array();
+    let month_days = rule["by_month_day"].as_array();
+    let freq = text(rule, "freq");
+    let mut days = match freq {
+        "daily" => vec![0],
+        "weekly" => weekdays.map_or_else(
+            || vec![weekday],
+            |days| {
+                days.iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(weekday_index)
+                    .collect()
+            },
+        ),
+        _ => month_days.map_or_else(
+            || vec![start.day()],
+            |days| {
+                days.iter()
+                    .filter_map(|day| u8::try_from(day.as_u64()?).ok())
+                    .collect()
+            },
+        ),
+    };
+    days.sort_unstable();
+    days.dedup();
     let excluded: BTreeSet<_> = rule["exdates"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter_map(calendar_instant)
+        .map(calendar_timestamp)
         .collect();
     let mut output = Vec::new();
     let mut produced = 0u64;
+    let interval =
+        i64::from(u32::try_from(rule["interval"].as_u64().unwrap_or(1)).unwrap_or(u32::MAX));
+    let day_step = match freq {
+        "daily" => Some((start.date(), 1)),
+        "weekly" => Some((monday, 7)),
+        _ => None,
+    };
+    let month_step = if freq == "yearly" { 12 } else { 1 };
     for step in 0..1000i64 {
-        for weekday in &weekdays {
-            let offset = step
-                .checked_mul(rule["interval"].as_i64().unwrap_or(1))
-                .and_then(|value| value.checked_mul(7))
-                .and_then(|value| value.checked_add(i64::from(*weekday)));
-            let Some(date) = offset
-                .and_then(|days| days.checked_mul(86_400))
-                .and_then(|seconds| monday.checked_add(time::Duration::seconds(seconds)))
-            else {
-                return output;
+        for &day in &days {
+            let stride = step * interval;
+            let date = if let Some((base, unit)) = day_step {
+                let Some(date) =
+                    base.checked_add(time::Duration::days(stride * unit + i64::from(day)))
+                else {
+                    return output;
+                };
+                date
+            } else {
+                let month = i64::from(u8::from(start.month()) - 1) + stride * month_step;
+                let year = i64::from(start.year()) + month.div_euclid(12);
+                let month = time::Month::January
+                    .nth_next(month.rem_euclid(12).try_into().unwrap_or_default());
+                // Date.UTC interprets years 0 through 99 as 1900 through 1999,
+                // which fail the oracle's round-trip check (monthly first pivots the month).
+                if !(0..=9999).contains(&year) || (freq == "yearly" && year < 100) {
+                    continue;
+                }
+                let year =
+                    i32::try_from(if year < 100 { year + 1900 } else { year }).unwrap_or_default();
+                let Ok(date) = time::Date::from_calendar_date(year, month, day) else {
+                    continue;
+                };
+                date
             };
             let candidate = start.replace_date(date);
-            if rule["by_month_day"].as_array().is_some_and(|days| {
+            if weekdays.is_some_and(|days| {
+                !days.iter().any(|day| {
+                    day.as_str().and_then(weekday_index)
+                        == Some(candidate.weekday().number_days_from_monday())
+                })
+            }) || month_days.is_some_and(|days| {
                 !days
                     .iter()
                     .any(|day| day.as_u64() == Some(u64::from(candidate.day())))
             }) {
                 continue;
             }
-            if candidate < start {
+            let at = if freq == "daily" && step == 0 {
+                start_raw.to_owned()
+            } else {
+                calendar_timestamp(candidate)
+            };
+            let compare = |instant, raw| {
+                candidate
+                    .cmp(&instant)
+                    .then_with(|| crate::collation::compare(&at, raw))
+            };
+            if compare(start, start_raw).is_lt() {
                 continue;
             }
-            if until.is_some_and(|until| candidate > until) || candidate >= end {
+            if until.is_some_and(|until| compare(until, until_raw).is_gt())
+                || !compare(end, &end_raw).is_lt()
+            {
                 return output;
             }
-            if excluded.contains(&candidate) {
+            if excluded.contains(&at) {
                 continue;
             }
             produced += 1;
-            if candidate >= now {
-                output.push(calendar_timestamp(candidate));
+            if !compare(now, now_raw).is_lt() {
+                output.push(at);
             }
             if produced >= rule["count"].as_u64().unwrap_or(u64::MAX) || output.len() >= 1000 {
                 return output;
@@ -779,8 +1002,10 @@ fn event_end(event: &Value, at: &str) -> Value {
         && let Some(((start, end), at)) = calendar_instant(text(event, "start_at"))
             .zip(calendar_instant(text(event, "end_at")))
             .zip(calendar_instant(at))
+        && end > start
+        && let Some(end) = at.checked_add(end - start)
     {
-        return json!(calendar_timestamp(at + (end - start)));
+        return json!(calendar_timestamp(end));
     }
     event["end_at"].clone()
 }
@@ -832,25 +1057,7 @@ fn agenda(
                 row["event_timezone"] = event["timezone"].clone();
                 row["event_recurring"] = json!(event["recurrence"].is_object());
                 row["event_recurrence_rule"] = recurrence_summary(&event["recurrence"]);
-                if event["all_day"] == true {
-                    row["date"] = json!(at.get(..10).unwrap_or_default());
-                }
-            }
-            if focus_ids.contains(text(item, "id")) {
-                row = json!({"at":at,"date":utc_day(&at),"kind":kind,"item_id":item["id"],"reference_only":true});
-                if let Some(event) = event {
-                    row["event_title"] = event
-                        .get("title")
-                        .cloned()
-                        .unwrap_or_else(|| item["title"].clone());
-                    row["event_recurring"] = json!(event["recurrence"].is_object());
-                    if event["all_day"] == true {
-                        row["date"] = json!(at.get(..10).unwrap_or_default());
-                    }
-                }
-                if kind == "reminder" {
-                    row["reminder_text"] = message;
-                }
+                row["date"] = json!(event_day(event, &at));
             }
             rows.push((row, item["priority"].as_u64().unwrap_or_default()));
         }
@@ -862,7 +1069,10 @@ fn agenda(
             .then_with(|| crate::collation::compare(text(a, "kind"), text(b, "kind")))
             .then_with(|| crate::collation::compare(text(a, "event_title"), text(b, "event_title")))
             .then_with(|| {
-                crate::collation::compare(text(a, "reminder_text"), text(b, "reminder_text"))
+                crate::collation::compare(
+                    a["reminder_text"].as_str().unwrap_or("null"),
+                    b["reminder_text"].as_str().unwrap_or("null"),
+                )
             })
     });
     // Calendar applies its cap before context excludes terminal events.
@@ -874,6 +1084,21 @@ fn agenda(
             !corpus.iter().any(|item| {
                 item["id"] == row["item_id"] && lifecycle.terminal(text(item, "status"))
             })
+        })
+        .map(|row| {
+            if !focus_ids.contains(text(&row, "item_id")) {
+                return row;
+            }
+            let mut reference = json!({"at":row["at"],"date":row["date"],"kind":row["kind"],"item_id":row["item_id"],"reference_only":true});
+            match text(&row, "kind") {
+                "event" => {
+                    reference["event_title"] = row["event_title"].clone();
+                    reference["event_recurring"] = row["event_recurring"].clone();
+                }
+                "reminder" => reference["reminder_text"] = row["reminder_text"].clone(),
+                _ => {}
+            }
+            reference
         })
         .collect();
     let ids: BTreeSet<_> = rows.iter().map(|row| text(row, "item_id")).collect();
@@ -1315,26 +1540,6 @@ impl Workspace {
                 json!({"code":"unsupported_native_context"}),
             ));
         }
-        if corpus.iter().any(|item| {
-            item["events"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|event| {
-                    event
-                        .get("recurrence")
-                        .is_some_and(|rule| rule.is_object() && rule["freq"] != "weekly")
-                        || event["timezone"]
-                            .as_str()
-                            .is_some_and(|zone| !matches!(zone, "UTC" | "Etc/UTC"))
-                })
-        }) {
-            return Err(crate::collections::refusal(
-                "Native brief context supports UTC weekly recurrence; other recurrence frequencies and non-UTC scheduled events require the published pm CLI.",
-                2,
-                json!({"code":"unsupported_native_context"}),
-            ));
-        }
         let mut items: Vec<_> = corpus
             .iter()
             .filter(|item| !lifecycle.terminal(text(item, "status")))
@@ -1642,6 +1847,9 @@ impl Workspace {
             }
         }
         project_tags(&mut result, options.no_tags);
+        if intent.is_none() {
+            append_item_warnings(&mut result, std::mem::take(&mut item_warnings));
+        }
         if packed_active.is_empty() && packed_blocked.is_empty() && events.is_empty() {
             result["suggestions"] = json!([
                 "pm create --type Task --title \"...\" to add a new work item",
@@ -1658,8 +1866,6 @@ impl Workspace {
         result["omission_receipt"] = json!({"has_omissions":!groups.is_empty(),"omitted_field_group_count":groups.len(),"omitted_field_groups":groups,"summary_scope":"matching_items"});
         if let Some(intent) = &intent {
             result = intent.attach(result.into(), original, item_warnings).value;
-        } else {
-            append_item_warnings(&mut result, item_warnings);
         }
         if options.after.is_some() && result["context_intent"]["result_omitted"] != true {
             crate::pagination::project_continuation(&mut result, fingerprint);

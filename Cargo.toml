@@ -23,7 +23,7 @@ base64 = "0.23.1"
 clap = { version = "4.5.50", features = ["derive"] }
 icu_collator = "2"
 icu_locale = "2"
-jiff = "1.0.2"
+jiff = { version = "1.0.2", features = ["tzdb-bundle-always"] }
 ryu-js = "1.0.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
