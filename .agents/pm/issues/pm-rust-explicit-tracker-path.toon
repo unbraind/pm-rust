@@ -1,0 +1,34 @@
+id: pm-rust-explicit-tracker-path
+title: An explicit --pm-path below a tracker uses the tracker above it
+description: The published CLI refuses a path that holds no tracker. pm-rust walks up and reads or writes the tracker it finds there.
+type: Issue
+status: closed
+priority: 1
+tags[2]: parity,safety
+created_at: "2026-12-24T22:52:45.687Z"
+updated_at: "2026-12-24T23:51:29.976Z"
+deadline: "2026-12-26T00:00:00.000Z"
+closed_at: "2026-12-24T23:51:29.959Z"
+completed_at: "2026-12-24T23:51:29.959Z"
+author: claude-orchestrator
+estimated_minutes: 120
+acceptance_criteria: "An explicit path without a tracker is refused with the published diagnostics and exit code 3 for reads and writes, and no file changes. A call without a path still finds a tracker above the current folder."
+resolution: "Workspace::select refuses a path without a tracker, and discovery recognizes trackers that init created directly in a folder."
+expected_result: Reads and writes with an explicit path never reach a tracker above it.
+actual_result: "11 commands on 5 kinds of paths match the published CLI byte for byte, and the stored files stay unchanged."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-rust-symlinked-root-cursors,related,"2026-12-24T22:52:45.687Z",claude-orchestrator,"cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-24T23:51:27.904Z",claude-orchestrator,"Trackers that init creates directly in a chosen folder are supported now as well; pm-rust skipped them and used a tracker above. The folder counts only when settings.json has id_prefix. The published CLI accepts any settings.json there, reported as pm-cli#1902."
+files[5]{path,scope}:
+  src/collections.rs,project
+  src/main.rs,project
+  src/workspace.rs,project
+  tests/orientation_differential.rs,project
+  tests/support/workspace_unit.rs,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test --test orientation_differential explicit_paths,project,claude-orchestrator,"2026-12-24T23:51:26.589Z",local_mutation,fix/explicit-tracker-path
+docs[1]{path,scope}:
+  docs/COMPATIBILITY.md,project
+close_reason: "Fixed: an explicit path selects only the tracker it names. Other paths are refused with the published diagnostics, and nothing is written."
+body: "With a tracker in proj, 'pm-rust --pm-path proj/src create ...' writes the item into proj/.agents/pm. The published CLI answers the same path with tracker_not_initialized and exit code 3. An explicit path selects a tracker root or a folder with .agents/pm directly below it. Only a call without a path looks in the folders above. A missing path gives exit code 2 and a filesystem message in pm-rust, and tracker_not_initialized with exit code 3 in the published CLI."

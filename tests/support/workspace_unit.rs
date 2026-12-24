@@ -102,21 +102,18 @@ fn query_override_names_the_tracker_and_keeps_the_read_path()
     std::fs::create_dir_all(&tracker)?;
     std::fs::create_dir_all(&nested)?;
     std::fs::write(tracker.join("settings.json"), "{}")?;
-    for explicit in [false, true] {
-        let ordinary = super::Workspace::discover(&nested)?;
-        let workspace = super::Workspace::discover_for_query(&nested, explicit)?;
-        assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
-        if !explicit {
-            assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
-        }
-    }
+    let ordinary = super::Workspace::discover(&nested)?;
+    let workspace = super::Workspace::discover_for_query(&nested, false)?;
+    assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
+    assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
     #[cfg(unix)]
     {
         // The link is less deep than its target, so its lexical ancestors are other folders.
         let link = directory.path().join("link");
         std::os::unix::fs::symlink(&nested, &link)?;
-        let workspace = super::Workspace::discover_for_query(&link, true)?;
+        let workspace = super::Workspace::discover(&link)?;
         assert_eq!(workspace.query_pm_root(), workspace.pm_root());
+        assert!(super::Workspace::discover_for_query(&link, true).is_err());
         let alias = directory.path().join("alias");
         std::os::unix::fs::symlink(directory.path().join("work/project"), &alias)?;
         let workspace = super::Workspace::discover_for_query(&alias, true)?;
@@ -153,13 +150,11 @@ fn followed_links_match_the_published_working_directory() -> Result<(), Box<dyn 
     std::fs::write(base.join("project/.agents/pm/settings.json"), "{}")?;
     assert_eq!(super::follow_links(&nested)?, nested);
     let missing = base.join("missing");
-    for explicit in [false, true] {
-        assert!(matches!(
-            super::Workspace::discover_for_query(&missing, explicit),
-            Err(PmRustError::Io { path, source })
-                if path == missing && source.kind() == io::ErrorKind::NotFound
-        ));
-    }
+    assert!(matches!(
+        super::Workspace::discover_for_query(&missing, false),
+        Err(PmRustError::Io { path, source })
+            if path == missing && source.kind() == io::ErrorKind::NotFound
+    ));
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
@@ -748,5 +743,64 @@ fn round7_parent_index_encoding_modes() -> Result<(), Box<dyn std::error::Error>
         drop(held);
     }
     assert_eq!(std::fs::read(path)?, [0xff]);
+    Ok(())
+}
+
+/// An explicit path selects itself or the tracker directly below it, never one above.
+#[test]
+fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let project = std::fs::canonicalize(directory.path())?;
+    let root = project.join(".agents/pm");
+    let nested = project.join("app");
+    std::fs::create_dir_all(&root)?;
+    std::fs::create_dir_all(&nested)?;
+    std::fs::write(root.join("settings.json"), "{}")?;
+    // An unrelated settings file beside the tracker does not hide it.
+    for unrelated in [false, true] {
+        if unrelated {
+            std::fs::write(project.join("settings.json"), "{}")?;
+        }
+        for path in [&project, &root] {
+            assert_eq!(super::Workspace::select(path)?.pm_root(), root);
+        }
+    }
+    let file = root.join("settings.json");
+    for (path, code, exit) in [
+        (&nested, "tracker_not_initialized", 3),
+        (&project.join("absent"), "tracker_root_missing", 3),
+        (&file, "tracker_root_not_directory", 2),
+    ] {
+        assert!(matches!(
+            super::Workspace::select(path),
+            Err(PmRustError::CommandRefusal { context, exit_code, .. })
+                if context["code"] == code && exit_code == exit
+        ));
+    }
+    // A folder with its own settings file is no reason to use the tracker above it.
+    std::fs::write(nested.join("settings.json"), "{}")?;
+    assert!(matches!(
+        super::Workspace::select(&nested),
+        Err(PmRustError::TrackerNotFound { start }) if start == nested
+    ));
+    assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
+    // `init` with an explicit path creates the tracker in that folder itself.
+    std::fs::write(nested.join("settings.json"), r#"{"id_prefix":"app-"}"#)?;
+    std::fs::create_dir(nested.join("inner"))?;
+    assert_eq!(super::Workspace::select(&nested)?.pm_root(), nested);
+    assert_eq!(crate::collections::project_root(&nested), nested);
+    assert_eq!(crate::collections::project_root(&root), project);
+    assert!(super::Workspace::select(std::path::Path::new("")).is_err());
+    // Without a tracker above, a foreign settings file is refused by discovery itself.
+    let plain = tempfile::tempdir()?;
+    std::fs::write(plain.path().join("settings.json"), "[]")?;
+    assert!(matches!(
+        super::Workspace::select(plain.path()),
+        Err(PmRustError::TrackerNotFound { .. })
+    ));
+    assert_eq!(
+        super::Workspace::discover(&nested.join("inner"))?.pm_root(),
+        nested
+    );
     Ok(())
 }

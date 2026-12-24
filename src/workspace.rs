@@ -104,21 +104,7 @@ impl Workspace {
     /// or [`PmRustError::TrackerNotFound`] when no tracker marker exists.
     pub fn discover(start: &Path) -> Result<Self, PmRustError> {
         let supplied = start;
-        let resolved = std::path::absolute(supplied).map_err(|source| PmRustError::Io {
-            path: supplied.to_path_buf(),
-            source,
-        })?;
-        let mut query_current =
-            resolved
-                .components()
-                .fold(PathBuf::new(), |mut root, component| {
-                    if component == std::path::Component::ParentDir {
-                        root.pop();
-                    } else {
-                        root.push(component.as_os_str());
-                    }
-                    root
-                });
+        let mut query_current = lexical_path(supplied)?;
         let mut current = fs::canonicalize(supplied).map_err(|source| PmRustError::Io {
             path: supplied.to_path_buf(),
             source,
@@ -144,12 +130,41 @@ impl Workspace {
                 let lexical = query_current.join(".agents").join("pm");
                 return Ok(Self::discovered(candidate, lexical));
             }
+            if is_root_layout(&current) {
+                return Ok(Self::discovered(current, query_current));
+            }
             if !current.pop() {
                 return Err(PmRustError::TrackerNotFound {
                     start: discovery_start,
                 });
             }
             query_current.pop();
+        }
+    }
+
+    /// Selects the tracker that an explicit path names: the tracker root itself or
+    /// the `.agents/pm` folder directly below it. The folders above stay out of it.
+    ///
+    /// # Errors
+    /// Returns the published refusal when the path holds no tracker, and the errors
+    /// of [`Self::discover`] otherwise.
+    pub fn select(path: &Path) -> Result<Self, PmRustError> {
+        let lexical = lexical_path(path)?;
+        if ["settings.json", ".agents/pm/settings.json"]
+            .iter()
+            .all(|marker| !path.join(marker).is_file())
+        {
+            return Err(unusable_root(&lexical));
+        }
+        let workspace = Self::discover(path)?;
+        let named = fs::canonicalize(path)
+            .is_ok_and(|root| [root.join(".agents/pm"), root].contains(&workspace.pm_root));
+        if named {
+            Ok(workspace)
+        } else {
+            Err(PmRustError::TrackerNotFound {
+                start: path.to_path_buf(),
+            })
         }
     }
 
@@ -172,15 +187,15 @@ impl Workspace {
     /// Returns the same discovery errors as [Self::discover].
     #[doc(hidden)]
     pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
-        let start = if explicit {
-            start.to_path_buf()
+        let mut workspace = if explicit {
+            Self::select(start)?
         } else {
-            follow_links(start).map_err(|source| PmRustError::Io {
+            let start = follow_links(start).map_err(|source| PmRustError::Io {
                 path: start.to_path_buf(),
                 source,
-            })?
+            })?;
+            Self::discover(&start)?
         };
-        let mut workspace = Self::discover(&start)?;
         workspace.query_root_override = Some(workspace.query_pm_root.clone());
         Ok(workspace)
     }
@@ -660,6 +675,76 @@ fn read_item_text(path: &Path) -> Result<String, PmRustError> {
 /// Strictly decodes the complete authoritative file selected by its listing entry.
 fn read_item(path: &Path) -> Result<ItemDocument, PmRustError> {
     decode_item(path, &read_item_text(path)?)
+}
+
+/// Whether a folder is a tracker root outside `.agents/pm`, as `init` creates it for an
+/// explicit path. Only pm's own settings count, because editors use the same file name.
+fn is_root_layout(folder: &Path) -> bool {
+    fs::read(folder.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|settings| settings["id_prefix"].is_string())
+}
+
+/// Makes a path absolute and folds its parent components without reading the disk.
+fn lexical_path(path: &Path) -> Result<PathBuf, PmRustError> {
+    let resolved = std::path::absolute(path).map_err(|source| PmRustError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(resolved
+        .components()
+        .fold(PathBuf::new(), |mut root, component| {
+            if component == std::path::Component::ParentDir {
+                root.pop();
+            } else {
+                root.push(component.as_os_str());
+            }
+            root
+        }))
+}
+
+/// Refuses an explicit path without a tracker with the published diagnostics.
+fn unusable_root(root: &Path) -> PmRustError {
+    let name = root.to_string_lossy();
+    if root.exists() && !root.is_dir() {
+        return PmRustError::CommandRefusal {
+            detail: format!("Tracker root is not a directory at {name}."),
+            exit_code: 2,
+            context: serde_json::json!({
+                "code": "tracker_root_not_directory",
+                "next_steps": ["Pass a tracker directory, usually <workspace>/.agents/pm, rather than a file path."],
+            }),
+        };
+    }
+    let (code, missing, step) = if root.exists() {
+        (
+            "tracker_not_initialized",
+            "",
+            "Initialize the selected tracker root with the emitted retry.",
+        )
+    } else {
+        (
+            "tracker_root_missing",
+            " Tracker root does not exist.",
+            "Confirm the tracker root path or initialize it with the emitted retry.",
+        )
+    };
+    let mut retry = crate::pm_path_args(&name);
+    retry.extend(["init", "--defaults", "--agent-guidance", "skip"].map(str::to_owned));
+    PmRustError::CommandRefusal {
+        detail: format!("Tracker is not initialized at {name}.{missing} Run pm init first."),
+        exit_code: 3,
+        context: serde_json::json!({
+            "code": code,
+            "title": "Tracker is not initialized",
+            "required": "Select an existing tracker with --pm-path/PM_PATH, or initialize the default .agents/pm storage.",
+            "why": "Most commands require settings in an explicitly selected root, an ancestor root-layout tracker, or the default .agents/pm directory.",
+            "examples": ["pm init", "pm init acme"],
+            "next_steps": [step],
+            "recovery": {"suggested_retry_args": retry},
+        }),
+    }
 }
 
 /// Resolves every link as Node's `realpathSync` does. All other components keep

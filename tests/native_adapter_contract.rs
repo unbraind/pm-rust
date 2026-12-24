@@ -1041,7 +1041,7 @@ fn cli_workspace_commands_refuse_missing_trackers_without_git() -> TestResult {
             .output()?;
         assert!(!output.status.success(), "{args:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("no pm tracker found"),
+            String::from_utf8_lossy(&output.stderr).contains("Tracker is not initialized"),
             "{args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );

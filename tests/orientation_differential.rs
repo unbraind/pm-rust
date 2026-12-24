@@ -4270,3 +4270,171 @@ fn symlinked_root_cursors_match_oracle() -> TestResult {
     }
     Ok(())
 }
+
+/// An explicit path without a tracker is refused like the published CLI, for reads and
+/// writes, although a folder above it holds one.
+#[test]
+fn explicit_paths_never_select_a_tracker_above_them() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("explicit tracker path") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let root = tempfile::tempdir()?;
+    assert!(
+        oracle(&driver, root.path(), &["init", "sample-", "--defaults"])?
+            .status
+            .success()
+    );
+    fixture(root.path(), &[item("sample-root", "Task", "open", 1)])?;
+    fs::create_dir_all(root.path().join("src/deep"))?;
+    let tracker = root.path().join(".agents/pm");
+    // Every stored record and lock with its bytes, so any write shows.
+    let stored = || -> Result<Vec<(PathBuf, Vec<u8>)>, std::io::Error> {
+        let mut files = Vec::new();
+        for folder in ["tasks", "history", "locks"] {
+            for entry in fs::read_dir(tracker.join(folder)).into_iter().flatten() {
+                let path = entry?.path();
+                files.push((path.clone(), fs::read(path)?));
+            }
+        }
+        files.sort();
+        Ok(files)
+    };
+    let before = stored()?;
+    assert!(!before.is_empty());
+    let create = [
+        "create",
+        "--id",
+        "sample-new",
+        "--title",
+        "New",
+        "--type",
+        "Task",
+        "--author",
+        "probe",
+    ];
+    let commands: [&[&str]; 11] = [
+        &["list"],
+        &["list", "--json"],
+        &["get", "sample-root"],
+        &["context", "--json"],
+        &["history", "sample-root", "--json"],
+        &["files", "sample-root", "--json"],
+        &["claim", "sample-root", "--json"],
+        &["close", "sample-root", "done", "--json"],
+        &["comment", "sample-root", "hi", "--author", "probe"],
+        &["update", "sample-root", "--status", "open"],
+        &create,
+    ];
+    for path in [
+        "src",
+        "src/deep",
+        "absent",
+        ".agents",
+        ".agents/pm/settings.json",
+    ] {
+        let selected = root.path().join(path);
+        let selected = selected.to_str().ok_or("tracker path")?;
+        for command in commands {
+            let mut args = vec!["--pm-path", selected];
+            args.extend(command);
+            let expected = oracle(&driver, root.path(), &args)?;
+            assert!(!expected.status.success(), "{args:?}");
+            compare(&expected, &native(root.path(), &args)?, &args);
+        }
+    }
+    assert_eq!(stored()?, before);
+    // Without a path, the same folder still finds the tracker above it.
+    let deep = root.path().join("src/deep");
+    for output in [
+        oracle(&driver, &deep, &["list"])?,
+        native(&deep, &["list"])?,
+    ] {
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("sample-root"));
+    }
+    Ok(())
+}
+
+/// `init` with an explicit path creates the tracker in that folder itself. Reads, writes
+/// and project paths there match, although a folder above holds another tracker.
+#[test]
+fn root_layout_tracker_matches_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("root layout tracker") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = orientation_driver(scratch.path(), &published)?;
+    let sides = [tempfile::tempdir()?, tempfile::tempdir()?];
+    for side in &sides {
+        for args in [
+            &["init", "outer-", "--defaults"][..],
+            &["--pm-path", "tracker", "init", "sample-", "--defaults"],
+        ] {
+            assert!(oracle(&driver, side.path(), args)?.status.success());
+        }
+        fs::create_dir_all(side.path().join("tracker/src"))?;
+        fs::write(side.path().join("tracker/src/in.txt"), "text")?;
+        // Both sides start from the same record, because identifiers are otherwise random.
+        let created = native(
+            side.path(),
+            &[
+                "--pm-path",
+                "tracker",
+                "create",
+                "--id",
+                "sample-one",
+                "--title",
+                "One",
+                "--type",
+                "Task",
+                "--author",
+                "probe",
+            ],
+        )?;
+        assert!(created.status.success());
+        assert!(side.path().join("tracker/tasks/sample-one.toon").is_file());
+    }
+    let link = "path=src/in.txt,scope=project";
+    for command in [
+        &["files", "sample-one", "--add", link, "--json"][..],
+        &["files", "sample-one", "--json"],
+        &["deps", "sample-one", "--json"],
+        &["claim", "sample-one", "--author", "probe", "--json"],
+        &["release", "sample-one", "--author", "probe", "--json"],
+    ] {
+        let mut args = vec!["--pm-path", "tracker"];
+        args.extend(command);
+        let expected = oracle(&driver, sides[0].path(), &args)?;
+        assert!(expected.status.success(), "{args:?}");
+        let actual = native(sides[1].path(), &args)?;
+        let clock = |output: &Output| -> Result<Value, serde_json::Error> {
+            let mut value: Value = serde_json::from_slice(&output.stdout)?;
+            strip_clock(&mut value);
+            Ok(value)
+        };
+        assert_eq!(clock(&actual)?, clock(&expected)?, "{args:?}");
+    }
+    for side in &sides {
+        assert!(
+            !side
+                .path()
+                .join(".agents/pm/tasks/sample-one.toon")
+                .exists()
+        );
+    }
+    Ok(())
+}
+
+/// Removes write times, which only the published side can fix.
+fn strip_clock(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|key, _| !matches!(key.as_str(), "updated_at" | "now" | "revision"));
+            fields.values_mut().for_each(strip_clock);
+        }
+        Value::Array(values) => values.iter_mut().for_each(strip_clock),
+        _ => {}
+    }
+}

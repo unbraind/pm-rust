@@ -134,11 +134,15 @@ fn run_with_io(
     reader: &mut dyn Read,
     writer: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let discover = || Workspace::discover(&cli.workspace);
-    let discover_query = || {
-        let explicit = Invocation::parse(&raw_invocation()).scope().is_some();
-        Workspace::discover_for_query(&cli.workspace, explicit)
+    let explicit = Invocation::parse(&raw_invocation()).scope().is_some();
+    let discover = || {
+        if explicit {
+            Workspace::select(&cli.workspace)
+        } else {
+            Workspace::discover(&cli.workspace)
+        }
     };
+    let discover_query = || Workspace::discover_for_query(&cli.workspace, explicit);
     match cli.command {
         Command::Capabilities {
             protocol,
@@ -2130,8 +2134,10 @@ fn write_command_refusal_to(
         .map(|index| args[index].as_str());
     let terminal_close = terminal_close_refusal(payload, command);
     let json = json_requested(args);
+    let uninitialized = uninitialized_tracker(context);
     let structured = json
         || (context["code"] != "close_validation_missing_fields"
+            && !unusable_tracker(context)
             && !terminal_close
             && !matches!(
                 context["code"].as_str(),
@@ -2157,6 +2163,17 @@ fn write_command_refusal_to(
     }
     if structured {
         write_json_to(writer, &payload)
+    } else if uninitialized {
+        writeln!(
+            writer,
+            "Error: {}",
+            payload["title"].as_str().unwrap_or(detail)
+        )?;
+        if let Some(retry) = payload["recovery"]["suggested_retry"].as_str() {
+            writeln!(writer, "Run: {retry}")?;
+        }
+        writeln!(writer, "Use --json for full recovery details.")?;
+        Ok(())
     } else {
         if matches!(command, Some("close" | "update")) {
             escape_mutation_display(&mut payload);
@@ -2261,6 +2278,42 @@ fn remove_unscoped_recovery(payload: &mut serde_json::Value) {
     });
 }
 
+/// Whether a refusal reports an explicit path that holds no tracker yet.
+fn uninitialized_tracker(context: &serde_json::Value) -> bool {
+    matches!(
+        context["code"].as_str(),
+        Some("tracker_not_initialized" | "tracker_root_missing")
+    )
+}
+
+/// Whether a refusal rejects the explicit tracker path itself.
+fn unusable_tracker(context: &serde_json::Value) -> bool {
+    uninitialized_tracker(context) || context["code"] == "tracker_root_not_directory"
+}
+
+/// Names the command that would initialize the selected tracker root.
+fn uninitialized_error_json(
+    detail: &str,
+    context: &serde_json::Value,
+    args: &[String],
+    exit_code: u8,
+) -> serde_json::Value {
+    let mut payload = ownership_error_json(detail, context, args);
+    let retry = context["recovery"]["suggested_retry_args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    set_recovery_command(&mut payload["recovery"], "suggested_retry", &retry);
+    payload["recovery"]["suggested_retry_args"] = serde_json::json!(retry);
+    payload["exit_code"] = serde_json::json!(exit_code);
+    let surface = args.iter().find(|word| *word != "item");
+    payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":exit_code});
+    payload
+}
+
 /// Preserves ordinary command refusals and the published unhandled-error envelope.
 fn command_error_json(
     detail: &str,
@@ -2273,6 +2326,9 @@ fn command_error_json(
     }
     if context["code"] == "unknown_error" {
         return unhandled_error_json(detail, exit_code);
+    }
+    if uninitialized_tracker(context) {
+        return uninitialized_error_json(detail, context, args, exit_code);
     }
     if let Some(recovery) = context["recovery"]
         .as_object()
@@ -3009,7 +3065,9 @@ fn ownership_error_json(
     args: &[String],
 ) -> serde_json::Value {
     let mut recovery_args = args.to_vec();
-    if context["code"] == "lock_conflict" && args.first().is_some_and(|arg| arg == "comment") {
+    if (context["code"] == "lock_conflict" || unusable_tracker(context))
+        && args.first().is_some_and(|arg| arg == "comment")
+    {
         "comments".clone_into(&mut recovery_args[0]);
         recovery_args.insert(0, "item".to_owned());
     }
@@ -3175,6 +3233,9 @@ fn apply_close_error_recovery(
     context: &serde_json::Value,
     args: &[String],
 ) {
+    if uninitialized_tracker(context) {
+        return;
+    }
     if args.first().is_some_and(|command| command == "close")
         && let Some(recovery) = context["recovery"].as_object()
     {

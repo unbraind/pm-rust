@@ -10,7 +10,7 @@ pub const VALIDATE_CLOSE_DEFAULT: &str = "warn";
 #[derive(Debug, Parser)]
 #[command(name = "pm-rust", version, about = "Rust-native pm workspace reader")]
 pub struct Cli {
-    /// Workspace, nested path, or `.agents/pm` tracker root.
+    /// Project folder or tracker root. Without it, the folders above are searched too.
     #[arg(long, aliases = ["pm-path", "path"], default_value = ".")]
     pub workspace: PathBuf,
     /// Requested native operation.
