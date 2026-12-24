@@ -1664,8 +1664,8 @@ fn unreadable_ownership_locks_preserve_the_incumbent() -> Result<(), Box<dyn std
     #[cfg(windows)]
     assert!(matches!(
         &result,
-        Err(PmRustError::Io { path, source })
-            if *path == lock && source.raw_os_error() == Some(32)
+        Err(PmRustError::OwnershipRefusal { context, .. })
+            if context["code"] == "lock_conflict" && context["recovery"]["retry_after_ms"] == 250
     ));
     #[cfg(unix)]
     assert!(matches!(

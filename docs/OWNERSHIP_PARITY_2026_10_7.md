@@ -121,6 +121,13 @@ source is restored before verification and commit. Windows execution and exact
 coverage are established by the candidate's native Windows aggregate, rather
 than inferred from the cross-compilation check.
 
+Superseded on 2026-12-23: a sharing violation during the diagnostic read now
+returns the lock conflict with its retry advice. The published CLI
+also classifies a busy lock file as contention and treats its unreadable owner
+details as a warning. Both fixtures assert the conflict, unchanged item and history bytes, and a successful
+claim after the handle is released. Structural faults and denied
+permissions still return the original I/O error.
+
 The independent [toon-format repair, PR #72](https://github.com/unbraind/pm-rust/pull/72)
 upgrades the codec and oracle to 2026.10.9. These candidates are deliberately
 verified separately. Package context links to the companion tracker for session

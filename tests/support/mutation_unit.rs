@@ -3754,8 +3754,8 @@ fn unreadable_incumbent_requires_force_when_governed() -> Result<(), Box<dyn std
     let settings = locks(1800);
     assert!(matches!(
         acquire_lock_attempt(&pm_root, "sample-held", "load-agent", settings.locks.ttl_seconds, false, TS),
-        Err(PmRustError::OwnershipRefusal { context, .. })
-            if context["code"] == "stale_lock_requires_override"
+        Err(PmRustError::OwnershipRefusal { context, detail })
+            if context["code"] == "stale_lock_requires_override" && detail.contains("lock_info_read_failed")
     ));
     assert!(path.exists());
     drop(acquire_lock_attempt(
@@ -3786,6 +3786,10 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
         .ok_or("exclusive incumbent read succeeded")?;
     assert_eq!(error.raw_os_error(), Some(32), "{error:?}");
     assert!(lock_error_is_contention(&path, &error));
+    let error = observe_incumbent(&path)
+        .err()
+        .ok_or("exclusive incumbent observation succeeded")?;
+    assert_eq!(error.raw_os_error(), Some(32), "{error:?}");
     // Check both native contention codes without accepting other uncategorized
     // errors or hiding a structural fault at the lock path.
     let occupied = pm_root.join("locks/directory.lock");
@@ -3794,7 +3798,13 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
         let source = std::io::Error::from_raw_os_error(code);
         assert!(lock_error_is_contention(&path, &source));
         assert!(!lock_error_is_contention(&occupied, &source));
+        assert!(lock_sharing_violation(&source));
     }
+    // Acquisition retries a denied open because a pending delete looks the same.
+    // A diagnostic read keeps it as an I/O error, since waiting grants no access.
+    let denied = std::io::Error::from_raw_os_error(5);
+    assert!(lock_error_is_contention(&path, &denied));
+    assert!(!lock_sharing_violation(&denied));
     assert!(!lock_error_is_contention(
         &path,
         &std::io::Error::from_raw_os_error(34)
@@ -3838,6 +3848,42 @@ fn acquisition_and_recheck_preserve_exclusively_held_receipts()
     ));
     drop(held);
     assert_eq!(fs::read_to_string(path)?, raw);
+    Ok(())
+}
+
+/// A sharing denial at either session lock observation leaves the live lease intact.
+#[cfg(windows)]
+#[test]
+fn exclusively_held_session_lease_remains_contention() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let (_directory, pm_root) = root("{}")?;
+    let locks = pm_root.join("locks");
+    fs::create_dir_all(&locks)?;
+    let path = locks.join("session-state.lock");
+    let raw = serde_json::json!({"id":"session-state","pid":0,"owner":"fixture",
+        "created_at":TS,"ttl_seconds":1800,"token":"owner"})
+    .to_string();
+    fs::write(&path, &raw)?;
+    let held = OpenOptions::new().read(true).share_mode(0).open(&path)?;
+    let error = fs::read(&path)
+        .err()
+        .ok_or("exclusive session read succeeded")?;
+    assert_eq!(error.raw_os_error(), Some(32));
+    assert!(matches!(
+        acquire_session_lock(&pm_root, 1800, || false, || TS.to_owned()),
+        Err(PmRustError::LockConflict { id }) if id == "session-state"
+    ));
+    drop(held);
+    assert_eq!(fs::read_to_string(&path)?, raw);
+    fs::remove_file(&path)?;
+    drop(acquire_session_lock(
+        &pm_root,
+        1800,
+        || false,
+        || TS.to_owned(),
+    )?);
+    assert!(!path.exists());
     Ok(())
 }
 
@@ -4357,7 +4403,7 @@ fn ownership_preset_precedence_and_lock_payload_clock() -> Result<(), Box<dyn st
 }
 
 #[test]
-/// Structural lock faults and Windows diagnostic read refusals preserve state.
+/// Structural lock faults stay I/O errors, and a held Windows lock stays contention.
 fn ownership_lock_filesystem_faults_remain_faults() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, pm_root) = root(&settings("sample-", "toon", 1800))?;
     create_item(&pm_root, request())?;
@@ -4390,8 +4436,9 @@ fn ownership_lock_filesystem_faults_remain_faults() -> Result<(), Box<dyn std::e
         drop(held);
         assert!(matches!(
             result,
-            Err(PmRustError::Io { path, source })
-                if path == lock && source.raw_os_error() == Some(32)
+            Err(PmRustError::OwnershipRefusal { context, .. })
+                if context["code"] == "lock_conflict"
+                    && context["recovery"]["retry_after_ms"] == 250
         ));
         assert_eq!(fs::read(&item)?, before_item);
         assert_eq!(fs::read(&history)?, before_history);
@@ -4752,8 +4799,7 @@ fn closure_session_lock_shape_diagnostics() -> Result<(), Box<dyn std::error::Er
         ),
         PmRustError::LockConflict { .. }
     ));
-    // A read error on a present receipt goes through the stale-lock refusal.
-    // Only a missing receipt counts as gate contention.
+    // A directory in the receipt slot is a structural read failure.
     fs::create_dir(&path)?;
     let read_error = fs::read_to_string(&path)
         .err()
@@ -5520,28 +5566,59 @@ fn terminal_retry_preserves_evidence_and_existing_fields() -> Result<(), Box<dyn
 }
 
 /// Closure retains the completion fact when its exact tracker command is withheld.
-#[cfg(target_os = "linux")]
+#[cfg(any(unix, windows))]
 #[test]
 fn close_completion_omits_unrepresentable_tracker_advice() -> Result<(), Box<dyn std::error::Error>>
 {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
-    let parent = tempfile::tempdir()?;
+    use std::ffi::OsString;
+
     for name in [
-        OsStr::new("line\nbreak"),
-        OsStr::from_bytes(b"selected-\xff"),
+        OsString::from("line\nbreak"),
+        crate::test_native_path::non_utf8_component(),
     ] {
-        let (directory, _) = root("{}")?;
-        let project = parent.path().join(name);
-        fs::rename(directory.keep(), &project)?;
-        let workspace = crate::Workspace::discover(&project)?;
-        workspace.create(request())?;
-        let result = workspace.close(closure_request())?;
+        let (_directory, pm_root) = root("{}")?;
+        let display = pm_root.join(name);
+        create_item(&pm_root, request())?;
+        let mut strict = closure_request();
+        strict.fields.validate_close = Some("strict".to_owned());
+        let Err(PmRustError::CommandRefusal { context, .. }) =
+            close_item(&pm_root, &display, strict)
+        else {
+            return Err("expected missing close evidence".into());
+        };
+        assert_eq!(context["code"], "close_validation_missing_fields");
+        assert_eq!(context["recovery"]["missing"][0], "--resolution");
+        if display.to_str().is_none() {
+            assert!(context["recovery"].get("next_best_command").is_none());
+            assert!(context["recovery"].get("next_best_command_args").is_none());
+        }
+        let result = close_item(&pm_root, &display, closure_request())?;
         let receipt = result.close_receipt.ok_or("close receipt")?;
         assert_eq!(receipt["status"], "closed");
         assert_eq!(receipt["completion"]["source"], "close_time");
         assert_eq!(receipt["completion"]["timestamp"], TS);
         assert!(receipt["completion"].get("hint").is_none());
     }
+    Ok(())
+}
+
+/// Legacy assigned items report their assignee as holder when no claim principal was stored.
+#[test]
+fn close_reports_legacy_assignee_as_released_holder() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let (_, mut item) = locate_item(&pm_root, "sample-unit")?;
+    item.metadata
+        .extra
+        .insert("assignee".to_owned(), "legacy-holder".into());
+    assert!(!item.metadata.extra.contains_key("claim_principal"));
+    assert_eq!(
+        released_claim_by_other(&item, "unit-agent"),
+        Some(serde_json::json!({
+            "previous_assignee":"legacy-holder", "previous_principal":"legacy-holder"
+        }))
+    );
+    assert!(released_claim_by_other(&item, "legacy-holder").is_none());
     Ok(())
 }
 
@@ -6341,7 +6418,7 @@ fn acquisition_reports_missing_lock_directory_as_contention()
 }
 
 /// A nonregular incumbent is an I/O fault after the exclusive create finds it.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn acquisition_propagates_incumbent_symlink_io_fault() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, pm_root) = root("{}")?;
@@ -6349,13 +6426,20 @@ fn acquisition_propagates_incumbent_symlink_io_fault() -> Result<(), Box<dyn std
     let path = pm_root.join("locks/sample-unit.lock");
     let target = pm_root.join("fixture");
     fs::write(&target, b"preserve the target")?;
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &path)?;
+    #[cfg(windows)]
+    if !windows_fs::symlink_created(std::os::windows::fs::symlink_file(&target, &path))? {
+        return Ok(());
+    }
     assert!(matches!(
         acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, true, TS),
         Err(PmRustError::Io { path: failed, source })
             if failed == path && source.kind() == ErrorKind::InvalidInput
     ));
-    assert_eq!(fs::read_link(path)?, target);
+    #[cfg(unix)]
+    assert_eq!(fs::read_link(&path)?, target);
+    assert!(path.is_symlink());
     assert_eq!(fs::read(target)?, b"preserve the target");
     Ok(())
 }
@@ -6617,6 +6701,9 @@ fn stale_lock_replacement_with_identical_bytes_is_preserved()
     fs::write(&path, raw)?;
     let incumbent = observe_incumbent(&path)?;
     assert!(lock_identity_unchanged(&path, Some(&incumbent.identity)));
+    let (observed_raw, observed_identity) = read_lock_owner(&path)?;
+    assert_eq!(observed_raw, raw);
+    assert!(same_gate_identity(&incumbent.identity, &observed_identity));
     assert!(!lock_identity_unchanged(&path, None));
     fs::rename(&path, directory.path().join("retired.lock"))?;
     fs::write(&path, raw)?;

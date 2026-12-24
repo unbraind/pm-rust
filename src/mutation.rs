@@ -1401,14 +1401,15 @@ fn create_or_reclaim_lock(
     let incumbent =
         observe_incumbent(path).map_err(|source| observation_error(path, id, source))?;
     let (receipt, exceeds_limits) = match &incumbent.bytes {
-        Some(bytes) => {
+        IncumbentBytes::Read(bytes) => {
             let text = String::from_utf8_lossy(bytes);
             let receipt = serde_json::from_str::<Value>(&text);
             let exceeds_limits = receipt.is_err()
                 && serde_json::from_str::<&serde_json::value::RawValue>(&text).is_ok();
             (receipt, exceeds_limits)
         }
-        None => (
+        #[cfg(unix)]
+        IncumbentBytes::PermissionDenied => (
             Err(serde_json::Error::io(ErrorKind::PermissionDenied.into())),
             false,
         ),
@@ -1452,20 +1453,40 @@ fn create_or_reclaim_lock(
 
 /// Retains the incumbent identity and any readable bytes.
 struct IncumbentLock {
-    bytes: Option<Vec<u8>>,
+    bytes: IncumbentBytes,
     identity: GateObservation,
+}
+
+/// Distinguishes a readable receipt from the Unix permission-denial fallback.
+#[derive(PartialEq, Eq)]
+enum IncumbentBytes {
+    Read(Vec<u8>),
+    #[cfg(unix)]
+    PermissionDenied,
 }
 
 /// Captures a regular incumbent without following a lock-entry symlink.
 fn observe_incumbent(path: &Path) -> std::io::Result<IncumbentLock> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() {
+    #[cfg(windows)]
+    let identity = {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // Check the file type and native identity on the same handle. Opening
+        // the reparse point preserves the identity of a link for rejection.
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .and_then(GateObservation::from_file)?
+    };
+    #[cfg(not(windows))]
+    let identity = GateObservation {
+        metadata: fs::symlink_metadata(path)?,
+    };
+    if !identity.metadata.is_file() {
         return Err(std::io::Error::from(ErrorKind::InvalidInput));
     }
-    #[cfg(windows)]
-    let identity = GateObservation::read(path)?;
-    #[cfg(not(windows))]
-    let identity = GateObservation { metadata };
     #[cfg(all(test, unix))]
     let read = tests::INCUMBENT_READ.with(|reader| reader.get()(path));
     #[cfg(not(all(test, unix)))]
@@ -1477,11 +1498,13 @@ fn observe_incumbent(path: &Path) -> std::io::Result<IncumbentLock> {
 /// The published reader treats any failed read as stale. Only a Unix
 /// permission denial authorizes that fallback here: sharing violations imply
 /// contention and device errors do not establish that the receipt is bad.
-fn incumbent_bytes(read: std::io::Result<Vec<u8>>) -> std::io::Result<Option<Vec<u8>>> {
+fn incumbent_bytes(read: std::io::Result<Vec<u8>>) -> std::io::Result<IncumbentBytes> {
     match read {
-        Ok(bytes) => Ok(Some(bytes)),
+        Ok(bytes) => Ok(IncumbentBytes::Read(bytes)),
         #[cfg(unix)]
-        Err(source) if source.kind() == ErrorKind::PermissionDenied => Ok(None),
+        Err(source) if source.kind() == ErrorKind::PermissionDenied => {
+            Ok(IncumbentBytes::PermissionDenied)
+        }
         Err(source) => Err(source),
     }
 }
@@ -1643,12 +1666,21 @@ fn lock_contention_error(source: &std::io::Error) -> bool {
     }
     #[cfg(windows)]
     {
-        matches!(source.raw_os_error(), Some(32 | 33))
+        lock_sharing_violation(source)
     }
     #[cfg(not(windows))]
     {
         false
     }
+}
+
+/// Recognizes the two Windows codes for a file that another handle holds.
+///
+/// Diagnostic reads use only these codes. A denied permission does not go away
+/// by waiting, so it stays an I/O error that names the path.
+#[cfg(windows)]
+fn lock_sharing_violation(source: &std::io::Error) -> bool {
+    matches!(source.raw_os_error(), Some(32 | 33))
 }
 
 /// Creates and initializes a new lock file without replacing another writer.
@@ -3524,6 +3556,7 @@ fn lock_entry_stale(entry: &Value, timestamp: &str, ttl_seconds: u64) -> bool {
 /// Reports a lock receipt that cannot be used for owner identification or garbage collection.
 fn lock_receipt_warning(receipt: &serde_json::Result<Value>) -> Option<&'static str> {
     match receipt {
+        #[cfg(unix)]
         Err(error) if error.is_io() => Some("lock_info_read_failed"),
         Err(_) => Some("lock_info_invalid_json"),
         Ok(value) => {
@@ -3604,8 +3637,13 @@ fn stale_ownership_lock_refusal(
 
 /// Converts exhausted ownership lock contention to the published conflict.
 fn ownership_lock_refusal(pm_root: &Path, id: &str, waited_ms: u128) -> PmRustError {
-    let raw = match read_optional(&pm_root.join("locks").join(format!("{id}.lock"))) {
+    let path = pm_root.join("locks").join(format!("{id}.lock"));
+    let raw = match read_optional(&path) {
         Ok(raw) => raw.unwrap_or_default(),
+        // The diagnostic read can hit the same exclusive handle that blocked
+        // acquisition. Owner metadata is optional then.
+        #[cfg(windows)]
+        Err(PmRustError::Io { source, .. }) if lock_sharing_violation(&source) => String::new(),
         Err(error) => return error,
     };
     let value: Value = crate::strict_json::from_str(&raw).unwrap_or(Value::Null);
@@ -4413,13 +4451,16 @@ fn session_lock_refusal(
     if !matches!(error, PmRustError::LockConflict { .. }) {
         return error;
     }
-    let raw = match fs::read_to_string(pm_root.join("locks/session-state.lock")) {
+    let path = pm_root.join("locks/session-state.lock");
+    let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,
         // A missing receipt means acquisition failed while another writer held
         // the cleanup gate before creating the lease. That is contention to wait
         // out, not an expired incumbent, so the original conflict guidance with
         // its wait-and-retry advice survives instead of stale-lock recovery.
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => return error,
+        #[cfg(windows)]
+        Err(source) if lock_sharing_violation(&source) => return error,
         Err(_) => String::new(),
     };
     let receipt = crate::strict_json::from_str(&raw);

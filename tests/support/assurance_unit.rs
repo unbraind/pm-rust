@@ -72,3 +72,37 @@ fn assurance_reads_are_typed_and_read_only() -> Result<(), Box<dyn std::error::E
     ));
     Ok(())
 }
+
+/// Missing IDs retain bounded discovery advice when the source name cannot be replayed.
+#[cfg(any(unix, windows))]
+#[test]
+fn assurance_discovery_withholds_unrepresentable_scope() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join(".agents/pm");
+    std::fs::create_dir_all(&root)?;
+    std::fs::write(root.join("settings.json"), "{}")?;
+    let scope = directory
+        .path()
+        .join(crate::test_native_path::non_utf8_component());
+    let workspace = Workspace::discover(&root)?.with_test_query_root(scope);
+    let Err(PmRustError::CommandRefusal {
+        context,
+        exit_code: 2,
+        ..
+    }) = workspace.assurance_declaration("gate", "absent")
+    else {
+        return Err("expected missing declaration refusal".into());
+    };
+    assert_eq!(context["reason"], "assurance_evaluation_refused");
+    assert_eq!(context["changed"], false);
+    assert!(context["required"].as_str().is_some_and(|step| {
+        step.contains("assurance list gate operation with an output budget")
+    }));
+    assert_eq!(
+        context["next_steps"],
+        json!([crate::refusal::SCOPE_LOSS_STEP])
+    );
+    assert!(context.get("recovery").is_none());
+    assert!(context.get("examples").is_none());
+    Ok(())
+}

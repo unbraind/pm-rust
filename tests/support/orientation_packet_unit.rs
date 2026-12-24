@@ -1132,19 +1132,18 @@ fn render_measurements_reject_excess_serialized_keys() {
 }
 
 /// Packet recovery withholds path-dependent commands before exposing an SDK refusal.
-#[cfg(target_os = "linux")]
+#[cfg(any(unix, windows))]
 #[test]
 fn packet_recovery_never_exports_lossy_tracker_paths() -> Result<(), Box<dyn std::error::Error>> {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
-    let (fixture, workspace) = workspace()?;
+    let (_fixture, workspace) = workspace()?;
     fs::write(
         workspace.pm_root().join("tasks/sample-root.toon"),
         toon_format::encode_default(&item("sample-root"))?,
     )?;
-    let parent = tempfile::tempdir()?;
-    let path = parent.path().join(OsStr::from_bytes(b"selected-\xff"));
-    fs::rename(fixture.keep(), &path)?;
-    let workspace = Workspace::discover(&path)?;
+    let path = workspace
+        .pm_root()
+        .join(crate::test_native_path::non_utf8_component());
+    let workspace = workspace.with_test_query_root(path);
     let stale = crate::pagination::encode(
         &json!({"version":1,"fingerprint":"stale","after_id":"sample-root"}),
     );
@@ -1163,7 +1162,16 @@ fn packet_recovery_never_exports_lossy_tracker_paths() -> Result<(), Box<dyn std
         assert!(!context.to_string().contains('\u{fffd}'), "{context}");
         let mut steps = vec![crate::refusal::SCOPE_LOSS_STEP];
         if cursor.is_some() {
+            assert_eq!(context["code"], "invalid_query_cursor");
             steps.push("Clear DepsOptions::cursor and repeat the query.");
+        } else {
+            assert_eq!(context["code"], "invalid_argument_value");
+            assert_eq!(context["recovery"]["token_budget"]["requested_tokens"], 1);
+            assert!(
+                context["recovery"]["fallback_candidates"][0]
+                    .get("command")
+                    .is_none()
+            );
         }
         assert_eq!(context["next_steps"], json!(steps));
         assert!(context["recovery"].get("suggested_retry_args").is_none());

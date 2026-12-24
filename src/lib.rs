@@ -89,6 +89,10 @@ pub use query_cost::{QueryCost, QueryCostRefusal, QueryCostRequest, QueryProject
 #[path = "../tests/support/process_environment.rs"]
 mod test_process_environment;
 
+#[cfg(all(test, any(unix, windows)))]
+#[path = "../tests/support/native_path.rs"]
+mod test_native_path;
+
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../tests/support/published_cli.rs"]

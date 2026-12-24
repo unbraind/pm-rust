@@ -1094,16 +1094,9 @@ fn cursor_recovery_arguments_preserve_public_flags() {
 #[cfg(any(unix, windows))]
 #[test]
 fn cli_note_conflict_checks_non_utf8_tracker_scope_in_memory() {
-    #[cfg(unix)]
-    use std::os::unix::ffi::OsStrExt as _;
-    #[cfg(windows)]
-    use std::os::windows::ffi::OsStringExt as _;
     use std::path::{Path, PathBuf};
 
-    #[cfg(unix)]
-    let malformed = PathBuf::from(std::ffi::OsStr::from_bytes(b"selected-\xff"));
-    #[cfg(windows)]
-    let malformed = PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]));
+    let malformed = PathBuf::from(super::test_native_path::non_utf8_component());
     let args = ["files", "sample-one", "--json"].map(str::to_owned);
     let context = serde_json::json!({
         "code": "linked_artifact_note_conflict",
@@ -1149,7 +1142,7 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
             "fallback_candidates": [{"command": "pm-rust deps item-a", "reason": "Inspect counts."}],
         },
         "examples": ["pm get item-a", "An item ID such as item-a"],
-        "next_steps": ["Run \"pm history item-a\" to inspect the write.", "Run recovery.suggested_retry when available.", "Run pm next for a different item.", "Keep the original flags."],
+        "next_steps": ["Run \"pm history item-a\" to inspect the write.", "Run recovery.suggested_retry when available.", "Run pm next for a different item.", "Keep the original flags.", format!("Confirm the lease owner is gone.{}", pm_rust::refusal::STALE_LOCK_GC_SUFFIX)],
     });
     super::remove_unscoped_recovery(&mut payload);
     assert_eq!(
@@ -1162,7 +1155,7 @@ fn unscoped_recovery_preserves_facts_and_manual_steps() {
                 "fallback_candidates": [{"reason": "Inspect counts."}],
             },
             "examples": ["An item ID such as item-a"],
-            "next_steps": ["Keep the original flags."],
+            "next_steps": ["Keep the original flags.", "Confirm the lease owner is gone."],
         })
     );
 }
@@ -1221,21 +1214,360 @@ fn unscoped_recovery_withholds_unknown_command_lead_in() {
 }
 
 /// A generic close refusal may still carry evidence that only a later step failed.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
-fn unscoped_partial_close_fallback_respects_completed_work() {
-    use std::os::unix::ffi::OsStrExt as _;
+fn unscoped_partial_close_fallback_respects_completed_work()
+-> Result<(), Box<dyn std::error::Error>> {
     let source = serde_json::json!({
-        "code": "command_failed", "exit_code": 4,
+        "code": "command_failed", "exit_code": 4, "title": "Close failed",
         "why": "close completed for item-a before the following step failed. No rollback was performed.",
-        "next_steps": ["pm get item-a"],
+        "next_steps": ["pm get item-a", pm_rust::refusal::SCOPE_LOSS_STEP, "Inspect the item."],
     });
     let args = ["close", "item-a", "--release-assignment"].map(str::to_owned);
-    let scope = std::path::Path::new(std::ffi::OsStr::from_bytes(b"selected-\xff"));
-    let payload = super::complete_scoped_refusal(&source, &args, Some(scope));
-    assert!(payload["next_steps"][0].as_str().is_some_and(|step| {
-        step.contains("The close step already completed. Continue with the failed step only.")
-    }));
+    let scope = std::path::PathBuf::from(super::test_native_path::non_utf8_component());
+    let mut structured = source.clone();
+    structured["recovery"]["completed_step"] = "update".into();
+    for (receipt, step) in [(&source, "close"), (&structured, "update")] {
+        let payload = super::complete_scoped_refusal(receipt, &args, Some(&scope));
+        assert_eq!(
+            payload["next_steps"],
+            serde_json::json!([
+                format!(
+                    "{} The {step} step already completed. Continue with the failed step only.",
+                    pm_rust::refusal::SCOPE_LOSS_STEP
+                ),
+                "Inspect the item.",
+            ])
+        );
+    }
+    let mut rendered = Vec::new();
+    super::write_command_refusal_to(
+        &mut rendered,
+        "Close failed",
+        &source,
+        &args,
+        &source,
+        Some(&scope),
+    )?;
+    let text = String::from_utf8(rendered)?;
+    assert!(text.contains("The close step already completed. Continue with the failed step only."));
+    assert!(text.contains("No rollback was performed."));
+    Ok(())
+}
+
+/// Successful close guidance requires both exact tracker spelling and renderable argv.
+#[cfg(any(unix, windows))]
+#[test]
+fn close_scope_projection_withholds_unrenderable_completion_hint() {
+    use std::path::Path;
+
+    let malformed = super::test_native_path::non_utf8_component();
+    let mut omitted = serde_json::json!({"id":"item-a","completion":{"source":"close_time"}});
+    let lossy_scope = malformed.to_string_lossy();
+    let raw = ["--pm-path", &lossy_scope, "close", "item-a"].map(str::to_owned);
+    super::project_close_receipt_scope(&mut omitted, &raw, Path::new(&malformed));
+    assert!(omitted["completion"].get("hint").is_none());
+    assert!(omitted.get("follow_up").is_none());
+
+    for (scope, replayable) in [("selected\ntracker", false), ("selected tracker", true)] {
+        let raw = ["--pm-path", scope, "close", "item-a"].map(str::to_owned);
+        let mut receipt = serde_json::json!({"id":"item-a","completion":{
+            "source":"close_time","timestamp":"2026-01-01T00:00:00Z","hint":"stale command"
+        }});
+        super::project_close_receipt_scope(&mut receipt, &raw, Path::new(scope));
+        assert_eq!(receipt["completion"]["timestamp"], "2026-01-01T00:00:00Z");
+        let hint = receipt["completion"].get("hint");
+        if replayable {
+            assert!(
+                hint.and_then(serde_json::Value::as_str)
+                    .is_some_and(|text| {
+                        text.contains("selected tracker") && text.contains("--completed-at")
+                    })
+            );
+        } else {
+            assert!(hint.is_none());
+        }
+    }
+}
+
+/// Lock guidance keeps its operation and flags when the projected receipt has no retry argv.
+#[test]
+fn withheld_lock_retry_names_only_the_operation_and_flags() {
+    for (operation, expected) in [
+        (
+            &["update", "item-a", "--title", "discarded value"][..],
+            "update with --title",
+        ),
+        (&["item", "files", "item-a"][..], "item files"),
+    ] {
+        let raw = ["--pm-path", "selected\ntracker", "--json"]
+            .into_iter()
+            .chain(operation.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut source = serde_json::json!({
+            "code":"lock_conflict", "recovery":{"normalized_args":raw}
+        });
+        super::apply_ownership_guidance(&mut source, &serde_json::json!({"code":"lock_conflict"}));
+        assert!(source["recovery"].get("suggested_retry").is_none());
+        source["recovery"]["suggested_retry"] = "pm update item-a".into();
+        super::preserve_refusal_scope(&mut source, &raw);
+        assert!(source["recovery"].get("suggested_retry").is_none());
+        assert_eq!(
+            source["recovery"]["suggested_retry_args"],
+            serde_json::json!(raw)
+        );
+        let mut payload =
+            serde_json::json!({"code":"lock_conflict","next_steps":["Confirm the owner."]});
+        super::complete_withheld_recovery(&mut payload, &source, &raw);
+        assert_eq!(
+            payload["next_steps"],
+            serde_json::json!([
+                format!("Wait for lock release, then repeat {expected} on the same tracker."),
+                "Confirm the owner.",
+            ])
+        );
+    }
+}
+
+/// Missing close evidence retains manual steps and avoids duplicate exact-argv guidance.
+#[test]
+fn withheld_close_retry_removes_references_to_omitted_commands()
+-> Result<(), Box<dyn std::error::Error>> {
+    let raw = ["--pm-path", "selected\ntracker", "close", "item-a"].map(str::to_owned);
+    let mut payload = serde_json::json!({
+        "code":"close_validation_missing_fields",
+        "recovery":{"missing":["--resolution"]},
+        "next_steps":[
+            "Run recovery.next_best_command.",
+            "Run recovery.suggested_retry.",
+            "Keep the original reason."
+        ],
+    });
+    super::complete_withheld_recovery(&mut payload, &serde_json::Value::Null, &raw);
+    assert_eq!(
+        payload["next_steps"],
+        serde_json::json!([
+            "Repeat close on the same tracker with --resolution filled in before any argument delimiter.",
+            "Keep the original reason.",
+        ])
+    );
+    payload["title"] = "Missing close evidence".into();
+    payload["recovery"]["suggested_retry_args"] = serde_json::json!(raw);
+    for next_steps in [
+        serde_json::json!([]),
+        serde_json::json!([super::EXACT_RETRY_STEP]),
+    ] {
+        payload["next_steps"] = next_steps;
+        let mut rendered = Vec::new();
+        super::write_cursor_refusal_to(&mut rendered, &payload)?;
+        let text = String::from_utf8(rendered)?;
+        assert_eq!(text.matches("recovery.suggested_retry_args").count(), 1);
+        assert!(text.contains("missing: --resolution"));
+    }
+    Ok(())
+}
+
+/// The cursor refusal carries SDK advice forward when no scoped retry was emitted.
+#[test]
+fn packet_cursor_refusal_keeps_manual_recovery() {
+    let advice = pm_rust::refusal::SCOPE_LOSS_STEP;
+    let context = serde_json::json!({
+        "code":"invalid_query_cursor", "recovery":{},
+        "next_steps":[advice, "Clear DepsOptions::cursor and repeat the query."],
+    });
+    let args = ["deps", "item-a", "--cursor", "stale"].map(str::to_owned);
+    let payload = super::command_error_json("Cursor is stale.", &context, &args, 2);
+    assert_eq!(payload["code"], "invalid_query_cursor");
+    assert_eq!(payload["exit_code"], 2);
+    assert!(
+        payload["next_steps"]
+            .as_array()
+            .is_some_and(|steps| steps.iter().any(|step| step == advice))
+    );
+}
+
+/// Identity refusal keeps correction advice without replaying a lossy tracker or credentials.
+#[cfg(any(unix, windows))]
+#[test]
+fn identity_refusal_withholds_unrepresentable_scope() -> Result<(), Box<dyn std::error::Error>> {
+    let scope = std::path::PathBuf::from(super::test_native_path::non_utf8_component());
+    for json in [true, false] {
+        let mut raw = [
+            "--pm-path",
+            &scope.to_string_lossy(),
+            "update",
+            "item-a",
+            "--author=https://fixture:synthetic-token@example.invalid",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        if json {
+            raw.push("--json".to_owned());
+        }
+        let args = super::published_read_arguments(&raw);
+        let mut output = Vec::new();
+        super::write_identity_refusal(
+            &mut output,
+            "--author",
+            "Identity contains URL credentials",
+            &args,
+            &raw,
+            &scope,
+        )?;
+        let text = String::from_utf8(output)?;
+        assert!(text.contains(pm_rust::refusal::SCOPE_LOSS_STEP));
+        assert!(text.contains("Rerun with --author set to a plain name."));
+        assert!(!text.contains("synthetic-token"));
+        assert!(!text.contains('\u{fffd}'));
+        if json {
+            let payload: serde_json::Value = serde_json::from_str(&text)?;
+            assert_eq!(payload["exit_code"], 2);
+            assert_eq!(payload["refusal"]["surface"], "--author");
+            assert!(payload["recovery"].get("normalized_args").is_none());
+        }
+    }
+    Ok(())
+}
+
+/// Separate author values and enrolled credentials copied into other arguments stay redacted.
+#[test]
+fn identity_refusal_explains_redacted_other_arguments() -> Result<(), Box<dyn std::error::Error>> {
+    let detail = "Identity https://fixture:synthetic-secret@example.invalid has URL credentials";
+    for (source, setting, message, warns) in [
+        ("default_author", "author_default", "synthetic-secret", true),
+        ("PM_AUTHOR", "PM_AUTHOR", "ordinary", false),
+    ] {
+        let raw = ["claim", "sample-one", "--message", message, "--json"].map(str::to_owned);
+        let mut output = Vec::new();
+        super::write_identity_refusal(
+            &mut output,
+            source,
+            detail,
+            &raw,
+            &raw,
+            std::path::Path::new("."),
+        )?;
+        let text = String::from_utf8(output)?;
+        assert!(!text.contains("synthetic-secret"), "{text}");
+        let receipt: serde_json::Value = serde_json::from_str(&text)?;
+        let warning = format!(
+            "Correct {setting} with a plain name and check the other arguments before replaying: some were replaced with [redacted]."
+        );
+        assert_eq!(receipt["next_steps"][0] == warning, warns, "{text}");
+        assert!(text.contains(&format!("Rerun with {setting} set to a plain name.")));
+    }
+
+    let raw = [
+        "claim",
+        "sample-one",
+        "--author",
+        "https://fixture:synthetic-secret@example.invalid",
+        "--json",
+    ]
+    .map(str::to_owned);
+    let mut output = Vec::new();
+    super::write_identity_refusal(
+        &mut output,
+        "--author",
+        "Identity contains URL credentials",
+        &raw,
+        &raw,
+        std::path::Path::new("."),
+    )?;
+    let receipt: serde_json::Value = serde_json::from_slice(&output)?;
+    assert_eq!(
+        receipt["recovery"]["normalized_args"],
+        serde_json::json!([
+            "claim",
+            "sample-one",
+            "--author",
+            "https://[redacted]@example.invalid",
+            "--json"
+        ])
+    );
+    Ok(())
+}
+
+/// Recovery advice distinguishes exact argv, rendered retries and usable examples.
+#[test]
+fn withheld_recovery_names_only_commands_that_remain() {
+    let exact = super::EXACT_RETRY_STEP;
+    for (command, payload, source, expected) in [
+        (
+            "close",
+            serde_json::json!({
+                "code":"close_validation_missing_fields",
+                "recovery":{"next_best_command":"pm update item-a","suggested_retry_args":["close"]},
+                "next_steps":["Run recovery.next_best_command.", "Run recovery.suggested_retry."]
+            }),
+            serde_json::json!({"recovery":{"suggested_retry_args":["close"]}}),
+            serde_json::json!([exact, "Run recovery.next_best_command."]),
+        ),
+        (
+            "close",
+            serde_json::json!({
+                "code":"command_failed", "exit_code":4,
+                "recovery":{"suggested_retry_args":["close"]}, "next_steps":["Inspect the item."]
+            }),
+            serde_json::Value::Null,
+            serde_json::json!([exact, "Inspect the item."]),
+        ),
+        (
+            "update",
+            serde_json::json!({
+                "code":"lock_conflict", "recovery":{"suggested_retry":"pm update item-a"},
+                "next_steps":["Confirm the owner."]
+            }),
+            serde_json::json!({"recovery":{"suggested_retry_args":["update"]}}),
+            serde_json::json!(["Confirm the owner."]),
+        ),
+        (
+            "close",
+            serde_json::json!({
+                "code":"duplicate_target_missing", "examples":["pm get item-b"],
+                "next_steps":["Check the target."]
+            }),
+            serde_json::Value::Null,
+            serde_json::json!(["Check the target."]),
+        ),
+    ] {
+        let mut payload = payload;
+        let raw = [command, "item-a"].map(str::to_owned);
+        super::complete_withheld_recovery(&mut payload, &source, &raw);
+        assert_eq!(payload["next_steps"], expected, "{payload}");
+    }
+}
+
+/// Mutation refusals select JSON or escaped prose by their published recovery contract.
+#[test]
+fn mutation_refusals_select_their_published_encoding() -> Result<(), Box<dyn std::error::Error>> {
+    let args = ["update", "item-a"].map(str::to_owned);
+    for (code, readable) in [
+        ("item_revision_conflict", true),
+        ("expect_hash_invalid", true),
+        ("expected_revision_duplicate", true),
+        ("command_failed", false),
+    ] {
+        let context = serde_json::json!({"code":code});
+        let source = serde_json::json!({
+            "code":code, "title":"Update\nrefused", "detail":"detail",
+            "recovery":{"provided_fields":["--title\u{7}"]}
+        });
+        let mut output = Vec::new();
+        super::write_command_refusal_to(&mut output, "detail", &context, &args, &source, None)?;
+        let text = String::from_utf8(output)?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).is_err(),
+            readable,
+            "{code}: {text}"
+        );
+        if readable {
+            assert!(text.contains(r"Update\nrefused"), "{text}");
+            assert!(text.contains(r"provided_fields: --title\x07"), "{text}");
+        }
+    }
+    Ok(())
 }
 
 /// Lossy diagnostics keep the cursor refusal shape before final recovery projection.
@@ -1243,15 +1575,8 @@ fn unscoped_partial_close_fallback_respects_completed_work() {
 #[test]
 fn non_utf8_arguments_publish_the_cursor_refusal_envelope() {
     use std::ffi::OsString;
-    #[cfg(unix)]
-    use std::os::unix::ffi::OsStringExt;
-    #[cfg(windows)]
-    use std::os::windows::ffi::OsStringExt;
 
-    #[cfg(unix)]
-    let malformed = OsString::from_vec(vec![0xff]);
-    #[cfg(windows)]
-    let malformed = OsString::from_wide(&[0xD800]);
+    let malformed = super::test_native_path::non_utf8_component();
     let mut workspace = OsString::from("--workspace=");
     workspace.push(&malformed);
     let mut after = OsString::from("--after=");
@@ -2563,15 +2888,7 @@ fn parser_refusal_workspace_selection_matches_native_scope()
     #[cfg(any(unix, windows))]
     {
         use std::ffi::OsString;
-        #[cfg(unix)]
-        use std::os::unix::ffi::OsStringExt as _;
-        #[cfg(windows)]
-        use std::os::windows::ffi::OsStringExt as _;
-        let mut path = OsString::from("tracker-");
-        #[cfg(unix)]
-        path.push(OsString::from_vec(vec![0xff]));
-        #[cfg(windows)]
-        path.push(OsString::from_wide(&[0xd800]));
+        let path = super::test_native_path::non_utf8_component();
         for flag in ["--workspace", "--pm-path", "--path"] {
             let mut inline = OsString::from(format!("{flag}="));
             inline.push(&path);
@@ -2832,7 +3149,7 @@ fn round5_partial_recovery_producer_shapes() -> Result<(), Box<dyn std::error::E
     assert!(rendered.contains("next_best_command: pm --pm-path tracker update sample-one"));
     let mut receipt =
         serde_json::json!({"follow_up":{"suggested_command_args":["update","sample-one"]}});
-    super::project_close_receipt_scope(&mut receipt, &raw);
+    super::project_close_receipt_scope(&mut receipt, &raw, std::path::Path::new("tracker"));
     assert_eq!(
         receipt["follow_up"]["suggested_command_args"],
         serde_json::json!(["--pm-path", "tracker", "update", "sample-one"])
@@ -2852,7 +3169,7 @@ fn round5_partial_recovery_producer_shapes() -> Result<(), Box<dyn std::error::E
         &["close".to_owned(), "sample-one".to_owned()],
     );
     assert_eq!(retry["recovery"]["suggested_retry"], "pm close sample-one");
-    super::project_close_receipt_scope(&mut receipt, &raw);
+    super::project_close_receipt_scope(&mut receipt, &raw, std::path::Path::new("tracker"));
     assert_eq!(
         receipt["follow_up"]["suggested_command_args"],
         serde_json::json!(["--pm-path", "tracker", "update", "sample-one"])
@@ -4009,6 +4326,8 @@ fn identity_refusal_keeps_explicit_and_environment_sources_distinct()
             source,
             "Identity contains URL credentials",
             &arguments,
+            &super::raw_invocation(),
+            std::path::Path::new("."),
         )?;
         let receipt: serde_json::Value = serde_json::from_slice(&output)?;
         assert_eq!(
@@ -4217,6 +4536,14 @@ fn close_scoped_recovery_examples_require_exact_scope() -> Result<(), Box<dyn st
                 Some("Run history with --limit on the same tracker using the original operands.")
             );
             assert_eq!(duplicate["examples"], serde_json::json!([]));
+            let completed =
+                super::complete_scoped_refusal(&duplicate, &raw, Some(std::path::Path::new(path)));
+            assert_eq!(
+                completed["next_steps"],
+                serde_json::json!([
+                    "Locate the canonical item on the same tracker, then repeat close with --duplicate-of set to its ID."
+                ])
+            );
             assert!(strict["recovery"].get("next_best_command").is_none());
         } else {
             for (field, verb) in [
@@ -4229,6 +4556,35 @@ fn close_scoped_recovery_examples_require_exact_scope() -> Result<(), Box<dyn st
             }
         }
     }
+    Ok(())
+}
+
+/// Revision advice preserves a tracker operand that needs shell quoting.
+#[test]
+fn scoped_revision_refusal_retains_exact_tracker() -> Result<(), Box<dyn std::error::Error>> {
+    let path = "selected tracker";
+    let raw = ["--pm-path", path, "update", "sample-one", "--json"].map(str::to_owned);
+    let source = serde_json::json!({
+        "code":"item_revision_conflict", "item_id":"sample-one", "current_revision":"recorded-hash"
+    });
+    let receipt = super::complete_scoped_refusal(&source, &raw, Some(std::path::Path::new(path)));
+    let command = receipt["examples"][0]
+        .as_str()
+        .ok_or("scoped inspection command")?;
+    assert_eq!(
+        pm_rust::parse_recovery_command(command).ok_or("inspection argv")?,
+        [
+            "pm",
+            "--pm-path",
+            path,
+            "get",
+            "sample-one",
+            "--fields",
+            "item_hash",
+            "--json"
+        ]
+    );
+    assert_eq!(receipt["current_revision"], "recorded-hash");
     Ok(())
 }
 
