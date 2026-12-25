@@ -275,8 +275,8 @@ fn discovery_errors_are_typed() -> Result<(), Box<dyn std::error::Error>> {
             .arg(&parent)
             .arg("list")
             .assert()
-            .code(2)
-            .stderr(contains("filesystem operation failed"));
+            .code(3)
+            .stderr(contains("Tracker is not initialized"));
     }
     Ok(())
 }

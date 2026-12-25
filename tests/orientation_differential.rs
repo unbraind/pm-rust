@@ -4435,13 +4435,22 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
             ],
         )?;
         assert!(created.status.success());
-        assert!(side.path().join("tracker/tasks/sample-one.toon").is_file());
+        // A Git worktree in the project holds a copy of the same item.
+        let copy = side
+            .path()
+            .join("tracker/.worktrees/feature/.agents/pm/tasks");
+        fs::create_dir_all(&copy)?;
+        fs::copy(
+            side.path().join("tracker/tasks/sample-one.toon"),
+            copy.join("sample-one.toon"),
+        )?;
     }
     let link = "path=src/in.txt,scope=project";
     for command in [
         &["files", "sample-one", "--add", link, "--json"][..],
         &["files", "sample-one", "--json"],
         &["deps", "sample-one", "--json"],
+        &["list", "--json"],
         &["claim", "sample-one", "--author", "probe", "--json"],
         &["release", "sample-one", "--author", "probe", "--json"],
         &["close", "sample-one", "done", "--author", "probe", "--json"],
@@ -4459,6 +4468,8 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
         assert_eq!(clock(&actual)?, clock(&expected)?, "{args:?}");
     }
     for side in &sides {
+        let shown = native(side.path(), &["--pm-path", "tracker", "get", "sample-one"])?;
+        assert!(shown.status.success());
         for other in [".agents/pm", "tracker/.agents/pm"] {
             let copy = side.path().join(other).join("tasks/sample-one.toon");
             assert!(!copy.exists());

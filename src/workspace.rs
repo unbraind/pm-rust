@@ -14,11 +14,8 @@ use crate::{
     OwnershipItem, OwnershipResult, PmRustError, UpdateItem,
 };
 
-/// Folders of a tracker root that never hold its items. A tracker created directly in a
-/// project folder has `.git` or another tracker in `.agents` beside its items.
-const NON_ITEM_DIRECTORIES: [&str; 8] = [
-    ".agents",
-    ".git",
+/// Folders of a tracker root that never hold its items.
+const NON_ITEM_DIRECTORIES: [&str; 6] = [
     "extensions",
     "history",
     "locks",
@@ -27,9 +24,15 @@ const NON_ITEM_DIRECTORIES: [&str; 8] = [
     "search",
 ];
 
-/// Whether an entry of the tracker root stays out of item reads.
-pub(crate) fn outside_items(name: &std::ffi::OsStr) -> bool {
-    NON_ITEM_DIRECTORIES.contains(&name.to_string_lossy().as_ref())
+/// Whether a folder stays out of item reads. A tracker created directly in a project folder
+/// can reach `.git` and the trackers in `.agents` at any depth, for example in a Git worktree.
+/// Some filesystems find these two names in any letter case.
+pub(crate) fn outside_items(name: &std::ffi::OsStr, at_root: bool) -> bool {
+    let name = name.to_string_lossy();
+    [".agents", ".git"]
+        .iter()
+        .any(|folder| name.eq_ignore_ascii_case(folder))
+        || (at_root && NON_ITEM_DIRECTORIES.contains(&name.as_ref()))
 }
 
 /// One owned file source or its authoritative filesystem refusal.
@@ -338,7 +341,9 @@ impl Workspace {
         let mut paths = Vec::new();
         for entry in read_directory(&self.pm_root)? {
             let entry_path = entry.path();
-            if entry_path.is_symlink() || !entry_path.is_dir() || outside_items(&entry.file_name())
+            if entry_path.is_symlink()
+                || !entry_path.is_dir()
+                || outside_items(&entry.file_name(), true)
             {
                 continue;
             }
@@ -353,7 +358,7 @@ impl Workspace {
     fn lookup_paths(&self, id: Option<&str>) -> Result<Vec<PathBuf>, PmRustError> {
         let mut found = Vec::new();
         for (path, kind) in listing_entries(&self.pm_root)? {
-            if kind.is_dir() && !outside_items(path.file_name().unwrap_or_default()) {
+            if kind.is_dir() && !outside_items(path.file_name().unwrap_or_default(), true) {
                 collect_lookup_paths(&path, id, &mut found)?;
             }
         }
@@ -834,6 +839,9 @@ fn collect_lookup_paths(
     paths: &mut Vec<PathBuf>,
 ) -> Result<(), PmRustError> {
     for (entry_path, kind) in listing_entries(path)? {
+        if outside_items(entry_path.file_name().unwrap_or_default(), false) {
+            continue;
+        }
         if kind.is_dir() {
             collect_lookup_paths(&entry_path, id, paths)?;
         } else if kind.is_file()
@@ -859,6 +867,9 @@ fn collect_toon_entries(
     paths: &mut Vec<PathBuf>,
 ) -> Result<(), PmRustError> {
     for entry in entries {
+        if outside_items(&entry.file_name(), false) {
+            continue;
+        }
         let entry_path = entry.path();
         let metadata = match entry_path.symlink_metadata() {
             Ok(metadata) => metadata,

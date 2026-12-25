@@ -249,7 +249,7 @@ impl Scan<'_> {
         let kind = kind?;
         let path = entry.path();
         if kind.is_dir() {
-            if depth == 0 && crate::workspace::outside_items(&entry.file_name()) {
+            if crate::workspace::outside_items(&entry.file_name(), depth == 0) {
                 return Ok(());
             }
             self.walk(&path, depth + 1)?;

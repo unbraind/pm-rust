@@ -802,15 +802,22 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
     assert_eq!(super::Workspace::discover(&project)?.pm_root(), root);
     let absent = project.join("absent");
     assert_eq!(super::Workspace::opened(&absent).pm_root(), absent);
-    // Items come from custom folders, also hidden ones, but never from the tracker below.
-    for folder in [".custom", ".agents/pm/tasks", ".git"] {
+    // Items come from custom folders, also hidden ones, but never from another tracker below,
+    // such as the one of a Git worktree. Some filesystems keep another letter case.
+    for folder in [
+        ".custom",
+        ".agents/pm/tasks",
+        ".git",
+        ".worktrees/feature/.agents/pm/tasks",
+        ".worktrees/other/.AGENTS/pm/tasks",
+    ] {
         std::fs::create_dir_all(project.join(folder))?;
         std::fs::write(project.join(folder).join("item.toon"), "")?;
     }
-    assert_eq!(
-        super::Workspace::select(&project)?.item_paths()?,
-        [project.join(".custom/item.toon")]
-    );
+    let selected = super::Workspace::select(&project)?;
+    let listed = [project.join(".custom/item.toon")];
+    assert_eq!(selected.item_paths()?, listed);
+    assert_eq!(selected.lookup_paths(None)?, listed);
     assert_eq!(
         super::Workspace::discover(&nested.join("inner"))?.pm_root(),
         nested

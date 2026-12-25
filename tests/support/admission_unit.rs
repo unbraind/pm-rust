@@ -631,6 +631,15 @@ fn admission_refuses_links_and_special_files() -> TestResult {
     assert!(Source::load(workspace.pm_root()).is_err());
     #[cfg(unix)]
     {
+        let (directory, workspace) = fixture()?;
+        let root = workspace.pm_root();
+        // A linked file of the root cannot be an item, and other trackers below stay out.
+        std::os::unix::fs::symlink("missing", root.join(".env.local"))?;
+        fs::create_dir_all(root.join("tasks/.agents/pm"))?;
+        std::os::unix::fs::symlink("missing", root.join("tasks/.agents/pm/link"))?;
+        assert!(Source::load(root).is_ok());
+        std::os::unix::fs::symlink(directory.path(), root.join("linked"))?;
+        assert!(Source::load(root).is_err());
         let (_directory, workspace) = fixture()?;
         fs::create_dir(workspace.pm_root().join("schema"))?;
         std::os::unix::fs::symlink("missing", workspace.pm_root().join("schema/fields.json"))?;

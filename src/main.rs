@@ -2170,16 +2170,13 @@ fn write_command_refusal_to(
     if structured {
         write_json_to(writer, &payload)
     } else if uninitialized {
-        writeln!(
-            writer,
-            "Error: {}",
-            payload["title"].as_str().unwrap_or(detail)
-        )?;
-        if let Some(retry) = payload["recovery"]["suggested_retry"].as_str() {
-            writeln!(writer, "Run: {retry}")?;
-        }
-        writeln!(writer, "Use --json for full recovery details.")?;
-        Ok(())
+        let title = payload["title"].as_str().unwrap_or(detail);
+        let retry = payload["recovery"]["suggested_retry"]
+            .as_str()
+            .map(|retry| format!("Run: {retry}\n"))
+            .unwrap_or_default();
+        let text = format!("Error: {title}\n{retry}Use --json for full recovery details.\n");
+        writer.write_all(text.as_bytes()).map_err(Into::into)
     } else {
         if matches!(command, Some("close" | "update")) {
             escape_mutation_display(&mut payload);

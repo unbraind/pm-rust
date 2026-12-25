@@ -338,6 +338,18 @@ fn unsupported_files_and_depth_refuse_with_recoverable_storage_errors() -> TestR
     ));
     #[cfg(unix)]
     {
+        let (directory, workspace) = fixture(1)?;
+        let root = workspace.pm_root();
+        // A linked file of the root cannot be an item, and other trackers below stay out.
+        std::os::unix::fs::symlink("missing", root.join(".env.local"))?;
+        fs::create_dir_all(root.join("tasks/.agents/pm"))?;
+        std::os::unix::fs::symlink("missing", root.join("tasks/.agents/pm/link"))?;
+        workspace.read_session(&ReadSessionLimits::default(), token.clone(), CLOCK)?;
+        std::os::unix::fs::symlink(directory.path(), root.join("linked"))?;
+        assert!(matches!(
+            workspace.read_session(&ReadSessionLimits::default(), token.clone(), CLOCK),
+            Err(SessionRefusal::UnsupportedSource)
+        ));
         let (_directory, workspace) = fixture(1)?;
         std::os::unix::fs::symlink("missing", workspace.pm_root().join("tasks/link"))?;
         assert!(matches!(

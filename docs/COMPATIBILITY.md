@@ -10,7 +10,7 @@ command gaps are enumerated in [the parity matrix](CLI_PARITY_2026_10_2.md).
 - direct tracker-root discovery;
 - trackers created directly in a folder by `init` with an explicit path. The folder
   counts when its `settings.json` has pm's `id_prefix`, so editor settings do not.
-  Items are read from every subfolder except `.agents`, `.git` and the support folders,
+  Items are read from every subfolder except the support folders and any `.agents` or `.git`,
   while the published CLI reads its type folders only;
 - explicit paths: `--workspace`, `--path` and `--pm-path` select the named tracker or
   the `.agents/pm` directly below the path. Other paths are refused with the published

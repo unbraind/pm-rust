@@ -2228,8 +2228,8 @@ fn locate_item(pm_root: &Path, id: &str) -> Result<(PathBuf, ItemDocument), PmRu
 ///
 /// `at_root` is `true` only for the immediate `pm_root`, where the
 /// non-item directories (`history`, `runtime`, …) are skipped, matching
-/// `Workspace::read_items`. Deeper levels recurse into every directory, as
-/// `collect_toon_paths` does, so nested item folders resolve.
+/// `Workspace::read_items`. Deeper levels recurse into every directory but
+/// `.agents` and `.git`, as `collect_toon_paths` does, so nested item folders resolve.
 fn locate_item_recursive(
     dir: &Path,
     at_root: bool,
@@ -2278,7 +2278,7 @@ fn locate_item_entry(
         return Ok(());
     }
     let name = entry.file_name().to_string_lossy().into_owned();
-    if at_root && crate::workspace::outside_items(name.as_ref()) {
+    if crate::workspace::outside_items(name.as_ref(), at_root) {
         return Ok(());
     }
     if entry_path.is_dir() {
