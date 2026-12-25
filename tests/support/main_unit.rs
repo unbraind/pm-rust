@@ -3184,6 +3184,26 @@ fn round5_partial_recovery_producer_shapes() -> Result<(), Box<dyn std::error::E
         &["close".to_owned(), "sample-one".to_owned()],
     );
     assert_eq!(retry["recovery"]["suggested_retry"], "pm close sample-one");
+    // A folder without a tracker keeps its own advice, and absent facts stay absent.
+    let untouched = retry.clone();
+    super::apply_close_error_recovery(
+        &mut retry,
+        &serde_json::json!({"code":"tracker_not_initialized","recovery":{"missing":["--reason"]}}),
+        &["close".to_owned(), "sample-one".to_owned()],
+    );
+    assert_eq!(retry, untouched);
+    for (reason, retryable) in [("done", true), ("--resolution", false)] {
+        let mut fields = serde_json::json!({"recovery":{"missing":["--resolution"]}});
+        super::apply_close_error_recovery(
+            &mut fields,
+            &serde_json::json!({"code":"close_validation_missing_fields"}),
+            &["close", "sample-one", "--", reason].map(str::to_owned),
+        );
+        let recovery = &fields["recovery"];
+        assert_eq!(recovery["missing"], serde_json::json!(["--resolution"]));
+        assert!(recovery.get("provided_fields").is_none());
+        assert_eq!(recovery.get("suggested_retry").is_some(), retryable);
+    }
     retry["recovery"]["suggested_retry_args"] =
         serde_json::json!(["--pm-path", "tracker", "close", "sample-one"]);
     super::apply_close_error_recovery(

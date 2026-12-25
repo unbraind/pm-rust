@@ -788,6 +788,22 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
         ));
     }
     assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
+    // A folder named `pm` needs `.agents` above it to be a tracker without a prefix.
+    let named = nested.join("pm");
+    std::fs::create_dir(&named)?;
+    std::fs::write(named.join("settings.json"), "{}")?;
+    assert_eq!(super::Workspace::discover(&named)?.pm_root(), root);
+    assert!(matches!(
+        super::Workspace::discover_for_query(&project.join("absent"), false),
+        Err(PmRustError::Io { .. })
+    ));
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(nested.join(".agents"))?;
+        std::os::unix::fs::symlink(&root, nested.join(".agents/pm"))?;
+        assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
+        std::fs::remove_dir_all(nested.join(".agents"))?;
+    }
     // `init` with an explicit path creates the tracker in that folder itself.
     std::fs::write(nested.join("settings.json"), r#"{"id_prefix":"app-"}"#)?;
     std::fs::create_dir(nested.join("inner"))?;

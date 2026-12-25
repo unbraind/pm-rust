@@ -201,14 +201,14 @@ impl Workspace {
     #[doc(hidden)]
     pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
         let mut workspace = if explicit {
-            Self::select(start)?
+            Self::select(start)
         } else {
             let start = follow_links(start).map_err(|source| PmRustError::Io {
                 path: start.to_path_buf(),
                 source,
             })?;
-            Self::discover(&start)?
-        };
+            Self::discover(&start)
+        }?;
         workspace.query_root_override = Some(workspace.query_pm_root.clone());
         Ok(workspace)
     }
