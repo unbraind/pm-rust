@@ -2,14 +2,19 @@ id: pm-rust-154-feature-proofs
 title: Certify split native context contracts with focused proofs
 description: Part 5 of the split of PR #154. Tracks pm-rust-context-intents in the original pull request. Preserve behavior-specific mutation proof admission and archive the historical benchmark with its original provenance.
 type: Task
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-04T01:48:40.438Z"
-updated_at: "2026-12-04T04:02:50.061Z"
+updated_at: "2026-12-25T13:41:11.504Z"
+closed_at: "2026-12-25T13:41:11.475Z"
+completed_at: "2026-12-04T09:24:25.000Z"
 author: codex-sol
 acceptance_criteria: Each selected mutation reaches its named behavioral assertion between passing controls. The review ledger identifies current contracts and historical evidence.
 parent: pm-rust-context-intents
+resolution: "Focused context reverts had named behavioral assertions between controls, and the ledger retained real-copy and historical benchmark evidence."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: scripts/context-feature-revert.mts:1; docs/NATIVE_CONTEXT_SECTIONS.md:151; scripts/context-proof-process.test.mts:124"
 comments[7]{created_at,author,text}:
   "2026-12-04T02:04:47.135Z",codex-sol,"The focused parser differential passed current-oracle value roles and argument-selected settings warnings. Seven harness tests passed and the Windows kernel job test skipped on Linux. Both the defaults and legacy-validation mutations passed the control, expected named behavioral failure and restored control. Formatting, all-target Clippy, TypeScript, ESLint and changelog verification passed. The real-copy intent regression refuses a mismatched native packet before timing."
   "2026-12-04T02:16:10.671Z",codex-sol,"The proof unit recipe and configuration now compose cleanly with independent PR #232. Verified the combined versions of justfile, the real-copy script, and both harness configurations against their common base. The dedicated recipe passed seven tests with one platform skip, and TypeScript and ESLint passed. This head also gives CI a fresh run against the updated context base."
@@ -41,4 +46,5 @@ tests[6]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[2]{path,scope}:
   docs/benchmarks/native-context-intents-2026-11-06.json,project
   docs/NATIVE_CONTEXT_REVIEW_154_SPLIT.md,project
+close_reason: "Focused context reverts had named behavioral assertions between controls, and the ledger retained real-copy and historical benchmark evidence."
 body: ""

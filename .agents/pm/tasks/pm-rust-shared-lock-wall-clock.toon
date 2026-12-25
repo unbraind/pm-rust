@@ -2,14 +2,19 @@ id: pm-rust-shared-lock-wall-clock
 title: Use a wall clock for remaining shared item-lock writers
 description: Separate item-lock receipt timestamps from historical mutation timestamps on the remaining native write paths.
 type: Task
-status: open
+status: closed
 priority: 2
 tags[3]: follow-up,lock,oracle
 created_at: "2026-11-20T13:41:46.041Z"
-updated_at: "2026-11-20T23:35:35.567Z"
+updated_at: "2026-12-25T13:41:32.350Z"
+closed_at: "2026-12-25T13:41:32.322Z"
+completed_at: "2026-11-23T11:51:09.000Z"
 author: codex-sol
 acceptance_criteria: "Cross-command contention uses current lease timestamps, typed expiry remains intact, and durable history retains the supplied timestamp."
 parent: pm-rust-oracle-1118
+resolution: "Item leases used wall time while history kept supplied timestamps, with cross-command contention and expiry evidence recorded."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: src/mutation.rs:1112; .agents/pm/tasks/pm-rust-shared-lock-wall-clock.toon; .agents/pm/tasks/pm-rust-shared-lock-wall-clock.toon"
 comments[3]{created_at,author,text}:
   "2026-11-20T21:12:32.676Z",codex-sol,The pinned oracle constructs receipts with nowIso() and checks their age with Date.now(). Native receipt creation now samples the wall clock inside the shared acquisition attempt for all item writers. A regression pauses a historical close after its read and checks that a claim cannot take its live lease.
   "2026-11-20T21:25:14.868Z",codex-sol,"All item writers now acquire on wall time. Close, start and pause retain the receipt TTL policy, claim and release retain typed stale receipts, and create, update and comment retain filesystem-age checks. The historical-close regression verifies the waiting claim preserves the incumbent lease and before-image and the close retains a continuous history chain."
@@ -23,4 +28,5 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo test --locked --all-features --test claim_release_differential active_and_stale_lock_refusals_and_force_match_published,project,codex-sol,"2026-11-20T21:21:13.058Z",local_mutation,fix/oracle-pm-cli-1118
 docs[1]{path,scope}:
   docs/OWNERSHIP_PARITY_2026_10_7.md,project
+close_reason: "Item leases used wall time while history kept supplied timestamps, with cross-command contention and expiry evidence recorded."
 body: "Round EZ covers ownership and linked collection leases. In src/mutation.rs, the remaining LockAge::Modified and LockAge::Receipt item writers still write the supplied mutation timestamp into LockPayload.created_at. They share locks with ownership commands, so a strict contender can read an apparently expired timestamp while one of those writes is live. The published pm-cli 2026.11.18 core lock module creates receipts with nowIso() and checks expiry with Date.now(). Add cross-command regression cases that hold a historical writer past the first contender attempt."

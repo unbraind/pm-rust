@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: changelog,ci,dependencies
 created_at: "2026-12-25T12:52:27.023Z"
-updated_at: "2026-12-25T13:01:44.726Z"
+updated_at: "2026-12-25T13:42:12.767Z"
 deadline: "2026-12-27T00:00:00.000Z"
 closed_at: "2026-12-25T12:52:28.783Z"
 completed_at: "2026-12-25T12:52:28.783Z"
@@ -18,9 +18,11 @@ expected_result: One pair of pins that updates itself.
 actual_result: "The contract test verifies the exact pins, the lockfile, the Dependabot entry and the three release calls; the wrapper test regenerates and checks a changelog in a fresh clone."
 comments[1]{created_at,author,text}:
   "2026-12-25T13:01:44.726Z",claude-orchestrator,"Review of #319: the wrapper now compares the installed lockfile with the committed one, installs from inside its folder so that spaces in the path work on Windows, and both npm directories use the pm-toolchain group, which auto-merge accepts in a new year. The linked tests passed."
-files[6]{path,scope}:
+files[8]{path,scope}:
   .github/dependabot.yml,project
   .github/workflows/release.yml,project
+  justfile,project
+  README.md,project
   scripts/changelog.mts,project
   scripts/changelog.test.mts,project
   tests/release_pipeline_contract.rs,project

@@ -2,13 +2,18 @@ id: pm-rust-154-packets
 title: Bound dependency packet recovery and preserve wire tables
 description: "Part 2 of the split of PR #154. Tracks pm-rust-context-intents in the original pull request and preserves root evidence, bounded matching, retries and wire rendering."
 type: Task
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-04T01:34:18.663Z"
-updated_at: "2026-12-04T03:03:25.247Z"
+updated_at: "2026-12-25T13:41:14.956Z"
+closed_at: "2026-12-25T13:41:14.927Z"
+completed_at: "2026-12-04T07:24:05.000Z"
 author: codex-sol
 acceptance_criteria: Reuse bounded producer work and verify the current published JSON and TOON contracts.
+resolution: "Dependency packets reused bounded producer work and preserved JSON and TOON rendering, with cache-limit regression coverage."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: tests/orientation_differential.rs:2974; docs/NATIVE_CONTEXT_SECTIONS.md:151; .agents/pm/tasks/pm-rust-154-packets.toon"
 comments[3]{created_at,author,text}:
   "2026-12-04T01:47:02.804Z",codex-sol,"The shared renderer on main already emits compact list/null columns and grouped absent rows. Reused it, added JavaScript integer-key ordering, and verified reconstruction through the locked SDK. Main also owns the required-root-evidence ordering and cursor contract. This slice precomputes root reservations and reasons, reuses bounded producer results, and caps serialized render-cache keys. Dependency and TOON unit modules, relationship oracle differentials, formatting and all-target warnings-denied Clippy passed."
   "2026-12-04T02:07:06.205Z",codex-sol,"CI run 47246505981 reached 100 percent lines and functions, with one missed branch and region. Added a focused render-cache regression with two individually admissible keys whose cumulative size exceeds two MiB. It verifies the second key is measured without retention and byte accounting remains correct. The focused test, formatting, all-target Clippy and changelog verification pass."
@@ -27,4 +32,5 @@ tests[4]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   cargo test -j 2 --locked --lib render_measurements_reject_excess_serialized_keys -- --test-threads=2,project,300,codex-sol,"2026-12-04T02:05:44.059Z",local_mutation,split/154-dependency-packets
 docs[1]{path,scope}:
   docs/NATIVE_ORIENTATION.md,project
+close_reason: "Dependency packets reused bounded producer work and preserved JSON and TOON rendering, with cache-limit regression coverage."
 body: ""

@@ -5,6 +5,7 @@
 ### Features
 
 - Support published recurrence and event timezones in native brief context ([pm-rust-context-recurrence-timezones](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-context-recurrence-timezones.toon)) _type:Feature; status:closed; P3_
+- Native core context intents and explicit section selection ([pm-rust-context-intents](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-context-intents.toon)) _type:Feature; status:closed; P2_
 - Discover exact native command and SDK contracts in one bounded call ([pm-rust-native-capabilities](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-native-capabilities.toon)) _type:Feature; status:closed; P2_
 - Preview canonical item admission without native tracker writes ([pm-rust-admission-previews](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-admission-previews.toon)) _type:Feature; status:closed; P2_
 - Resume native agents from bounded incremental mutation cursors ([pm-rust-native-changes](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-native-changes.toon)) _type:Feature; status:closed; P2_
@@ -109,6 +110,19 @@
 - Match pinned history read output in Rust ([pm-rust-native-history-output](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-native-history-output.toon)) _type:Task; status:closed; P3_
 - Run the Rust platform summary checks on Linux ([pm-rust-summary-linux](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-summary-linux.toon)) _type:Task; status:closed; P3_
 - Refresh the published-CLI parity oracle to pm-cli 2026.12.20 ([pm-rust-oracle-1220](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1220.toon)) _type:Task; status:closed; P1_
+- Certify split native context contracts with focused proofs ([pm-rust-154-feature-proofs](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-154-feature-proofs.toon)) _type:Task; status:closed; P2_
+- Deliver native orient and handoff context intents ([pm-rust-154-intents](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-154-intents.toon)) _type:Task; status:closed; P2_
+- Bound dependency packet recovery and preserve wire tables ([pm-rust-154-packets](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-154-packets.toon)) _type:Task; status:closed; P2_
+- Harden context proof admission and authoritative replay ([pm-rust-154-proof-supervision](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-154-proof-supervision.toon)) _type:Task; status:closed; P2_
+- Validate stored settings before orientation overlays ([pm-rust-154-settings](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-154-settings.toon)) _type:Task; status:closed; P2_
+- Align malformed mutation guard settings fallback with the oracle ([pm-rust-invalid-guard-fallback](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-invalid-guard-fallback.toon)) _type:Task; status:closed; P3_
+- Align native context idle evidence with the published settings and timestamps ([pm-rust-orientation-stale-evidence](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-orientation-stale-evidence.toon)) _type:Task; status:closed; P3_
+- Refresh published pm-cli oracle to 2026.11.18 ([pm-rust-oracle-1118](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1118.toon)) _type:Task; status:closed; P1_
+- Restore complete Rust coverage for the published oracle refresh ([pm-rust-oracle-1118-coverage](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1118-coverage.toon)) _type:Task; status:closed; P1_
+- Use a wall clock for remaining shared item-lock writers ([pm-rust-shared-lock-wall-clock](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-shared-lock-wall-clock.toon)) _type:Task; status:closed; P2_
+- Use the persisted lease TTL when recommending lock GC ([pm-rust-lock-gc-receipt-ttl](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-lock-gc-receipt-ttl.toon)) _type:Task; status:closed; P3_
+- Use the unbrained commit identity ([pm-rust-identity-unbrained](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/chores/pm-rust-identity-unbrained.toon)) _type:Chore; status:closed; P2_
+- Verify owner-authorized PM history redactions in the prefix gate ([pm-rust-history-redaction-prefix](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-history-redaction-prefix.toon)) _type:Task; status:closed; P2_
 - Verify long producer cursors survive bounded intent compaction ([pm-rust-long-intent-cursor](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-long-intent-cursor.toon)) _type:Task; status:closed; P2_
 - Match current published claim and session-lock refusal envelopes ([pm-rust-oracle-1111](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1111.toon)) _type:Task; status:closed; P1_
 - Recover incomplete native lock initialization after process death ([pm-rust-crash-lock-restart](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-crash-lock-restart.toon)) _type:Task; status:closed; P2_
