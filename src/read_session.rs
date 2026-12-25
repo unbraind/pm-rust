@@ -482,13 +482,16 @@ impl Admission<'_> {
     ) -> Result<(), SessionRefusal> {
         let name = entry.file_name();
         let kind = kind?;
-        if depth == 0
-            && crate::workspace::NON_ITEM_DIRECTORIES.contains(&name.to_string_lossy().as_ref())
-        {
+        if crate::workspace::outside_items(&name, depth == 0) {
             return Ok(());
         }
         if kind.is_symlink() {
-            return Err(SessionRefusal::UnsupportedSource);
+            // Items lie in folders, so a linked file of the root cannot be one.
+            return if depth == 0 && !entry.path().is_dir() {
+                Ok(())
+            } else {
+                Err(SessionRefusal::UnsupportedSource)
+            };
         }
         let relative = relative.join(&name);
         if kind.is_dir() {

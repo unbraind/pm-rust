@@ -65,10 +65,19 @@ pub(crate) fn distance(left: &str, right: &str) -> usize {
     previous[right.len()]
 }
 
+/// The folder above `.agents/pm`, or the tracker folder itself in a root layout.
+pub(crate) fn project_root(pm_root: &Path) -> &Path {
+    pm_root
+        .ends_with(".agents/pm")
+        .then(|| pm_root.parent().and_then(Path::parent))
+        .flatten()
+        .unwrap_or(pm_root)
+}
+
 /// Missing mutation identities include the same bounded nearby-ID hints as the oracle.
 pub(crate) fn missing(pm_root: &Path, id: &str) -> PmRustError {
-    let mut candidates: Vec<_> = Workspace::discover(pm_root)
-        .and_then(|workspace| workspace.read_items())
+    let mut candidates: Vec<_> = Workspace::opened(pm_root)
+        .read_items()
         .unwrap_or_default()
         .into_iter()
         .map(|document| {
@@ -101,13 +110,7 @@ pub(crate) fn source_ref(pm_root: &Path) -> Option<String> {
         return Some(hosted.trim().to_owned());
     }
     let workspace = std::env::var_os("PM_SOURCE_WORKSPACE_ROOT").map_or_else(
-        || {
-            pm_root
-                .parent()
-                .and_then(Path::parent)
-                .unwrap_or(pm_root)
-                .to_path_buf()
-        },
+        || project_root(pm_root).to_path_buf(),
         std::path::PathBuf::from,
     );
     if !workspace
@@ -1434,8 +1437,7 @@ fn refuse_collection_option(command: &str, flag: &str, candidates: &[&str]) -> P
 impl Workspace {
     /// Gets the root against which project-relative artifact paths are stored.
     fn artifact_project_root(&self) -> &Path {
-        let pm_root = self.pm_root();
-        pm_root.parent().and_then(Path::parent).unwrap_or(pm_root)
+        project_root(self.pm_root())
     }
 
     /// Lists or atomically edits files, docs or tests using the published receipts.

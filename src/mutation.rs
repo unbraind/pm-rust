@@ -2206,7 +2206,7 @@ fn recover_fenced_item(
 /// Locates the single stored document for one stable identifier.
 ///
 /// The traversal mirrors `Workspace::read_items`: it walks every directory
-/// that is not in `NON_ITEM_DIRECTORIES` and recurses into subdirectories, so
+/// that `outside_items` admits and recurses into subdirectories, so
 /// an item stored at `tasks/<subdir>/<id>.toon` or in a non-canonical type
 /// folder is found by `update`, `comment`, and `close` exactly as `get` finds
 /// it. The previous hardcoded 11-folder top-level probe missed those items.
@@ -2228,8 +2228,8 @@ fn locate_item(pm_root: &Path, id: &str) -> Result<(PathBuf, ItemDocument), PmRu
 ///
 /// `at_root` is `true` only for the immediate `pm_root`, where the
 /// non-item directories (`history`, `runtime`, …) are skipped, matching
-/// `Workspace::read_items`. Deeper levels recurse into every directory, as
-/// `collect_toon_paths` does, so nested item folders resolve.
+/// `Workspace::read_items`. Deeper levels recurse into every directory but
+/// `.agents` and `.git`, as `collect_toon_paths` does, so nested item folders resolve.
 fn locate_item_recursive(
     dir: &Path,
     at_root: bool,
@@ -2278,7 +2278,7 @@ fn locate_item_entry(
         return Ok(());
     }
     let name = entry.file_name().to_string_lossy().into_owned();
-    if at_root && crate::workspace::NON_ITEM_DIRECTORIES.contains(&name.as_str()) {
+    if crate::workspace::outside_items(name.as_ref(), at_root) {
         return Ok(());
     }
     if entry_path.is_dir() {
@@ -3325,7 +3325,7 @@ pub(crate) fn close_item(
             labels.join(",")
         ));
     }
-    let workspace = crate::Workspace::discover(pm_root)?;
+    let workspace = crate::Workspace::opened(pm_root);
     let mut children: Vec<String> = workspace
         .read_items()?
         .into_iter()

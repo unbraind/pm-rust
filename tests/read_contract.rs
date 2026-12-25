@@ -275,8 +275,8 @@ fn discovery_errors_are_typed() -> Result<(), Box<dyn std::error::Error>> {
             .arg(&parent)
             .arg("list")
             .assert()
-            .code(2)
-            .stderr(contains("filesystem operation failed"));
+            .code(3)
+            .stderr(contains("Tracker is not initialized"));
     }
     Ok(())
 }
@@ -733,8 +733,8 @@ fn cli_lists_gets_and_reports_failures() -> Result<(), Box<dyn std::error::Error
     Command::new(env!("CARGO_BIN_EXE_pm-rust"))
         .args(["--workspace", "/path/that/does/not/exist", "list"])
         .assert()
-        .code(2)
-        .stderr(contains("filesystem operation failed"));
+        .code(3)
+        .stderr(contains("Tracker is not initialized"));
     Ok(())
 }
 

@@ -14,7 +14,8 @@ use crate::{
     OwnershipItem, OwnershipResult, PmRustError, UpdateItem,
 };
 
-pub(crate) const NON_ITEM_DIRECTORIES: [&str; 6] = [
+/// Folders of a tracker root that never hold its items.
+const NON_ITEM_DIRECTORIES: [&str; 6] = [
     "extensions",
     "history",
     "locks",
@@ -22,6 +23,17 @@ pub(crate) const NON_ITEM_DIRECTORIES: [&str; 6] = [
     "schema",
     "search",
 ];
+
+/// Whether a folder stays out of item reads. A tracker created directly in a project folder
+/// can reach `.git` and the trackers in `.agents` at any depth, for example in a Git worktree.
+/// Some filesystems find these two names in any letter case.
+pub(crate) fn outside_items(name: &std::ffi::OsStr, at_root: bool) -> bool {
+    let name = name.to_string_lossy();
+    [".agents", ".git"]
+        .iter()
+        .any(|folder| name.eq_ignore_ascii_case(folder))
+        || (at_root && NON_ITEM_DIRECTORIES.contains(&name.as_ref()))
+}
 
 /// One owned file source or its authoritative filesystem refusal.
 type ItemSource = Result<(PathBuf, String), PmRustError>;
@@ -104,21 +116,7 @@ impl Workspace {
     /// or [`PmRustError::TrackerNotFound`] when no tracker marker exists.
     pub fn discover(start: &Path) -> Result<Self, PmRustError> {
         let supplied = start;
-        let resolved = std::path::absolute(supplied).map_err(|source| PmRustError::Io {
-            path: supplied.to_path_buf(),
-            source,
-        })?;
-        let mut query_current =
-            resolved
-                .components()
-                .fold(PathBuf::new(), |mut root, component| {
-                    if component == std::path::Component::ParentDir {
-                        root.pop();
-                    } else {
-                        root.push(component.as_os_str());
-                    }
-                    root
-                });
+        let mut query_current = lexical_path(supplied)?;
         let mut current = fs::canonicalize(supplied).map_err(|source| PmRustError::Io {
             path: supplied.to_path_buf(),
             source,
@@ -144,6 +142,9 @@ impl Workspace {
                 let lexical = query_current.join(".agents").join("pm");
                 return Ok(Self::discovered(candidate, lexical));
             }
+            if is_root_layout(&current) {
+                return Ok(Self::discovered(current, query_current));
+            }
             if !current.pop() {
                 return Err(PmRustError::TrackerNotFound {
                     start: discovery_start,
@@ -151,6 +152,33 @@ impl Workspace {
             }
             query_current.pop();
         }
+    }
+
+    /// Selects the tracker that an explicit path names: the folder itself, or the
+    /// `.agents/pm` folder directly below it. The folders above stay out of it. Like
+    /// the published CLI, it folds parent components before it follows any link.
+    ///
+    /// # Errors
+    /// Returns the published refusal when the path holds no tracker, and
+    /// [`PmRustError::Io`] when it cannot be made absolute.
+    pub fn select(path: &Path) -> Result<Self, PmRustError> {
+        let path = lexical_path(path)?;
+        if is_root_layout(&path) {
+            return Ok(Self::opened(&path));
+        }
+        Self::discover(&path)
+            .ok()
+            .filter(|workspace| {
+                fs::canonicalize(&path)
+                    .is_ok_and(|root| [root.join(".agents/pm"), root].contains(&workspace.pm_root))
+            })
+            .ok_or_else(|| unusable_root(&path))
+    }
+
+    /// Opens a tracker root that was already selected, whatever lies below it.
+    pub(crate) fn opened(pm_root: &Path) -> Self {
+        let physical = fs::canonicalize(pm_root).unwrap_or_else(|_| pm_root.to_path_buf());
+        Self::discovered(physical, pm_root.to_path_buf())
     }
 
     /// Keeps the lexical spelling only while it names the discovered tracker. A
@@ -172,15 +200,15 @@ impl Workspace {
     /// Returns the same discovery errors as [Self::discover].
     #[doc(hidden)]
     pub fn discover_for_query(start: &Path, explicit: bool) -> Result<Self, PmRustError> {
-        let start = if explicit {
-            start.to_path_buf()
+        let mut workspace = if explicit {
+            Self::select(start)
         } else {
-            follow_links(start).map_err(|source| PmRustError::Io {
+            let start = follow_links(start).map_err(|source| PmRustError::Io {
                 path: start.to_path_buf(),
                 source,
-            })?
-        };
-        let mut workspace = Self::discover(&start)?;
+            })?;
+            Self::discover(&start)
+        }?;
         workspace.query_root_override = Some(workspace.query_pm_root.clone());
         Ok(workspace)
     }
@@ -315,7 +343,7 @@ impl Workspace {
             let entry_path = entry.path();
             if entry_path.is_symlink()
                 || !entry_path.is_dir()
-                || NON_ITEM_DIRECTORIES.contains(&entry.file_name().to_string_lossy().as_ref())
+                || outside_items(&entry.file_name(), true)
             {
                 continue;
             }
@@ -330,15 +358,7 @@ impl Workspace {
     fn lookup_paths(&self, id: Option<&str>) -> Result<Vec<PathBuf>, PmRustError> {
         let mut found = Vec::new();
         for (path, kind) in listing_entries(&self.pm_root)? {
-            if kind.is_dir()
-                && !NON_ITEM_DIRECTORIES.contains(
-                    &path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .as_ref(),
-                )
-            {
+            if kind.is_dir() && !outside_items(path.file_name().unwrap_or_default(), true) {
                 collect_lookup_paths(&path, id, &mut found)?;
             }
         }
@@ -662,6 +682,76 @@ fn read_item(path: &Path) -> Result<ItemDocument, PmRustError> {
     decode_item(path, &read_item_text(path)?)
 }
 
+/// Whether a folder is a tracker root outside `.agents/pm`, as `init` creates it for an
+/// explicit path. Only pm's own settings count, because editors use the same file name.
+fn is_root_layout(folder: &Path) -> bool {
+    fs::read(folder.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|settings| settings["id_prefix"].is_string())
+}
+
+/// Makes a path absolute and folds its parent components without reading the disk.
+fn lexical_path(path: &Path) -> Result<PathBuf, PmRustError> {
+    let resolved = std::path::absolute(path).map_err(|source| PmRustError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(resolved
+        .components()
+        .fold(PathBuf::new(), |mut root, component| {
+            if component == std::path::Component::ParentDir {
+                root.pop();
+            } else {
+                root.push(component.as_os_str());
+            }
+            root
+        }))
+}
+
+/// Refuses an explicit path without a tracker with the published diagnostics.
+fn unusable_root(root: &Path) -> PmRustError {
+    let name = root.to_string_lossy();
+    if root.exists() && !root.is_dir() {
+        return PmRustError::CommandRefusal {
+            detail: format!("Tracker root is not a directory at {name}."),
+            exit_code: 2,
+            context: serde_json::json!({
+                "code": "tracker_root_not_directory",
+                "next_steps": ["Pass a tracker directory, usually <workspace>/.agents/pm, rather than a file path."],
+            }),
+        };
+    }
+    let (code, missing, step) = if root.exists() {
+        (
+            "tracker_not_initialized",
+            "",
+            "Initialize the selected tracker root with the emitted retry.",
+        )
+    } else {
+        (
+            "tracker_root_missing",
+            " Tracker root does not exist.",
+            "Confirm the tracker root path or initialize it with the emitted retry.",
+        )
+    };
+    let mut retry = crate::pm_path_args(&name);
+    retry.extend(["init", "--defaults", "--agent-guidance", "skip"].map(str::to_owned));
+    PmRustError::CommandRefusal {
+        detail: format!("Tracker is not initialized at {name}.{missing} Run pm init first."),
+        exit_code: 3,
+        context: serde_json::json!({
+            "code": code,
+            "title": "Tracker is not initialized",
+            "required": "Select an existing tracker with --pm-path/PM_PATH, or initialize the default .agents/pm storage.",
+            "why": "Most commands require settings in an explicitly selected root, an ancestor root-layout tracker, or the default .agents/pm directory.",
+            "examples": ["pm init", "pm init acme"],
+            "next_steps": [step],
+            "recovery": {"suggested_retry_args": retry},
+        }),
+    }
+}
+
 /// Resolves every link as Node's `realpathSync` does. All other components keep
 /// their spelling, so a Windows short name stays short, unlike in `canonicalize`.
 fn follow_links(start: &Path) -> io::Result<PathBuf> {
@@ -749,6 +839,9 @@ fn collect_lookup_paths(
     paths: &mut Vec<PathBuf>,
 ) -> Result<(), PmRustError> {
     for (entry_path, kind) in listing_entries(path)? {
+        if outside_items(entry_path.file_name().unwrap_or_default(), false) {
+            continue;
+        }
         if kind.is_dir() {
             collect_lookup_paths(&entry_path, id, paths)?;
         } else if kind.is_file()
@@ -774,6 +867,9 @@ fn collect_toon_entries(
     paths: &mut Vec<PathBuf>,
 ) -> Result<(), PmRustError> {
     for entry in entries {
+        if outside_items(&entry.file_name(), false) {
+            continue;
+        }
         let entry_path = entry.path();
         let metadata = match entry_path.symlink_metadata() {
             Ok(metadata) => metadata,

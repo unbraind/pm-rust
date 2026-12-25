@@ -10,8 +10,7 @@ use crate::item::decode_item;
 use super::*;
 
 #[cfg(windows)]
-#[path = "windows_fs.rs"]
-mod windows_fs;
+use crate::windows_fs;
 
 #[cfg(windows)]
 #[path = "windows_acl.rs"]
@@ -6115,20 +6114,22 @@ fn closure_read_failures_preserve_item_bytes() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-/// A noncanonical tracker marker cannot be used to publish a closure.
+/// A closure stays in the tracker it was given, also when another one lies below it.
 #[test]
-fn closure_noncanonical_root_refuses_discovery() -> Result<(), Box<dyn std::error::Error>> {
+fn closure_uses_exactly_the_given_root() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let root = directory.path().join("tracker");
     fs::create_dir(&root)?;
     fs::write(root.join("settings.json"), "{}")?;
+    let inner = root.join(".agents/pm");
+    fs::create_dir_all(&inner)?;
+    fs::write(inner.join("settings.json"), "{}")?;
     let created = create_item(&root, request())?;
-    let before = fs::read(root.join(&created.item_path))?;
-    assert!(matches!(
-        close_item(&root, &root, closure_request()),
-        Err(PmRustError::TrackerNotFound { .. })
-    ));
-    assert_eq!(fs::read(root.join(created.item_path))?, before);
+    let twin = create_item(&inner, request())?;
+    let before = fs::read(inner.join(&twin.item_path))?;
+    close_item(&root, &root, closure_request())?;
+    assert!(fs::read_to_string(root.join(created.item_path))?.contains("status: closed"));
+    assert_eq!(fs::read(inner.join(twin.item_path))?, before);
     Ok(())
 }
 

@@ -33,6 +33,7 @@
 
 ### Bug Fixes
 
+- An explicit --pm-path below a tracker uses the tracker above it ([pm-rust-explicit-tracker-path](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-explicit-tracker-path.toon)) _type:Issue; status:closed; P1_
 - Page cursors differ from the published CLI when --pm-path goes through a symlink ([pm-rust-symlinked-root-cursors](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-symlinked-root-cursors.toon)) _type:Issue; status:closed; P3_
 - Cover native recovery refusals on Windows ([pm-rust-windows-recovery-coverage](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-windows-recovery-coverage.toon)) _type:Issue; status:closed; P1_
 - Windows release gate fails Clippy pedantic on Windows-only code ([pm-rust-m1fg](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-m1fg.toon)) _type:Issue; status:closed; P1_

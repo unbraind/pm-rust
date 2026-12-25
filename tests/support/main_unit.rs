@@ -3184,6 +3184,26 @@ fn round5_partial_recovery_producer_shapes() -> Result<(), Box<dyn std::error::E
         &["close".to_owned(), "sample-one".to_owned()],
     );
     assert_eq!(retry["recovery"]["suggested_retry"], "pm close sample-one");
+    // A folder without a tracker keeps its own advice, and absent facts stay absent.
+    let untouched = retry.clone();
+    super::apply_close_error_recovery(
+        &mut retry,
+        &serde_json::json!({"code":"tracker_not_initialized","recovery":{"missing":["--reason"]}}),
+        &["close".to_owned(), "sample-one".to_owned()],
+    );
+    assert_eq!(retry, untouched);
+    for (reason, retryable) in [("done", true), ("--resolution", false)] {
+        let mut fields = serde_json::json!({"recovery":{"missing":["--resolution"]}});
+        super::apply_close_error_recovery(
+            &mut fields,
+            &serde_json::json!({"code":"close_validation_missing_fields"}),
+            &["close", "sample-one", "--", reason].map(str::to_owned),
+        );
+        let recovery = &fields["recovery"];
+        assert_eq!(recovery["missing"], serde_json::json!(["--resolution"]));
+        assert!(recovery.get("provided_fields").is_none());
+        assert_eq!(recovery.get("suggested_retry").is_some(), retryable);
+    }
     retry["recovery"]["suggested_retry_args"] =
         serde_json::json!(["--pm-path", "tracker", "close", "sample-one"]);
     super::apply_close_error_recovery(
@@ -3811,6 +3831,30 @@ fn round5_delimited_recovery_and_human_fallback() -> Result<(), Box<dyn std::err
         let source = serde_json::json!({"code":context["code"],"title":"Title","detail":"detail"});
         super::write_command_refusal_to(&mut bytes, "detail", &context, &args, &source, None)?;
         assert!(String::from_utf8(bytes)?.contains(expected));
+    }
+    Ok(())
+}
+
+/// A path without a tracker prints the title, the command that creates one and the JSON hint.
+#[test]
+fn uninitialized_tracker_refusal_names_the_next_command() -> Result<(), Box<dyn std::error::Error>>
+{
+    let args = ["list".to_owned()];
+    let context = serde_json::json!({"code":"tracker_not_initialized"});
+    for (source, expected) in [
+        (
+            serde_json::json!({"code":"tracker_not_initialized","title":"Title",
+                "recovery":{"suggested_retry":"pm init"}}),
+            "Error: Title\nRun: pm init\nUse --json for full recovery details.\n",
+        ),
+        (
+            serde_json::json!({"code":"tracker_not_initialized"}),
+            "Error: detail\nUse --json for full recovery details.\n",
+        ),
+    ] {
+        let mut bytes = vec![];
+        super::write_command_refusal_to(&mut bytes, "detail", &context, &args, &source, None)?;
+        assert_eq!(String::from_utf8(bytes)?, expected);
     }
     Ok(())
 }

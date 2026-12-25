@@ -1172,9 +1172,25 @@ fn parser_refusals_exit_with_diagnostics() -> Result<(), Box<dyn std::error::Err
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("no pm tracker found") || stderr.contains("filesystem operation failed"),
+        stderr.starts_with("Error: Tracker is not initialized\nRun: pm --pm-path "),
         "tracker-not-found diagnostic missing: {stderr}"
     );
+
+    // A path that no command line can repeat gets no retry command.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let output = Command::new(env!("CARGO_BIN_EXE_pm-rust"))
+            .arg("--workspace")
+            .arg(std::ffi::OsStr::from_bytes(b"/absent-\xff"))
+            .arg("list")
+            .output()?;
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "Error: Tracker is not initialized\nUse --json for full recovery details.\n"
+        );
+    }
 
     // A tracked workspace whose requested item is absent fails with
     // item-not-found. The no-tracker case is covered by the absolute

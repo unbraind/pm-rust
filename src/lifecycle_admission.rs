@@ -196,7 +196,7 @@ fn blocker_paths(
         }
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if top && crate::workspace::NON_ITEM_DIRECTORIES.contains(&name.as_ref()) {
+        if crate::workspace::outside_items(name.as_ref().as_ref(), top) {
             continue;
         }
         if path.is_dir() {

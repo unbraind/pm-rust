@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::collect_directory_entries;
 use crate::PmRustError;
+use crate::test_links::symlink;
 
 /// Parent-only retention keeps full validation, duplicate diagnostics and source order.
 #[test]
@@ -102,37 +103,44 @@ fn query_override_names_the_tracker_and_keeps_the_read_path()
     std::fs::create_dir_all(&tracker)?;
     std::fs::create_dir_all(&nested)?;
     std::fs::write(tracker.join("settings.json"), "{}")?;
-    for explicit in [false, true] {
-        let ordinary = super::Workspace::discover(&nested)?;
-        let workspace = super::Workspace::discover_for_query(&nested, explicit)?;
-        assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
-        if !explicit {
-            assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
-        }
+    let ordinary = super::Workspace::discover(&nested)?;
+    let workspace = super::Workspace::discover_for_query(&nested, false)?;
+    assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
+    assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
+    // A lexical path that names another folder never reaches the cursor.
+    let elsewhere = super::Workspace::discovered(tracker.clone(), nested.clone());
+    assert_eq!(elsewhere.query_pm_root(), tracker);
+    // The link is less deep than its target, so its lexical ancestors are other folders.
+    let link = directory.path().join("link");
+    if !symlink(&nested, &link, true)? {
+        return Ok(());
     }
-    #[cfg(unix)]
-    {
-        // The link is less deep than its target, so its lexical ancestors are other folders.
-        let link = directory.path().join("link");
-        std::os::unix::fs::symlink(&nested, &link)?;
-        let workspace = super::Workspace::discover_for_query(&link, true)?;
-        assert_eq!(workspace.query_pm_root(), workspace.pm_root());
-        let alias = directory.path().join("alias");
-        std::os::unix::fs::symlink(directory.path().join("work/project"), &alias)?;
-        let workspace = super::Workspace::discover_for_query(&alias, true)?;
-        assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
-        // The tracker folder itself can lie behind a link inside the project.
-        let linked = directory.path().join("linked");
-        std::fs::create_dir(&linked)?;
-        std::os::unix::fs::symlink(
-            directory.path().join("work/project/.agents"),
-            linked.join(".agents"),
-        )?;
-        let other = directory.path().join("other");
-        std::os::unix::fs::symlink(&linked, &other)?;
-        let workspace = super::Workspace::discover_for_query(&other, true)?;
-        assert_eq!(workspace.query_pm_root(), other.join(".agents/pm"));
-    }
+    let workspace = super::Workspace::discover(&link)?;
+    assert_eq!(workspace.query_pm_root(), workspace.pm_root());
+    assert!(super::Workspace::discover_for_query(&link, true).is_err());
+    let alias = directory.path().join("alias");
+    symlink(directory.path().join("work/project"), &alias, true)?;
+    let workspace = super::Workspace::discover_for_query(&alias, true)?;
+    assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
+    // The tracker folder itself can lie behind a link inside the project.
+    let linked = directory.path().join("linked");
+    std::fs::create_dir(&linked)?;
+    symlink(
+        directory.path().join("work/project/.agents"),
+        &linked.join(".agents"),
+        true,
+    )?;
+    let other = directory.path().join("other");
+    symlink(&linked, &other, true)?;
+    let workspace = super::Workspace::discover_for_query(&other, true)?;
+    assert_eq!(workspace.query_pm_root(), other.join(".agents/pm"));
+    // A search from a folder does not enter a tracker that is itself a link.
+    let holder = directory.path().join("holder");
+    std::fs::create_dir_all(holder.join(".agents"))?;
+    symlink(&tracker, &holder.join(".agents/pm"), true)?;
+    let canonical = std::fs::canonicalize(directory.path())?;
+    let found = super::Workspace::discover(&holder);
+    assert!(!found.is_ok_and(|workspace| workspace.pm_root().starts_with(&canonical)));
     Ok(())
 }
 
@@ -153,30 +161,27 @@ fn followed_links_match_the_published_working_directory() -> Result<(), Box<dyn 
     std::fs::write(base.join("project/.agents/pm/settings.json"), "{}")?;
     assert_eq!(super::follow_links(&nested)?, nested);
     let missing = base.join("missing");
-    for explicit in [false, true] {
-        assert!(matches!(
-            super::Workspace::discover_for_query(&missing, explicit),
-            Err(PmRustError::Io { path, source })
-                if path == missing && source.kind() == io::ErrorKind::NotFound
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(&nested, base.join("absolute"))?;
-        symlink("project/../absolute", base.join("relative"))?;
-        symlink("loop", base.join("loop"))?;
+    assert!(matches!(
+        super::Workspace::discover_for_query(&missing, false),
+        Err(PmRustError::Io { path, source })
+            if path == missing && source.kind() == io::ErrorKind::NotFound
+    ));
+    if symlink(&nested, &base.join("absolute"), true)? {
+        symlink("project/../absolute", &base.join("relative"), true)?;
+        symlink("loop", &base.join("loop"), true)?;
         for link in ["absolute", "relative"] {
             assert_eq!(super::follow_links(&base.join(link))?, nested, "{link}");
             let workspace = super::Workspace::discover_for_query(&base.join(link), false)?;
             assert_eq!(workspace.query_pm_root(), base.join("project/.agents/pm"));
         }
-        assert_eq!(
-            super::follow_links(&base.join("absolute/.."))?,
-            base.join("project")
-        );
         assert!(super::follow_links(&base.join("loop")).is_err());
     }
+    // Windows folds `..` in a path before it follows a link.
+    #[cfg(unix)]
+    assert_eq!(
+        super::follow_links(&base.join("absolute/.."))?,
+        base.join("project")
+    );
     Ok(())
 }
 
@@ -748,5 +753,100 @@ fn round7_parent_index_encoding_modes() -> Result<(), Box<dyn std::error::Error>
         drop(held);
     }
     assert_eq!(std::fs::read(path)?, [0xff]);
+    Ok(())
+}
+
+/// An explicit path selects itself or the tracker directly below it, never one above.
+#[test]
+fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let project = std::fs::canonicalize(directory.path())?;
+    let root = project.join(".agents/pm");
+    let nested = project.join("app");
+    std::fs::create_dir_all(&root)?;
+    std::fs::create_dir_all(&nested)?;
+    std::fs::write(root.join("settings.json"), "{}")?;
+    // An unrelated settings file beside the tracker does not hide it.
+    for unrelated in [false, true] {
+        if unrelated {
+            std::fs::write(project.join("settings.json"), "{}")?;
+        }
+        for path in [&project, &root] {
+            assert_eq!(super::Workspace::select(path)?.pm_root(), root);
+        }
+    }
+    let file = root.join("settings.json");
+    for (path, code, exit) in [
+        (&nested, "tracker_not_initialized", 3),
+        (&project.join("absent"), "tracker_root_missing", 3),
+        (&file, "tracker_root_not_directory", 2),
+    ] {
+        assert!(matches!(
+            super::Workspace::select(path),
+            Err(PmRustError::CommandRefusal { context, exit_code, .. })
+                if context["code"] == code && exit_code == exit
+        ));
+    }
+    // A folder with its own settings file is no reason to use the tracker above it.
+    let plain = tempfile::tempdir()?;
+    for folder in [nested.as_path(), plain.path()] {
+        std::fs::write(folder.join("settings.json"), "{}")?;
+        assert!(matches!(
+            super::Workspace::select(folder),
+            Err(PmRustError::CommandRefusal { context, .. })
+                if context["code"] == "tracker_not_initialized"
+        ));
+    }
+    assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
+    // A folder named `pm` needs `.agents` above it to be a tracker without a prefix.
+    let named = nested.join("pm");
+    std::fs::create_dir(&named)?;
+    std::fs::write(named.join("settings.json"), "{}")?;
+    assert_eq!(super::Workspace::discover(&named)?.pm_root(), root);
+    assert!(matches!(
+        super::Workspace::discover_for_query(&project.join("absent"), false),
+        Err(PmRustError::Io { .. })
+    ));
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(nested.join(".agents"))?;
+        std::os::unix::fs::symlink(&root, nested.join(".agents/pm"))?;
+        assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
+        std::fs::remove_dir_all(nested.join(".agents"))?;
+    }
+    // `init` with an explicit path creates the tracker in that folder itself.
+    std::fs::write(nested.join("settings.json"), r#"{"id_prefix":"app-"}"#)?;
+    std::fs::create_dir(nested.join("inner"))?;
+    assert_eq!(super::Workspace::select(&nested)?.pm_root(), nested);
+    assert_eq!(crate::collections::project_root(&nested), nested);
+    assert_eq!(crate::collections::project_root(&root), project);
+    assert!(super::Workspace::select(std::path::Path::new("")).is_err());
+    // The named tracker comes first, also when another one lies below it.
+    std::fs::write(project.join("settings.json"), r#"{"id_prefix":"outer-"}"#)?;
+    assert_eq!(super::Workspace::select(&project)?.pm_root(), project);
+    assert_eq!(super::Workspace::select(&root)?.pm_root(), root);
+    assert_eq!(super::Workspace::discover(&project)?.pm_root(), root);
+    let absent = project.join("absent");
+    assert_eq!(super::Workspace::opened(&absent).pm_root(), absent);
+    // Items come from custom folders, also hidden ones, but never from another tracker below,
+    // such as the one of a Git worktree. Some filesystems keep another letter case.
+    for folder in [
+        ".custom",
+        ".agents/pm/tasks",
+        ".git",
+        ".worktrees/feature/.agents/pm/tasks",
+        ".worktrees/other/.AGENTS/pm/tasks",
+    ] {
+        std::fs::create_dir_all(project.join(folder))?;
+        std::fs::write(project.join(folder).join("item.toon"), "")?;
+    }
+    let selected = super::Workspace::select(&project)?;
+    let listed = [project.join(".custom/item.toon")];
+    assert_eq!(selected.item_paths()?, listed);
+    assert_eq!(selected.lookup_paths(None)?, listed);
+    assert_eq!(
+        super::Workspace::discover(&nested.join("inner"))?.pm_root(),
+        nested
+    );
     Ok(())
 }

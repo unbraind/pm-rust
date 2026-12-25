@@ -519,15 +519,18 @@ impl Source {
         kind: std::io::Result<fs::FileType>,
     ) -> Result<(), AdmissionRefusal> {
         let name = entry.file_name();
-        if depth == 0
-            && crate::workspace::NON_ITEM_DIRECTORIES.contains(&name.to_string_lossy().as_ref())
-        {
+        if crate::workspace::outside_items(&name, depth == 0) {
             return Ok(());
         }
         let kind = kind.map_err(|_| source_error())?;
         let path = relative.join(name);
         if kind.is_symlink() {
-            return Err(source_error());
+            // Items lie in folders, so a linked file of the root cannot be one.
+            return if depth == 0 && !entry.path().is_dir() {
+                Ok(())
+            } else {
+                Err(source_error())
+            };
         }
         if kind.is_dir() {
             self.walk(root, &path, depth + 1)?;
