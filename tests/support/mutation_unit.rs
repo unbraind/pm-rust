@@ -10,8 +10,7 @@ use crate::item::decode_item;
 use super::*;
 
 #[cfg(windows)]
-#[path = "windows_fs.rs"]
-mod windows_fs;
+use crate::windows_fs;
 
 #[cfg(windows)]
 #[path = "windows_acl.rs"]

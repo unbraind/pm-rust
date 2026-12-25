@@ -106,6 +106,9 @@ fn query_override_names_the_tracker_and_keeps_the_read_path()
     let workspace = super::Workspace::discover_for_query(&nested, false)?;
     assert_eq!(workspace.read_pm_root(), ordinary.read_pm_root());
     assert_eq!(workspace.query_pm_root(), ordinary.query_pm_root());
+    // A lexical path that names another folder never reaches the cursor.
+    let elsewhere = super::Workspace::discovered(tracker.clone(), nested.clone());
+    assert_eq!(elsewhere.query_pm_root(), tracker);
     #[cfg(unix)]
     {
         // The link is less deep than its target, so its lexical ancestors are other folders.
@@ -171,6 +174,15 @@ fn followed_links_match_the_published_working_directory() -> Result<(), Box<dyn 
             base.join("project")
         );
         assert!(super::follow_links(&base.join("loop")).is_err());
+    }
+    #[cfg(windows)]
+    {
+        use crate::windows_fs;
+        let link = base.join("relative");
+        let created = std::os::windows::fs::symlink_dir(r"project\..\project\src", &link);
+        if windows_fs::symlink_created(created)? {
+            assert_eq!(super::follow_links(&link)?, nested);
+        }
     }
     Ok(())
 }

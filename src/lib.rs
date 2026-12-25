@@ -106,3 +106,7 @@ mod test_advice_corpus;
 #[cfg(test)]
 #[path = "../tests/support/depth.rs"]
 mod test_depth;
+
+#[cfg(all(test, windows))]
+#[path = "../tests/support/windows_fs.rs"]
+mod windows_fs;
