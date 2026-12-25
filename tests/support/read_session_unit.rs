@@ -1,5 +1,6 @@
 //! Session admission, immutable-source, terminal cleanup and refusal contracts.
 use super::*;
+use crate::test_links::symlink;
 use std::collections::BTreeSet;
 
 /// Shared fallible test return.
@@ -336,20 +337,21 @@ fn unsupported_files_and_depth_refuse_with_recoverable_storage_errors() -> TestR
         ),
         Err(SessionRefusal::Storage(_))
     ));
-    #[cfg(unix)]
-    {
-        let (directory, workspace) = fixture(1)?;
-        let root = workspace.pm_root();
-        // A linked file of the root cannot be an item, and other trackers below stay out.
-        std::os::unix::fs::symlink("missing", root.join(".env.local"))?;
+    let (project, workspace) = fixture(1)?;
+    let root = workspace.pm_root();
+    // A linked file of the root cannot be an item, and other trackers below stay out.
+    if symlink("missing", &root.join(".env.local"), false)? {
         fs::create_dir_all(root.join("tasks/.agents/pm"))?;
-        std::os::unix::fs::symlink("missing", root.join("tasks/.agents/pm/link"))?;
+        symlink("missing", &root.join("tasks/.agents/pm/link"), false)?;
         workspace.read_session(&ReadSessionLimits::default(), token.clone(), CLOCK)?;
-        std::os::unix::fs::symlink(directory.path(), root.join("linked"))?;
+        symlink(project.path(), &root.join("linked"), true)?;
         assert!(matches!(
             workspace.read_session(&ReadSessionLimits::default(), token.clone(), CLOCK),
             Err(SessionRefusal::UnsupportedSource)
         ));
+    }
+    #[cfg(unix)]
+    {
         let (_directory, workspace) = fixture(1)?;
         std::os::unix::fs::symlink("missing", workspace.pm_root().join("tasks/link"))?;
         assert!(matches!(

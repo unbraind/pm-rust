@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::collect_directory_entries;
 use crate::PmRustError;
+use crate::test_links::symlink;
 
 /// Parent-only retention keeps full validation, duplicate diagnostics and source order.
 #[test]
@@ -109,30 +110,37 @@ fn query_override_names_the_tracker_and_keeps_the_read_path()
     // A lexical path that names another folder never reaches the cursor.
     let elsewhere = super::Workspace::discovered(tracker.clone(), nested.clone());
     assert_eq!(elsewhere.query_pm_root(), tracker);
-    #[cfg(unix)]
-    {
-        // The link is less deep than its target, so its lexical ancestors are other folders.
-        let link = directory.path().join("link");
-        std::os::unix::fs::symlink(&nested, &link)?;
-        let workspace = super::Workspace::discover(&link)?;
-        assert_eq!(workspace.query_pm_root(), workspace.pm_root());
-        assert!(super::Workspace::discover_for_query(&link, true).is_err());
-        let alias = directory.path().join("alias");
-        std::os::unix::fs::symlink(directory.path().join("work/project"), &alias)?;
-        let workspace = super::Workspace::discover_for_query(&alias, true)?;
-        assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
-        // The tracker folder itself can lie behind a link inside the project.
-        let linked = directory.path().join("linked");
-        std::fs::create_dir(&linked)?;
-        std::os::unix::fs::symlink(
-            directory.path().join("work/project/.agents"),
-            linked.join(".agents"),
-        )?;
-        let other = directory.path().join("other");
-        std::os::unix::fs::symlink(&linked, &other)?;
-        let workspace = super::Workspace::discover_for_query(&other, true)?;
-        assert_eq!(workspace.query_pm_root(), other.join(".agents/pm"));
+    // The link is less deep than its target, so its lexical ancestors are other folders.
+    let link = directory.path().join("link");
+    if !symlink(&nested, &link, true)? {
+        return Ok(());
     }
+    let workspace = super::Workspace::discover(&link)?;
+    assert_eq!(workspace.query_pm_root(), workspace.pm_root());
+    assert!(super::Workspace::discover_for_query(&link, true).is_err());
+    let alias = directory.path().join("alias");
+    symlink(directory.path().join("work/project"), &alias, true)?;
+    let workspace = super::Workspace::discover_for_query(&alias, true)?;
+    assert_eq!(workspace.query_pm_root(), alias.join(".agents/pm"));
+    // The tracker folder itself can lie behind a link inside the project.
+    let linked = directory.path().join("linked");
+    std::fs::create_dir(&linked)?;
+    symlink(
+        directory.path().join("work/project/.agents"),
+        &linked.join(".agents"),
+        true,
+    )?;
+    let other = directory.path().join("other");
+    symlink(&linked, &other, true)?;
+    let workspace = super::Workspace::discover_for_query(&other, true)?;
+    assert_eq!(workspace.query_pm_root(), other.join(".agents/pm"));
+    // A search from a folder does not enter a tracker that is itself a link.
+    let holder = directory.path().join("holder");
+    std::fs::create_dir_all(holder.join(".agents"))?;
+    symlink(&tracker, &holder.join(".agents/pm"), true)?;
+    let canonical = std::fs::canonicalize(directory.path())?;
+    let found = super::Workspace::discover(&holder);
+    assert!(!found.is_ok_and(|workspace| workspace.pm_root().starts_with(&canonical)));
     Ok(())
 }
 
@@ -158,32 +166,22 @@ fn followed_links_match_the_published_working_directory() -> Result<(), Box<dyn 
         Err(PmRustError::Io { path, source })
             if path == missing && source.kind() == io::ErrorKind::NotFound
     ));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(&nested, base.join("absolute"))?;
-        symlink("project/../absolute", base.join("relative"))?;
-        symlink("loop", base.join("loop"))?;
+    if symlink(&nested, &base.join("absolute"), true)? {
+        symlink("project/../absolute", &base.join("relative"), true)?;
+        symlink("loop", &base.join("loop"), true)?;
         for link in ["absolute", "relative"] {
             assert_eq!(super::follow_links(&base.join(link))?, nested, "{link}");
             let workspace = super::Workspace::discover_for_query(&base.join(link), false)?;
             assert_eq!(workspace.query_pm_root(), base.join("project/.agents/pm"));
         }
-        assert_eq!(
-            super::follow_links(&base.join("absolute/.."))?,
-            base.join("project")
-        );
         assert!(super::follow_links(&base.join("loop")).is_err());
     }
-    #[cfg(windows)]
-    {
-        use crate::windows_fs;
-        let link = base.join("relative");
-        let created = std::os::windows::fs::symlink_dir(r"project\..\project\src", &link);
-        if windows_fs::symlink_created(created)? {
-            assert_eq!(super::follow_links(&link)?, nested);
-        }
-    }
+    // Windows folds `..` in a path before it follows a link.
+    #[cfg(unix)]
+    assert_eq!(
+        super::follow_links(&base.join("absolute/.."))?,
+        base.join("project")
+    );
     Ok(())
 }
 

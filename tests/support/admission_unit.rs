@@ -1,5 +1,6 @@
 //! Strict admission boundaries, shared native preparation and non-writing batch semantics.
 use super::*;
+use crate::test_links::symlink;
 use serde_json::json;
 
 /// Fallible unit-test return.
@@ -629,17 +630,18 @@ fn admission_refuses_links_and_special_files() -> TestResult {
     );
     directory_link(&outside, &workspace.pm_root().join("schema"))?;
     assert!(Source::load(workspace.pm_root()).is_err());
+    let (directory, workspace) = fixture()?;
+    let root = workspace.pm_root();
+    // A linked file of the root cannot be an item, and other trackers below stay out.
+    if symlink("missing", &root.join(".env.local"), false)? {
+        fs::create_dir_all(root.join("tasks/.agents/pm"))?;
+        symlink("missing", &root.join("tasks/.agents/pm/link"), false)?;
+        assert!(Source::load(root).is_ok());
+        symlink(directory.path(), &root.join("linked"), true)?;
+        assert!(Source::load(root).is_err());
+    }
     #[cfg(unix)]
     {
-        let (directory, workspace) = fixture()?;
-        let root = workspace.pm_root();
-        // A linked file of the root cannot be an item, and other trackers below stay out.
-        std::os::unix::fs::symlink("missing", root.join(".env.local"))?;
-        fs::create_dir_all(root.join("tasks/.agents/pm"))?;
-        std::os::unix::fs::symlink("missing", root.join("tasks/.agents/pm/link"))?;
-        assert!(Source::load(root).is_ok());
-        std::os::unix::fs::symlink(directory.path(), root.join("linked"))?;
-        assert!(Source::load(root).is_err());
         let (_directory, workspace) = fixture()?;
         fs::create_dir(workspace.pm_root().join("schema"))?;
         std::os::unix::fs::symlink("missing", workspace.pm_root().join("schema/fields.json"))?;

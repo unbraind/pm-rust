@@ -3835,6 +3835,30 @@ fn round5_delimited_recovery_and_human_fallback() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+/// A path without a tracker prints the title, the command that creates one and the JSON hint.
+#[test]
+fn uninitialized_tracker_refusal_names_the_next_command() -> Result<(), Box<dyn std::error::Error>>
+{
+    let args = ["list".to_owned()];
+    let context = serde_json::json!({"code":"tracker_not_initialized"});
+    for (source, expected) in [
+        (
+            serde_json::json!({"code":"tracker_not_initialized","title":"Title",
+                "recovery":{"suggested_retry":"pm init"}}),
+            "Error: Title\nRun: pm init\nUse --json for full recovery details.\n",
+        ),
+        (
+            serde_json::json!({"code":"tracker_not_initialized"}),
+            "Error: detail\nUse --json for full recovery details.\n",
+        ),
+    ] {
+        let mut bytes = vec![];
+        super::write_command_refusal_to(&mut bytes, "detail", &context, &args, &source, None)?;
+        assert_eq!(String::from_utf8(bytes)?, expected);
+    }
+    Ok(())
+}
+
 /// A public port/path URL cannot absorb the next URL's credential span.
 #[test]
 fn round7_public_url_port_boundaries() {
