@@ -1,0 +1,30 @@
+id: pm-rust-github-209f88df620c-315
+title: Windows Deep release gate misses workspace coverage on main after native history merge
+description: "GH issue #315: https://github.com/unbraind/pm-rust/issues/315 · author @unbraind · state reason completed · created 2026-12-25T00:31:16Z · updated 2026-12-25T06:12:18Z"
+type: Issue
+pm_format_version: 4
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-rust#315","github_author:unbraind"
+created_at: "2026-12-25T00:31:16Z"
+updated_at: "2026-12-25T07:50:21.071Z"
+closed_at: "2026-12-25T06:12:18Z"
+completed_at: "2026-12-25T06:12:18Z"
+author: pm-github
+deferred_fields[4]{field,reason}:
+  acceptance_criteria,Imported from GitHub issue #315. Required fields can be filled after triage.
+  assignee,Imported from GitHub issue #315. Required fields can be filled after triage.
+  deadline,Imported from GitHub issue #315. Required fields can be filled after triage.
+  estimated_minutes,Imported from GitHub issue #315. Required fields can be filled after triage.
+close_reason: "Closed on GitHub as completed on 2026-12-25T06:12:18Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-25T06:12:18Z"
+github_closed_at: "2026-12-25T06:12:18Z"
+github_created_at: "2026-12-25T00:31:16Z"
+github_link_only: false
+github_number: 315
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-25T06:12:18Z"
+github_url: "https://github.com/unbraind/pm-rust/issues/315"
+body: "[Windows Deep release / npm job](https://github.com/unbraind/pm-rust/actions/runs/51681523002/job/159757872629) on `6e878d9175c23390c38efa21bd6f1cc844faf125` reaches the `release-check` coverage assertion and exits 1. Its totals are 99.99% lines (2 missed), 99.99% regions (6 missed), 99.97% branches (2 missed), and 100% functions. The coverage-gap report identifies `src/workspace.rs`. This is a coverage-gate failure, not a failed runtime assertion. The merged PR's quick exact coverage union and Windows jobs passed; the default-branch Windows Deep job is the separate failing check.\n\nThis is distinct from closed #273 (older platform gaps in other files). #314 is already changing workspace selection; check the next exact Windows Deep result before doing additional work. Acceptance: the existing Windows Deep release gate passes on the resulting default-branch commit, with the current 100% thresholds unchanged.\n\n---\n\n### GitHub comments (2)\n\n> **@coderabbitai[bot]** (2026-12-25T00:31:32Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-rust#136 - Cover the Windows history-link refusal so main's release gate passes again [merged]\n> unbraind/pm-rust#165 - Match pm-cli 2026.11.11 refusals and atomic lifecycle admission natively [closed]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n> **@unbraind** (2026-12-25T06:12:17Z)\n>\n> Fixed by #314. The job \"Deep release windows-latest npm\" passed on the merge commit 35782bb on main, with the 100% thresholds unchanged: https://github.com/unbraind/pm-rust/actions/runs/51729974589/job/159916479811\n> \n> The tests that use symbolic links now also run on Windows, and the refusal of an uninitialized tracker has unit tests. Two macOS jobs of that run were cancelled because GitHub had no free machine. They are running again."
