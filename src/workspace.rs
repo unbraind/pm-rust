@@ -14,8 +14,11 @@ use crate::{
     OwnershipItem, OwnershipResult, PmRustError, UpdateItem,
 };
 
-/// Folders of a tracker root that never hold items.
-const NON_ITEM_DIRECTORIES: [&str; 6] = [
+/// Folders of a tracker root that never hold its items. A tracker created directly in a
+/// project folder has `.git` or another tracker in `.agents` beside its items.
+const NON_ITEM_DIRECTORIES: [&str; 8] = [
+    ".agents",
+    ".git",
     "extensions",
     "history",
     "locks",
@@ -24,11 +27,9 @@ const NON_ITEM_DIRECTORIES: [&str; 6] = [
     "search",
 ];
 
-/// Whether an entry of the tracker root stays out of item reads. Hidden entries do, because
-/// a tracker created directly in a project folder has `.git` or another tracker beside it.
+/// Whether an entry of the tracker root stays out of item reads.
 pub(crate) fn outside_items(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy();
-    name.starts_with('.') || NON_ITEM_DIRECTORIES.contains(&name.as_ref())
+    NON_ITEM_DIRECTORIES.contains(&name.to_string_lossy().as_ref())
 }
 
 /// One owned file source or its authoritative filesystem refusal.
