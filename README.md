@@ -441,8 +441,8 @@ identical output across all timezones.
 
 Runners without `just` can use `npm run changelog:full --prefix tests/oracle`
 and append `-- --check` to verify the result. Both entry points use
-`scripts/changelog.mts`, which reads the pins, fixed date, and item URL base
-from the justfile. Gated issue sync and closeout use this npm entry point.
+`scripts/changelog.mts`, which installs the tools locked in `tools/changelog` and
+reads the fixed date and item URL base from the justfile. Gated issue sync and closeout use this npm entry point.
 
 #### Without git
 

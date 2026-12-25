@@ -1,0 +1,32 @@
+id: pm-rust-changelog-tools-lock
+title: Lock the changelog tools where Dependabot can lift them
+description: "The justfile and three release commands pinned pm-changelog 2026.9.25 and pm CLI 2026.10.9 by hand. Nothing lifted them, so they stayed three months behind."
+type: Task
+status: closed
+priority: 2
+tags[3]: changelog,ci,dependencies
+created_at: "2026-12-25T12:52:27.023Z"
+updated_at: "2026-12-25T13:01:44.726Z"
+deadline: "2026-12-27T00:00:00.000Z"
+closed_at: "2026-12-25T12:52:28.783Z"
+completed_at: "2026-12-25T12:52:28.783Z"
+author: claude-orchestrator
+estimated_minutes: 90
+acceptance_criteria: "tools/changelog locks both packages and Dependabot watches it. The justfile, CI, the gated sync and the release use scripts/changelog.mts, which installs the locked tools. CHANGELOG.md is regenerated and the check passes."
+resolution: "scripts/changelog.mts installs tools/changelog when needed, and the release workflow uses the wrapper instead of its own pins."
+expected_result: One pair of pins that updates itself.
+actual_result: "The contract test verifies the exact pins, the lockfile, the Dependabot entry and the three release calls; the wrapper test regenerates and checks a changelog in a fresh clone."
+comments[1]{created_at,author,text}:
+  "2026-12-25T13:01:44.726Z",claude-orchestrator,"Review of #319: the wrapper now compares the installed lockfile with the committed one, installs from inside its folder so that spaces in the path work on Windows, and both npm directories use the pm-toolchain group, which auto-merge accepts in a new year. The linked tests passed."
+files[6]{path,scope}:
+  .github/dependabot.yml,project
+  .github/workflows/release.yml,project
+  scripts/changelog.mts,project
+  scripts/changelog.test.mts,project
+  tests/release_pipeline_contract.rs,project
+  tools/changelog/package.json,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test scripts/changelog.test.mts,project,600,claude-orchestrator,"2026-12-25T13:01:14.496Z",local_mutation,chore/changelog-tools-lockfile
+  cargo +1.90.0 test --locked --test release_pipeline_contract,project,600,claude-orchestrator,"2026-12-25T13:01:15.383Z",local_mutation,chore/changelog-tools-lockfile
+close_reason: "Added a locked package for the changelog tools, watched by Dependabot"
+body: The old generator describes fixes by the reported problem and has no rules for items that are closed late or repeat a listed delivery. Finished items cannot be closed correctly with it.

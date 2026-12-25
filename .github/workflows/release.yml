@@ -174,53 +174,26 @@ jobs:
             exit 1
           }
           crate_version="$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' Cargo.toml)"
-          npx --yes --package=pm-changelog@2026.9.25 --package=@unbrained/pm-cli@2026.10.9 -- pm-changelog \
-            --pm-root .agents/pm \
-            --pm-arg=--output-budget --pm-arg=unbounded \
-            --pm-arg=--output-limit --pm-arg=unbounded \
+          node scripts/changelog.mts \
             --mode replace \
             --output CHANGELOG.md \
             --all-release-tags \
             --release-version "$crate_version" \
             --date "$release_date" \
-            --item-url-base https://github.com/unbraind/pm-rust/blob/main/.agents/pm \
-            --respect-item-release \
-            --conventional \
-            --include-links \
-            --item-ref-style toon \
-            --include-metadata \
             --github-step-summary
-          npx --yes --package=pm-changelog@2026.9.25 --package=@unbrained/pm-cli@2026.10.9 -- pm-changelog \
-            --pm-root .agents/pm \
-            --pm-arg=--output-budget --pm-arg=unbounded \
-            --pm-arg=--output-limit --pm-arg=unbounded \
+          node scripts/changelog.mts \
             --mode replace \
             --output CHANGELOG.md \
             --all-release-tags \
             --release-version "$crate_version" \
             --date "$release_date" \
-            --item-url-base https://github.com/unbraind/pm-rust/blob/main/.agents/pm \
-            --respect-item-release \
-            --conventional \
-            --include-links \
-            --item-ref-style toon \
-            --include-metadata \
             --check
-          npx --yes --package=pm-changelog@2026.9.25 --package=@unbrained/pm-cli@2026.10.9 -- pm-changelog \
-            --pm-root .agents/pm \
-            --pm-arg=--output-budget --pm-arg=unbounded \
-            --pm-arg=--output-limit --pm-arg=unbounded \
+          node scripts/changelog.mts \
             --stdout \
             --release-version "$crate_version" \
             --date "$release_date" \
             --since-previous-tag \
             --until-release-tag \
-            --item-url-base https://github.com/unbraind/pm-rust/blob/main/.agents/pm \
-            --respect-item-release \
-            --conventional \
-            --include-links \
-            --item-ref-style toon \
-            --include-metadata \
             > RELEASE_NOTES.md
 
       - name: Run release checks

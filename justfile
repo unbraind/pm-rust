@@ -23,14 +23,9 @@
 # carries a date.
 CHANGELOG_DATE := "2026-08-07"
 
-# The changelog SDK pin is independent of the published parity oracle.
-# pm-changelog stays pinned to the version that generated CHANGELOG.md;
-# changelog-check verifies the committed output with this exact pairing.
-# Pin both packages explicitly because pm-changelog's floating SDK range
-# (>=2026.8.3) otherwise changes tracker reads with the latest CLI.
+# The changelog tools are independent of the published parity oracle. tools/changelog
+# locks pm-changelog and the pm CLI it reads the tracker with, and Dependabot lifts them.
 # A pm-changelog bump must regenerate CHANGELOG.md in the same change.
-PM_CHANGELOG_PKG := "pm-changelog@2026.9.25"
-PM_CLI_PKG := "@unbrained/pm-cli@2026.10.9"
 
 export PM_SENTRY_DISABLED := "1"
 export PM_TELEMETRY_SOURCE_CONTEXT := "test"

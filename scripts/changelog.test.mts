@@ -1,7 +1,7 @@
 /** Exercise the workflow npm entry point with a real close in a disposable tracker. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 test('the workflow npm script regenerates and verifies a closed scratch item without just', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'pm-rust-changelog-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'pm-rust changelog '));
   /** Execute a real process and retain its output when the acceptance fails. */
   function run(command: string, args: string[]): string {
     const result = spawnSync(command, args, {
@@ -22,7 +22,8 @@ test('the workflow npm script regenerates and verifies a closed scratch item wit
   }
   try {
     run('git', ['clone', '--quiet', '--shared', root, '.']);
-    for (const file of ['justfile', 'scripts/changelog.mts', 'tests/oracle/package.json']) {
+    mkdirSync(join(scratch, 'tools/changelog'), { recursive: true });
+    for (const file of ['justfile', 'scripts/changelog.mts', 'tests/oracle/package.json', 'tools/changelog/package.json', 'tools/changelog/package-lock.json']) {
       copyFileSync(join(root, file), join(scratch, file));
     }
     const cli = join(root, 'tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js');
@@ -34,6 +35,21 @@ test('the workflow npm script regenerates and verifies a closed scratch item wit
     run(npm, ['run', 'changelog:full', '--prefix', 'tests/oracle']);
     assert.match(readFileSync(join(scratch, 'CHANGELOG.md'), 'utf8'), /Scratch closeout changelog witness/);
     run(npm, ['run', 'changelog:full', '--prefix', 'tests/oracle', '--', '--check']);
+    const marker = join(scratch, 'tools/changelog/node_modules/installed-before');
+    const lock = join(scratch, 'tools/changelog/package-lock.json');
+    writeFileSync(marker, '');
+    run(process.execPath, ['scripts/changelog.mts', 'full', '--check']);
+    assert.ok(existsSync(marker), 'current tools are not installed again');
+    writeFileSync(lock, `${readFileSync(lock, 'utf8')}\n`);
+    run(process.execPath, ['scripts/changelog.mts', 'full', '--check']);
+    assert.ok(!existsSync(marker), 'a change that only the lockfile carries installs the tools again');
+    rmSync(join(scratch, 'tools/changelog/node_modules/pm-changelog'), { recursive: true });
+    run(process.execPath, ['scripts/changelog.mts', 'full', '--check']);
+    const manifest = join(scratch, 'tools/changelog/package.json');
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/("pm-changelog": )"[^"]+"/, '$1"2026.12.23"'));
+    const mismatch = spawnSync(process.execPath, ['scripts/changelog.mts', 'full', '--check'], { cwd: scratch, encoding: 'utf8', timeout: 300_000 });
+    assert.notEqual(mismatch.status, 0, 'a manifest that differs from the lockfile is refused even with tools installed');
+    assert.match(mismatch.stderr, /npm ci failed/);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -981,7 +981,7 @@ fn the_justfile_never_reads_the_wall_clock() -> Result<(), BoxError> {
 /// pm-changelog declares its SDK as a range, so an unpinned install can resolve
 /// differently from CI. Modern SDKs also bound reads by default; both output
 /// controls must be disabled explicitly so regeneration cannot silently omit
-/// closed items. The same pm CLI pin is used by the justfile, CI, and release.
+/// closed items. The justfile, CI and release share the tools locked in tools/changelog.
 /// Proves `just release-check` cannot pass without the published CLI present.
 ///
 /// The differential suites skip when no published Node CLI is discoverable, so a
@@ -1010,15 +1010,40 @@ fn release_check_demands_the_published_cli() -> Result<(), BoxError> {
 
 #[test]
 fn changelog_toolchain_pins_the_sdk_exactly() -> Result<(), BoxError> {
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read_repo_file("tools/changelog/package.json")?)?;
+    let lock: serde_json::Value =
+        serde_json::from_str(&read_repo_file("tools/changelog/package-lock.json")?)?;
+    for name in ["pm-changelog", "@unbrained/pm-cli"] {
+        let version = manifest["dependencies"][name]
+            .as_str()
+            .ok_or_else(|| format!("tools/changelog must pin {name}"))?;
+        assert!(
+            version.split('.').count() == 3
+                && version
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'.'),
+            "{name} must be pinned exactly; a floating range resolves to latest and changes tracker reads (pm-rust-yilr): {version}"
+        );
+        assert_eq!(
+            lock["packages"][format!("node_modules/{name}")]["version"].as_str(),
+            Some(version),
+            "the lockfile must install the pinned {name}"
+        );
+    }
+    let updates = parse_workflow(".github/dependabot.yml")?;
+    assert!(
+        updates["updates"]
+            .as_sequence()
+            .is_some_and(|entries| entries.iter().any(|entry| {
+                entry["package-ecosystem"].as_str() == Some("npm")
+                    && entry["directory"].as_str() == Some("/tools/changelog")
+                    && entry["groups"]["pm-toolchain"].is_mapping()
+            })),
+        "Dependabot must lift the changelog tools in the group that merges calendar versions unattended; an unwatched pin stayed three months behind"
+    );
+
     let justfile = read_repo_file("justfile")?;
-    assert!(
-        justfile.contains("PM_CHANGELOG_PKG := \"pm-changelog@2026.9.25\""),
-        "the justfile must pin pm-changelog exactly"
-    );
-    assert!(
-        justfile.contains("PM_CLI_PKG := \"@unbrained/pm-cli@2026.10.9\""),
-        "the justfile must pin @unbrained/pm-cli exactly; the floating range resolves to latest and truncates tracker reads (pm-rust-yilr)"
-    );
     let wrapper = read_repo_file("scripts/changelog.mts")?;
     assert!(
         justfile_recipe_body(&justfile, "_pm-changelog")?
@@ -1027,41 +1052,32 @@ fn changelog_toolchain_pins_the_sdk_exactly() -> Result<(), BoxError> {
         "the shared recipe must delegate to the npm-compatible wrapper"
     );
     assert!(
-        wrapper.contains("--package=${constant('PM_CHANGELOG_PKG')}")
-            && wrapper.contains("--package=${constant('PM_CLI_PKG')}"),
-        "the wrapper must install both justfile pins into one npx prefix"
-    );
-    assert!(
         wrapper.contains("'--pm-arg=--output-budget', '--pm-arg=unbounded'")
             && wrapper.contains("'--pm-arg=--output-limit', '--pm-arg=unbounded'"),
         "the shared pm-changelog recipe must request an unbounded, untruncated workspace read"
     );
 
     let workflow = parse_workflow(".github/workflows/release.yml")?;
+    let mut generations = 0;
     for (job_name, steps) in workflow_jobs(&workflow)? {
         for step in &steps {
             let Some(run) = step.run.as_deref() else {
                 continue;
             };
             for line in logical_lines(run) {
-                if !line.contains("npx") || !line.contains("pm-changelog") {
-                    continue;
-                }
                 assert!(
-                    line.contains("--package=pm-changelog@2026.9.25")
-                        && line.contains("--package=@unbrained/pm-cli@2026.10.9"),
-                    "{job_name} step '{}' invokes pm-changelog without the fleet's exact package pins (pm-rust-yilr):\n  {line}",
+                    !line.contains("--package=pm-changelog"),
+                    "{job_name} step '{}' must use the locked tools through scripts/changelog.mts:\n  {line}",
                     step.label
                 );
-                assert!(
-                    line.contains("--pm-arg=--output-budget --pm-arg=unbounded")
-                        && line.contains("--pm-arg=--output-limit --pm-arg=unbounded"),
-                    "{job_name} step '{}' must request a complete workspace read (pm-rust-yilr):\n  {line}",
-                    step.label
-                );
+                generations += usize::from(line.contains("node scripts/changelog.mts"));
             }
         }
     }
+    assert_eq!(
+        generations, 3,
+        "the release generates, checks and renders its notes through the shared wrapper"
+    );
     Ok(())
 }
 
