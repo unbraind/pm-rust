@@ -2,13 +2,18 @@ id: pm-rust-oracle-1118
 title: Refresh published pm-cli oracle to 2026.11.18
 description: "Classify the published CLI divergences, update native parity and validate the locked npm oracle on Linux."
 type: Task
-status: open
+status: closed
 priority: 1
 tags[6]: "gh:unbraind/pm-cli#1753","gh:unbraind/pm-cli#1754","gh:unbraind/pm-cli#1757","gh:unbraind/pm-rust#176","gh:unbraind/pm-rust#181",oracle
 created_at: "2026-11-18T09:41:09.150Z"
-updated_at: "2026-11-23T11:17:28.709Z"
+updated_at: "2026-12-25T13:41:28.355Z"
+closed_at: "2026-12-25T13:41:28.290Z"
+completed_at: "2026-11-23T11:51:09.000Z"
 author: codex-sol
 parent: pm-rust-u4al
+resolution: The published November 18 oracle was refreshed and its native divergences were classified and tested before later pin updates.
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: docs/NATIVE_PARITY_2026_11_11.md:498; tests/orientation_differential.rs:2276; .agents/pm/tasks/pm-rust-oracle-1118.toon"
 comments[100]{created_at,author,text}:
   "2026-11-18T09:41:20.010Z",codex-sol,Started from the Dependabot head. npm latest is 2026.11.18. Reviewing the failed matrix and reproducing against the current pin.
   "2026-11-18T09:57:01.888Z",codex-sol,"All seven failed jobs in run 44015087729 report two cases. GH-1707 in 2026.11.13 introduces credential-bearing identity admission and stored-holder redaction. Direct 2026.11.18 probes confirm stored holders are redacted without requiring credential restoration from a clean invocation. The full Linux run also confirms GH-1684 and GH-1703 in 2026.11.14 change TOON receipts and budgeted row counts, and GH-1336 in 2026.11.16 adds claim activity evidence. Implementing these wire changes while the remaining suites run."
@@ -405,4 +410,5 @@ docs[15]:
   - path: README.md
     scope: project
     note: Known item cursor metadata budget exception tracked upstream
+close_reason: The published November 18 oracle was refreshed and its native divergences were classified and tested before later pin updates.
 body: ""

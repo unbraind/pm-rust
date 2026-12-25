@@ -4,7 +4,9 @@ name: CI Deep
     branches:
     - main
   schedule:
-  - cron: 29 1 * * *
+  # In the afternoon. GitHub starts scheduled runs hours late, and a night run then
+  # takes the machines from the daily release.
+  - cron: 29 13 * * *
   workflow_dispatch: null
 env:
   PM_SENTRY_DISABLED: '1'

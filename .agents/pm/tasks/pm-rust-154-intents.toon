@@ -2,14 +2,19 @@ id: pm-rust-154-intents
 title: Deliver native orient and handoff context intents
 description: "Part 3 of the split of PR #154. Port core intent selection, activity limits, partial context and delivered-budget receipts on the validated settings API."
 type: Task
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-04T01:40:00.479Z"
-updated_at: "2026-12-04T04:20:48.688Z"
+updated_at: "2026-12-25T13:41:13.329Z"
+closed_at: "2026-12-25T13:41:13.298Z"
+completed_at: "2026-12-04T08:24:45.000Z"
 author: codex-sol
 acceptance_criteria: Compare supported native intent commands with the current published oracle in JSON and TOON. Preserve explicit recovery and refusal boundaries.
 parent: pm-rust-context-intents
+resolution: "Native context supported orient and handoff defaults, partial sections and budget receipts with published JSON and TOON comparisons."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: tests/orientation_differential.rs:3541; docs/NATIVE_CONTEXT_SECTIONS.md:215; .agents/pm/tasks/pm-rust-154-intents.toon"
 comments[10]{created_at,author,text}:
   "2026-12-04T01:59:43.873Z",codex-sol,"The focused native context module passed the exhaustive budget corpus. Quick mode samples across the same range and retains decimal boundaries. The selected read-output and CLI unit tests, unreadable-item contract, triage continuation differential and 20 current-oracle intent comparisons pass. Updated stale assertions to preserve current main's omitted-character suffix and compare stabilized list receipts against actual delivered bytes. Formatting and all-target warnings-denied Clippy passed. This slice keeps the regression coverage with its runtime and exceeds the approximate line target."
   "2026-12-04T02:15:24.770Z",codex-sol,"The three findings on the first pushed head are addressed. Early parser refusals now go through existing credential and scope projection, and a process regression checks both encodings. Item read warnings are included before intent budget admission, with a regression for omitted default handoff and a measured generous budget. Discovery now names the actual differential, also resolving the exact-head Windows capability failure. Focused SDK, CLI, discovery and published intent tests, formatting and all-target Clippy passed."
@@ -57,4 +62,5 @@ tests[20]{command,scope,timeout_seconds,provenance{author,created_at,source_kind
 docs[2]{path,scope}:
   docs/NATIVE_CONTEXT_INTENTS.md,project
   docs/NATIVE_CONTEXT_SECTIONS.md,project
+close_reason: "Native context supported orient and handoff defaults, partial sections and budget receipts with published JSON and TOON comparisons."
 body: ""

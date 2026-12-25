@@ -2,13 +2,18 @@ id: pm-rust-oracle-1118-coverage
 title: Restore complete Rust coverage for the published oracle refresh
 description: "PR 181 at 1caff0a passes both Rust shards on Ubuntu, macOS and Windows. CI run 44297971605 merged both coverage shards and found 108 uncovered lines, 7 functions, 206 regions and 92 branches. Reproduce the merged report, identify the uncovered paths introduced or moved by this refresh, and add targeted tests to meet the existing 100 percent thresholds."
 type: Task
-status: in_progress
+status: closed
 priority: 1
 tags[3]: coverage,follow-up,oracle
 created_at: "2026-11-18T12:11:43.150Z"
-updated_at: "2026-11-18T14:32:09.853Z"
+updated_at: "2026-12-25T13:41:26.642Z"
+closed_at: "2026-12-25T13:41:26.615Z"
+completed_at: "2026-11-23T11:51:09.000Z"
 author: codex-sol
 parent: pm-rust-oracle-1118
+resolution: "The oracle refresh restored exact coverage in all four existing LLVM dimensions, with a current merged-profile receipt."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: .agents/pm/tasks/pm-rust-oracle-1118-coverage.toon; .github/workflows/ci.yml:211; tests/support/main_unit.rs:3861"
 comments[9]{created_at,author,text}:
   "2026-11-18T12:22:36.203Z",codex-sol,Preserved the existing coverage receipt and started reproducing the full instrumented oracle suite and four-dimension gate for PR 181.
   "2026-11-18T12:48:44.313Z",codex-sol,"Verified both original coverage profile manifests and used the report to isolate gaps in claim provenance, linked artifact notes, cursor delivery, context activity, and refusal rendering. Published SDK history and stale foreign-claim CLI cases pass. Validating remaining cases with the locked oracle and a fresh all-target branch coverage run."
@@ -61,4 +66,5 @@ tests[15]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   .github/workflows/ci.yml,project
   justfile,project
+close_reason: "The oracle refresh restored exact coverage in all four existing LLVM dimensions, with a current merged-profile receipt."
 body: ""

@@ -3,11 +3,11 @@ title: Apply Fleet CI v2 quick PR and full deep tiers
 description: "Companion pm-cli-website-dyhg. Preserve required Rust platform checks and the release aggregate, split quick PR work from full deep gates, retain complete coverage thresholds, and certify routing and depth controls."
 type: Task
 pm_format_version: 2
-status: in_progress
+status: open
 priority: 2
 tags[3]: ci,"gh:unbraind/pm-rust#173",performance
 created_at: "2026-11-16T05:26:56.154Z"
-updated_at: "2026-11-17T07:49:45.754Z"
+updated_at: "2026-12-25T13:41:35.763Z"
 author: codex-sol
 acceptance_criteria: Preserve all required contexts and original checks; prove deterministic quick depth and bounded jobs; record measured CI and release claim.
 comments[39]{created_at,author,text}:
