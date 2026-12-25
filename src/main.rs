@@ -127,6 +127,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     )
 }
 
+/// Opens the tracker an explicit path names, or searches from the current folder.
+fn open_workspace(path: &Path, explicit: bool) -> Result<Workspace, pm_rust::PmRustError> {
+    if explicit {
+        Workspace::select(path)
+    } else {
+        Workspace::discover(path)
+    }
+}
+
 /// Dispatches workspace commands or an adapter check with caller-owned streams.
 #[allow(clippy::too_many_lines)]
 fn run_with_io(
@@ -135,13 +144,7 @@ fn run_with_io(
     writer: &mut dyn Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let explicit = Invocation::parse(&raw_invocation()).scope().is_some();
-    let discover = || {
-        if explicit {
-            Workspace::select(&cli.workspace)
-        } else {
-            Workspace::discover(&cli.workspace)
-        }
-    };
+    let discover = || open_workspace(&cli.workspace, explicit);
     let discover_query = || Workspace::discover_for_query(&cli.workspace, explicit);
     match cli.command {
         Command::Capabilities {
@@ -1451,7 +1454,10 @@ fn run_cli() -> ExitCode {
                 // refusing; only context commands load context settings.
                 let settings_warning = (args[0] == "context")
                     .then(|| native_workspace_path(std::env::args_os().skip(1)))
-                    .and_then(|path| Workspace::discover(&path).ok())
+                    .and_then(|path| {
+                        let explicit = Invocation::parse(&raw).scope().is_some();
+                        open_workspace(&path, explicit).ok()
+                    })
                     .and_then(|workspace| workspace.context_settings_warning());
                 let mut stderr = std::io::stderr().lock();
                 if !json_requested(&args)
@@ -1490,13 +1496,13 @@ fn run_cli() -> ExitCode {
             };
         }
     };
+    let explicit = Invocation::parse(&raw).scope().is_some();
     let execution_settings_warning = matches!(cli.command, Command::Context { .. })
-        .then(|| Workspace::discover(&cli.workspace).ok())
+        .then(|| open_workspace(&cli.workspace, explicit).ok())
         .flatten()
         .and_then(|workspace| workspace.context_settings_warning());
     // Keep the parsed OS path for replay safety before diagnostics project argv lossily.
     let tracker_scope = cli.workspace.clone();
-    let explicit = Invocation::parse(&raw).scope().is_some();
     match refusal::with_cli_tracker(explicit.then(|| tracker_scope.clone()), || run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -2309,7 +2315,10 @@ fn uninitialized_error_json(
     set_recovery_command(&mut payload["recovery"], "suggested_retry", &retry);
     payload["recovery"]["suggested_retry_args"] = serde_json::json!(retry);
     payload["exit_code"] = serde_json::json!(exit_code);
-    let surface = args.iter().find(|word| *word != "item");
+    let surface = Invocation::parse(args)
+        .command
+        .map(|index| index + usize::from(args[index] == "item"))
+        .and_then(|index| args.get(index));
     payload["refusal"] = serde_json::json!({"surface":surface,"exit_code":exit_code});
     payload
 }

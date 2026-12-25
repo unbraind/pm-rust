@@ -4271,6 +4271,19 @@ fn symlinked_root_cursors_match_oracle() -> TestResult {
     Ok(())
 }
 
+/// Every stored record and lock with its bytes, so any write shows.
+fn stored_files(tracker: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, std::io::Error> {
+    let mut files = Vec::new();
+    for folder in ["tasks", "history", "locks"] {
+        for entry in fs::read_dir(tracker.join(folder)).into_iter().flatten() {
+            let path = entry?.path();
+            files.push((path.clone(), fs::read(path)?));
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// An explicit path without a tracker is refused like the published CLI, for reads and
 /// writes, although a folder above it holds one.
 #[test]
@@ -4289,19 +4302,8 @@ fn explicit_paths_never_select_a_tracker_above_them() -> TestResult {
     fixture(root.path(), &[item("sample-root", "Task", "open", 1)])?;
     fs::create_dir_all(root.path().join("src/deep"))?;
     let tracker = root.path().join(".agents/pm");
-    // Every stored record and lock with its bytes, so any write shows.
-    let stored = || -> Result<Vec<(PathBuf, Vec<u8>)>, std::io::Error> {
-        let mut files = Vec::new();
-        for folder in ["tasks", "history", "locks"] {
-            for entry in fs::read_dir(tracker.join(folder)).into_iter().flatten() {
-                let path = entry?.path();
-                files.push((path.clone(), fs::read(path)?));
-            }
-        }
-        files.sort();
-        Ok(files)
-    };
-    let before = stored()?;
+    let before = stored_files(&tracker)?;
+    let settings = fs::read(tracker.join("settings.json"))?;
     assert!(!before.is_empty());
     let create = [
         "create",
@@ -4314,7 +4316,8 @@ fn explicit_paths_never_select_a_tracker_above_them() -> TestResult {
         "--author",
         "probe",
     ];
-    let commands: [&[&str]; 11] = [
+    let commands: [&[&str]; 12] = [
+        &["--json", "history", "sample-root"],
         &["list"],
         &["list", "--json"],
         &["get", "sample-root"],
@@ -4344,7 +4347,37 @@ fn explicit_paths_never_select_a_tracker_above_them() -> TestResult {
             compare(&expected, &native(root.path(), &args)?, &args);
         }
     }
-    assert_eq!(stored()?, before);
+    // The invalid settings of the tracker above cause no warning for the named folder.
+    fs::write(tracker.join("settings.json"), r#"{"id_prefix":3}"#)?;
+    for command in [&["context", "--json"][..], &["context"], &["list"]] {
+        let mut args = vec!["--pm-path", "src"];
+        args.extend(command);
+        let expected = oracle(&driver, root.path(), &args)?;
+        compare(&expected, &native(root.path(), &args)?, &args);
+    }
+    // Parent components fold before links are followed, so the target stays out of it.
+    #[cfg(unix)]
+    {
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join("child"))?;
+        fs::create_dir(root.path().join("folder"))?;
+        std::os::unix::fs::symlink(elsewhere.join("child"), root.path().join("folder/link"))?;
+        let init = ["--pm-path", "elsewhere", "init", "other-", "--defaults"];
+        assert!(oracle(&driver, root.path(), &init)?.status.success());
+        let args = ["--pm-path", "folder/link/..", "list", "--json"];
+        let expected = oracle(&driver, root.path(), &args)?;
+        let actual = native(root.path(), &args)?;
+        // The published CLI also hints at the other tracker, which pm-rust does not.
+        let mut refusals = Vec::new();
+        for output in [&expected, &actual] {
+            assert_eq!(output.status.code(), Some(3));
+            let refusal: Value = serde_json::from_slice(&output.stderr)?;
+            refusals.push(["code", "detail", "recovery"].map(|key| refusal[key].clone()));
+        }
+        assert_eq!(refusals[0], refusals[1]);
+    }
+    fs::write(tracker.join("settings.json"), settings)?;
+    assert_eq!(stored_files(&tracker)?, before);
     // Without a path, the same folder still finds the tracker above it.
     let deep = root.path().join("src/deep");
     for output in [
@@ -4371,6 +4404,14 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
         for args in [
             &["init", "outer-", "--defaults"][..],
             &["--pm-path", "tracker", "init", "sample-", "--defaults"],
+            // Another tracker below the named one stays out of it, too.
+            &[
+                "--pm-path",
+                "tracker/.agents/pm",
+                "init",
+                "inner-",
+                "--defaults",
+            ],
         ] {
             assert!(oracle(&driver, side.path(), args)?.status.success());
         }
@@ -4403,6 +4444,7 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
         &["deps", "sample-one", "--json"],
         &["claim", "sample-one", "--author", "probe", "--json"],
         &["release", "sample-one", "--author", "probe", "--json"],
+        &["close", "sample-one", "done", "--author", "probe", "--json"],
     ] {
         let mut args = vec!["--pm-path", "tracker"];
         args.extend(command);
@@ -4417,12 +4459,10 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
         assert_eq!(clock(&actual)?, clock(&expected)?, "{args:?}");
     }
     for side in &sides {
-        assert!(
-            !side
-                .path()
-                .join(".agents/pm/tasks/sample-one.toon")
-                .exists()
-        );
+        for other in [".agents/pm", "tracker/.agents/pm"] {
+            let copy = side.path().join(other).join("tasks/sample-one.toon");
+            assert!(!copy.exists());
+        }
     }
     Ok(())
 }
@@ -4431,7 +4471,12 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
 fn strip_clock(value: &mut Value) {
     match value {
         Value::Object(fields) => {
-            fields.retain(|key, _| !matches!(key.as_str(), "updated_at" | "now" | "revision"));
+            fields.retain(|key, _| {
+                !matches!(
+                    key.as_str(),
+                    "updated_at" | "now" | "revision" | "timestamp"
+                )
+            });
             fields.values_mut().for_each(strip_clock);
         }
         Value::Array(values) => values.iter_mut().for_each(strip_clock),

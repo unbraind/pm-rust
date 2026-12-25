@@ -14,7 +14,8 @@ use crate::{
     OwnershipItem, OwnershipResult, PmRustError, UpdateItem,
 };
 
-pub(crate) const NON_ITEM_DIRECTORIES: [&str; 6] = [
+/// Folders of a tracker root that never hold items.
+const NON_ITEM_DIRECTORIES: [&str; 6] = [
     "extensions",
     "history",
     "locks",
@@ -22,6 +23,13 @@ pub(crate) const NON_ITEM_DIRECTORIES: [&str; 6] = [
     "schema",
     "search",
 ];
+
+/// Whether an entry of the tracker root stays out of item reads. Hidden entries do, because
+/// a tracker created directly in a project folder has `.git` or another tracker beside it.
+pub(crate) fn outside_items(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with('.') || NON_ITEM_DIRECTORIES.contains(&name.as_ref())
+}
 
 /// One owned file source or its authoritative filesystem refusal.
 type ItemSource = Result<(PathBuf, String), PmRustError>;
@@ -142,30 +150,31 @@ impl Workspace {
         }
     }
 
-    /// Selects the tracker that an explicit path names: the tracker root itself or
-    /// the `.agents/pm` folder directly below it. The folders above stay out of it.
+    /// Selects the tracker that an explicit path names: the folder itself, or the
+    /// `.agents/pm` folder directly below it. The folders above stay out of it. Like
+    /// the published CLI, it folds parent components before it follows any link.
     ///
     /// # Errors
-    /// Returns the published refusal when the path holds no tracker, and the errors
-    /// of [`Self::discover`] otherwise.
+    /// Returns the published refusal when the path holds no tracker, and
+    /// [`PmRustError::Io`] when it cannot be made absolute.
     pub fn select(path: &Path) -> Result<Self, PmRustError> {
-        let lexical = lexical_path(path)?;
-        if ["settings.json", ".agents/pm/settings.json"]
-            .iter()
-            .all(|marker| !path.join(marker).is_file())
-        {
-            return Err(unusable_root(&lexical));
+        let path = lexical_path(path)?;
+        if is_root_layout(&path) {
+            return Ok(Self::opened(&path));
         }
-        let workspace = Self::discover(path)?;
-        let named = fs::canonicalize(path)
-            .is_ok_and(|root| [root.join(".agents/pm"), root].contains(&workspace.pm_root));
-        if named {
-            Ok(workspace)
-        } else {
-            Err(PmRustError::TrackerNotFound {
-                start: path.to_path_buf(),
+        Self::discover(&path)
+            .ok()
+            .filter(|workspace| {
+                fs::canonicalize(&path)
+                    .is_ok_and(|root| [root.join(".agents/pm"), root].contains(&workspace.pm_root))
             })
-        }
+            .ok_or_else(|| unusable_root(&path))
+    }
+
+    /// Opens a tracker root that was already selected, whatever lies below it.
+    pub(crate) fn opened(pm_root: &Path) -> Self {
+        let physical = fs::canonicalize(pm_root).unwrap_or_else(|_| pm_root.to_path_buf());
+        Self::discovered(physical, pm_root.to_path_buf())
     }
 
     /// Keeps the lexical spelling only while it names the discovered tracker. A
@@ -328,9 +337,7 @@ impl Workspace {
         let mut paths = Vec::new();
         for entry in read_directory(&self.pm_root)? {
             let entry_path = entry.path();
-            if entry_path.is_symlink()
-                || !entry_path.is_dir()
-                || NON_ITEM_DIRECTORIES.contains(&entry.file_name().to_string_lossy().as_ref())
+            if entry_path.is_symlink() || !entry_path.is_dir() || outside_items(&entry.file_name())
             {
                 continue;
             }
@@ -345,15 +352,7 @@ impl Workspace {
     fn lookup_paths(&self, id: Option<&str>) -> Result<Vec<PathBuf>, PmRustError> {
         let mut found = Vec::new();
         for (path, kind) in listing_entries(&self.pm_root)? {
-            if kind.is_dir()
-                && !NON_ITEM_DIRECTORIES.contains(
-                    &path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .as_ref(),
-                )
-            {
+            if kind.is_dir() && !outside_items(path.file_name().unwrap_or_default()) {
                 collect_lookup_paths(&path, id, &mut found)?;
             }
         }

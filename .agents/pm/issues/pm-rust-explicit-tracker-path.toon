@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[2]: parity,safety
 created_at: "2026-12-24T22:52:45.687Z"
-updated_at: "2026-12-24T23:51:29.976Z"
+updated_at: "2026-12-25T00:22:20.014Z"
 deadline: "2026-12-26T00:00:00.000Z"
 closed_at: "2026-12-24T23:51:29.959Z"
 completed_at: "2026-12-24T23:51:29.959Z"
@@ -18,8 +18,9 @@ expected_result: Reads and writes with an explicit path never reach a tracker ab
 actual_result: "11 commands on 5 kinds of paths match the published CLI byte for byte, and the stored files stay unchanged."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rust-symlinked-root-cursors,related,"2026-12-24T22:52:45.687Z",claude-orchestrator,"cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-24T23:51:27.904Z",claude-orchestrator,"Trackers that init creates directly in a chosen folder are supported now as well; pm-rust skipped them and used a tracker above. The folder counts only when settings.json has id_prefix. The published CLI accepts any settings.json there, reported as pm-cli#1902."
+  "2026-12-25T00:22:20.014Z",claude-orchestrator,"Review round: the named folder now wins over a tracker below it, parent components fold before links are followed, settings warnings come from the selected tracker only, and hidden folders never count as item folders."
 files[5]{path,scope}:
   src/collections.rs,project
   src/main.rs,project

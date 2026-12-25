@@ -778,11 +778,15 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
         ));
     }
     // A folder with its own settings file is no reason to use the tracker above it.
-    std::fs::write(nested.join("settings.json"), "{}")?;
-    assert!(matches!(
-        super::Workspace::select(&nested),
-        Err(PmRustError::TrackerNotFound { start }) if start == nested
-    ));
+    let plain = tempfile::tempdir()?;
+    for folder in [nested.as_path(), plain.path()] {
+        std::fs::write(folder.join("settings.json"), "{}")?;
+        assert!(matches!(
+            super::Workspace::select(folder),
+            Err(PmRustError::CommandRefusal { context, .. })
+                if context["code"] == "tracker_not_initialized"
+        ));
+    }
     assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
     // `init` with an explicit path creates the tracker in that folder itself.
     std::fs::write(nested.join("settings.json"), r#"{"id_prefix":"app-"}"#)?;
@@ -791,13 +795,13 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
     assert_eq!(crate::collections::project_root(&nested), nested);
     assert_eq!(crate::collections::project_root(&root), project);
     assert!(super::Workspace::select(std::path::Path::new("")).is_err());
-    // Without a tracker above, a foreign settings file is refused by discovery itself.
-    let plain = tempfile::tempdir()?;
-    std::fs::write(plain.path().join("settings.json"), "[]")?;
-    assert!(matches!(
-        super::Workspace::select(plain.path()),
-        Err(PmRustError::TrackerNotFound { .. })
-    ));
+    // The named tracker comes first, also when another one lies below it.
+    std::fs::write(project.join("settings.json"), r#"{"id_prefix":"outer-"}"#)?;
+    assert_eq!(super::Workspace::select(&project)?.pm_root(), project);
+    assert_eq!(super::Workspace::select(&root)?.pm_root(), root);
+    assert_eq!(super::Workspace::discover(&project)?.pm_root(), root);
+    let absent = project.join("absent");
+    assert_eq!(super::Workspace::opened(&absent).pm_root(), absent);
     assert_eq!(
         super::Workspace::discover(&nested.join("inner"))?.pm_root(),
         nested

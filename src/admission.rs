@@ -519,9 +519,7 @@ impl Source {
         kind: std::io::Result<fs::FileType>,
     ) -> Result<(), AdmissionRefusal> {
         let name = entry.file_name();
-        if depth == 0
-            && crate::workspace::NON_ITEM_DIRECTORIES.contains(&name.to_string_lossy().as_ref())
-        {
+        if depth == 0 && crate::workspace::outside_items(&name) {
             return Ok(());
         }
         let kind = kind.map_err(|_| source_error())?;

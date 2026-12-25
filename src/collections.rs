@@ -76,8 +76,8 @@ pub(crate) fn project_root(pm_root: &Path) -> &Path {
 
 /// Missing mutation identities include the same bounded nearby-ID hints as the oracle.
 pub(crate) fn missing(pm_root: &Path, id: &str) -> PmRustError {
-    let mut candidates: Vec<_> = Workspace::discover(pm_root)
-        .and_then(|workspace| workspace.read_items())
+    let mut candidates: Vec<_> = Workspace::opened(pm_root)
+        .read_items()
         .unwrap_or_default()
         .into_iter()
         .map(|document| {

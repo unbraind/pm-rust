@@ -482,9 +482,7 @@ impl Admission<'_> {
     ) -> Result<(), SessionRefusal> {
         let name = entry.file_name();
         let kind = kind?;
-        if depth == 0
-            && crate::workspace::NON_ITEM_DIRECTORIES.contains(&name.to_string_lossy().as_ref())
-        {
+        if depth == 0 && crate::workspace::outside_items(&name) {
             return Ok(());
         }
         if kind.is_symlink() {
