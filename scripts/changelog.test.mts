@@ -22,7 +22,8 @@ test('the workflow npm script regenerates and verifies a closed scratch item wit
   }
   try {
     run('git', ['clone', '--quiet', '--shared', root, '.']);
-    for (const file of ['justfile', 'scripts/changelog.mts', 'tests/oracle/package.json']) {
+    mkdirSync(join(scratch, 'tools/changelog'), { recursive: true });
+    for (const file of ['justfile', 'scripts/changelog.mts', 'tests/oracle/package.json', 'tools/changelog/package.json', 'tools/changelog/package-lock.json']) {
       copyFileSync(join(root, file), join(scratch, file));
     }
     const cli = join(root, 'tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js');

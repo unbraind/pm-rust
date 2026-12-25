@@ -24,6 +24,19 @@ updates:
     labels:
       - dependencies
 
+  # The generator of CHANGELOG.md. Both packages move together.
+  - package-ecosystem: npm
+    directory: /tools/changelog
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 5
+    groups:
+      changelog-tools:
+        patterns:
+          - "*"
+    labels:
+      - dependencies
+
   - package-ecosystem: npm
     directory: /tests/oracle
     schedule:

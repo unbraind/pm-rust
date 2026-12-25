@@ -4,7 +4,6 @@
 
 ### Features
 
-- Read canonical pm workspaces without a JavaScript runtime ([pm-rust-o2yr](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-o2yr.toon)) _type:Feature; status:closed; P1; release:0.1.0-alpha.1_
 - Support published recurrence and event timezones in native brief context ([pm-rust-context-recurrence-timezones](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-context-recurrence-timezones.toon)) _type:Feature; status:closed; P3_
 - Discover exact native command and SDK contracts in one bounded call ([pm-rust-native-capabilities](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-native-capabilities.toon)) _type:Feature; status:closed; P2_
 - Preview canonical item admission without native tracker writes ([pm-rust-admission-previews](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-admission-previews.toon)) _type:Feature; status:closed; P2_
@@ -25,6 +24,7 @@
 - Add daily release workflow guarded by PM_RELEASE_APPROVED variable ([pm-rust-mbdp](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-mbdp.toon)) _type:Task; status:closed; P1_
 - Absorb pm 2026.8.7 codec and workspace contracts ([pm-rust-yz76](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-yz76.toon)) _type:Feature; status:closed; P1; release:0.1.0-alpha.3_
 - Create canonical items with crash-safe native Rust transactions ([pm-rust-5tey](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-5tey.toon)) _type:Feature; status:closed; P1; release:0.1.0-alpha.2_
+- Read canonical pm workspaces without a JavaScript runtime ([pm-rust-o2yr](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/features/pm-rust-o2yr.toon)) _type:Feature; status:closed; P1; release:0.1.0-alpha.1_
 
 ### Changes
 
@@ -33,48 +33,41 @@
 
 ### Bug Fixes
 
-- Windows Deep release gate misses workspace coverage on main after native history merge ([pm-rust-github-209f88df620c-315](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-315.toon)) _type:Issue; status:closed; P2_
 - An explicit --pm-path below a tracker uses the tracker above it ([pm-rust-explicit-tracker-path](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-explicit-tracker-path.toon)) _type:Issue; status:closed; P1_
 - Page cursors differ from the published CLI when --pm-path goes through a symlink ([pm-rust-symlinked-root-cursors](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-symlinked-root-cursors.toon)) _type:Issue; status:closed; P3_
 - Cover native recovery refusals on Windows ([pm-rust-windows-recovery-coverage](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-windows-recovery-coverage.toon)) _type:Issue; status:closed; P1_
 - Windows release gate fails Clippy pedantic on Windows-only code ([pm-rust-m1fg](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-m1fg.toon)) _type:Issue; status:closed; P1_
 - Fix the unused import that breaks Windows and macOS release checks ([pm-rust-cross-platform-clippy](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-cross-platform-clippy.toon)) _type:Issue; status:closed; P1_
-- Refusals suggest a retry with a changed path when --artifact-cwd is not valid UTF-8 ([pm-rust-github-209f88df620c-302](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-302.toon)) _type:Issue; status:closed; P2_
-- The SDK's stale-lock cleanup step does not name the tracker ([pm-rust-github-209f88df620c-303](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-303.toon)) _type:Issue; status:closed; P2_
+- Suggest recovery commands only when they name exactly what they act on ([pm-rust-github-209f88df620c-302](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-302.toon)) _type:Issue; status:closed; P2_
+- Suggest recovery commands only when they name exactly what they act on ([pm-rust-github-209f88df620c-303](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-303.toon)) _type:Issue; status:closed; P2_
 - Run skipped CI shards on Linux ([pm-rust-ci-linux-skipped-shards](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-ci-linux-skipped-shards.toon)) _type:Issue; status:closed; P2_
 - Reclaim expired item locks whose JSON exceeds decoder limits ([pm-rust-lock-json-limits](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-lock-json-limits.toon)) _type:Issue; status:closed; P4_
 - Item update refuses an expired lock that the published CLI reclaims ([pm-rust-evsm](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-evsm.toon)) _type:Issue; status:closed; P2_
 - Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships ([pm-rust-qeef](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-qeef.toon)) _type:Issue; status:closed; P1_
 - Restore full Windows and macOS Deep release coverage ([pm-rust-platform-coverage-273](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-platform-coverage-273.toon)) _type:Issue; status:closed; P1_
-- Windows Deep release gate stops at Clippy on Windows-only collection tests ([pm-rust-github-209f88df620c-269](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-269.toon)) _type:Issue; status:closed; P2_
 - macOS Deep release fails 100% coverage on non-UTF-8 path branches ([pm-rust-macos-coverage-268](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-macos-coverage-268.toon)) _type:Issue; status:closed; P2_
-- macOS release gate: disconnected-consumer query-cost check returned success ([pm-rust-github-209f88df620c-143](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-143.toon)) _type:Issue; status:closed; P2_
-- Harden proof-harness process signalling against PID reuse and widen context parity coverage ([pm-rust-github-209f88df620c-161](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-161.toon)) _type:Issue; status:closed; P2_
+- Harden context proof subprocess ownership ([pm-rust-github-209f88df620c-161](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-161.toon)) _type:Issue; status:closed; P2_
 - Update serde_json to restore the production Rust audit ([pm-rust-serde-json-audit-264](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-serde-json-audit-264.toon)) _type:Issue; status:closed; P1_
 - Fix native context resolution, manifest docs, and recovery regressions ([pm-rust-native-context-255](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-native-context-255.toon)) _type:Issue; status:closed; P2_
-- Native context parity: oversized manifests, empty-scope extension policy, lexical entry containment, PowerShell --%, retry example replacement ([pm-rust-github-209f88df620c-251](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-251.toon)) _type:Issue; status:closed; P2_
-- Daily gated issue sync is failing ([pm-rust-github-209f88df620c-247](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-247.toon)) _type:Issue; status:closed; P2_
+- Fix native context and recovery parity ([pm-rust-github-209f88df620c-251](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-251.toon)) _type:Issue; status:closed; P2_
 - Finish native context intent and proof review follow-ups ([pm-rust-context-review-239](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-review-239.toon)) _type:Issue; status:closed; P2_
 - Align exit status for an effective context intent omission ([pm-rust-context-omission-exit](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-omission-exit.toon)) _type:Issue; status:closed; P3_
 - Tighten two supervisor proof tests: timed-out close record and early descendant kill ([pm-rust-supervisor-proof-245](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-supervisor-proof-245.toon)) _type:Issue; status:closed; P2_
 - Match published exit status for native context intent receipts ([pm-rust-context-intent-exit-241](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-intent-exit-241.toon)) _type:Issue; status:closed; P2_
-- Harden the native-adapter proof supervisor: missing pipes, watchdog grace on disconnect, cleanup-order assertion ([pm-rust-github-209f88df620c-230](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-230.toon)) _type:Issue; status:closed; P2_
-- Redaction over-masks a public URL with a query colon before an adjacent custom-scheme URL ([pm-rust-github-209f88df620c-229](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-229.toon)) _type:Issue; status:closed; P2_
-- Guard native-adapter and performance proof cleanup after the process-group leader exits ([pm-rust-github-209f88df620c-209](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-209.toon)) _type:Issue; status:closed; P2_
-- Follow-up to \#165: keep URL redaction within one URL, and guard a permission test for root ([pm-rust-github-209f88df620c-167](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-167.toon)) _type:Issue; status:closed; P2_
+- Harden native adapter proof supervision ([pm-rust-github-209f88df620c-230](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-230.toon)) _type:Issue; status:closed; P2_
+- Keep refusal redaction within completed URL authorities ([pm-rust-github-209f88df620c-229](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-229.toon)) _type:Issue; status:closed; P2_
+- Guard native-adapter and performance proof cleanup after leader exit ([pm-rust-github-209f88df620c-209](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-209.toon)) _type:Issue; status:closed; P2_
+- Keep URL redaction within one URL in native refusals ([pm-rust-github-209f88df620c-167](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-167.toon)) _type:Issue; status:closed; P2_
 - Support explicit unset scope in published admission oracle comparisons ([pm-rust-oracle-unset](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-oracle-unset.toon)) _type:Issue; status:closed; P1_
 - Ignore managed extension files so the scheduled issue sync can commit ([pm-rust-z74f](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-z74f.toon)) _type:Issue; status:closed; P1_
 - Windows release gate covers the history-directory link refusal ([pm-rust-2g7c](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-2g7c.toon)) _type:Issue; status:closed; P1_
 - Certify only observed crash-oracle checks and durable evidence commits ([pm-rust-crash-oracle-recorder](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-crash-oracle-recorder.toon)) _type:Task; status:closed; P2_
-- Read-session snapshot hashes collide for distinct non-UTF-8 filenames ([pm-rust-github-209f88df620c-112](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-112.toon)) _type:Issue; status:closed; P2_
-- Gated sync/closeout PRs cannot regenerate CHANGELOG.md because the changelog recipe lives in the justfile ([pm-rust-github-209f88df620c-90](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-90.toon)) _type:Issue; status:closed; P2_
-- Regenerate changelogs after gated sync and closeout ([pm-rust-closeout-changelog](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-closeout-changelog.toon)) _type:Issue; status:closed; P2_
+- Regenerate changelogs after gated sync and closeout ([pm-rust-closeout-changelog](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-closeout-changelog.toon)) ([pm-rust-github-209f88df620c-90](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-90.toon)) _type:Issue; status:closed; P2_
 - Recover pending item journals before every native mutation ([pm-rust-cross-operation-journal](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-cross-operation-journal.toon)) _type:Task; status:closed; P1_
 - Match published history integrity and certify CLI 2026.9.7 ([pm-rust-ing0](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-ing0.toon)) _type:Issue; status:closed; P1_
 - Pin pm-rust CI and release tooling to current pm CLI and pm-changelog ([pm-rust-4ld8](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-4ld8.toon)) _type:Issue; status:closed; P1_
 - Preserve canonical numeric-string quoting with toon-format 0.6.1 ([pm-rust-guou](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-guou.toon)) _type:Issue; status:closed; P1_
 - Keep oracle test runs out of Sentry ([pm-rust-oqst](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-oqst.toon)) _type:Issue; status:closed; P1_
-- Native deps drops dangling parent references from tree, graph and summary ([pm-rust-github-209f88df620c-93](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-93.toon)) _type:Issue; status:closed; P2_
 - Stabilize the create lock-replacement fixture under parallel load ([pm-rust-ax0o](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-ax0o.toon)) _type:Issue; status:closed; P2_
 - Legacy list cursors without after_index publish the query fingerprint ([pm-rust-poen](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-poen.toon)) _type:Issue; status:closed; P2_
 - Match oracle semantic lineage depth and unresolved ancestor handling ([pm-rust-lcap](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-lcap.toon)) _type:Issue; status:closed; P2_
@@ -104,7 +97,6 @@
 - A green CI proves nothing about a working copy, because the toolchain is pinned only inside the workflows ([pm-rust-9yfr](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-9yfr.toon)) _type:Issue; status:closed; P2_
 - Digest hex formatting blocked the sha2 0.11 upgrade across every platform ([pm-rust-y12t](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-y12t.toon)) _type:Issue; status:closed; P1_
 - Converge changelog generation and verification on replace mode ([pm-rust-f2nv](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-f2nv.toon)) _type:Issue; status:closed; P2_
-- Remove personal author identity from public Git history ([pm-rust-6q0n](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-6q0n.toon)) _type:Issue; status:closed; P0; release:0.1.0-alpha.2_
 
 ### Security
 
@@ -113,6 +105,7 @@
 
 ### Other
 
+- Lock the changelog tools where Dependabot can lift them ([pm-rust-changelog-tools-lock](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-changelog-tools-lock.toon)) _type:Task; status:closed; P2_
 - Match pinned history read output in Rust ([pm-rust-native-history-output](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-native-history-output.toon)) _type:Task; status:closed; P3_
 - Run the Rust platform summary checks on Linux ([pm-rust-summary-linux](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-summary-linux.toon)) _type:Task; status:closed; P3_
 - Refresh the published-CLI parity oracle to pm-cli 2026.12.20 ([pm-rust-oracle-1220](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1220.toon)) _type:Task; status:closed; P1_
@@ -130,3 +123,13 @@
 - Release two re-claimed tasks and assert legacy-journal recovery succeeds ([pm-rust-x1u8](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-x1u8.toon)) _type:Task; status:closed; P2_
 - Live differential conformance suite against the published Node pm CLI ([pm-rust-2di7](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-2di7.toon)) _type:Task; status:closed; P2_
 - Wire pm-changelog with timezone-stable scripts and release:check aggregate ([pm-rust-injz](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-injz.toon)) _type:Task; status:closed; P1_
+
+### Closed
+
+- Closed: Windows Deep release gate misses workspace coverage on main after native history merge ([pm-rust-github-209f88df620c-315](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-315.toon)) _type:Issue; status:closed; P2_
+- Closed: Windows Deep release gate stops at Clippy on Windows-only collection tests ([pm-rust-github-209f88df620c-269](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-269.toon)) _type:Issue; status:closed; P2_
+- Closed: macOS release gate: disconnected-consumer query-cost check returned success ([pm-rust-github-209f88df620c-143](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-143.toon)) _type:Issue; status:closed; P2_
+- Closed: Daily gated issue sync is failing ([pm-rust-github-209f88df620c-247](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-247.toon)) _type:Issue; status:closed; P2_
+- Closed: Read-session snapshot hashes collide for distinct non-UTF-8 filenames ([pm-rust-github-209f88df620c-112](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-112.toon)) _type:Issue; status:closed; P2_
+- Closed: Native deps drops dangling parent references from tree, graph and summary ([pm-rust-github-209f88df620c-93](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-93.toon)) _type:Issue; status:closed; P2_
+- Closed: Remove personal author identity from public Git history ([pm-rust-6q0n](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-6q0n.toon)) _type:Issue; status:closed; P0; release:0.1.0-alpha.2_

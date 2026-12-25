@@ -1,0 +1,26 @@
+id: pm-rust-changelog-tools-lock
+title: Lock the changelog tools where Dependabot can lift them
+description: "The justfile and three release commands pinned pm-changelog 2026.9.25 and pm CLI 2026.10.9 by hand. Nothing lifted them, so they stayed three months behind."
+type: Task
+status: closed
+priority: 2
+tags[3]: changelog,ci,dependencies
+created_at: "2026-12-25T12:52:27.023Z"
+updated_at: "2026-12-25T12:52:28.801Z"
+deadline: "2026-12-27T00:00:00.000Z"
+closed_at: "2026-12-25T12:52:28.783Z"
+completed_at: "2026-12-25T12:52:28.783Z"
+author: claude-orchestrator
+estimated_minutes: 90
+acceptance_criteria: "tools/changelog locks both packages and Dependabot watches it. The justfile, CI, the gated sync and the release use scripts/changelog.mts, which installs the locked tools. CHANGELOG.md is regenerated and the check passes."
+resolution: "scripts/changelog.mts installs tools/changelog when needed, and the release workflow uses the wrapper instead of its own pins."
+expected_result: One pair of pins that updates itself.
+actual_result: "The contract test verifies the exact pins, the lockfile, the Dependabot entry and the three release calls; the wrapper test regenerates and checks a changelog in a fresh clone."
+files[5]{path,scope}:
+  tools/changelog/package.json,project
+  scripts/changelog.mts,project
+  .github/workflows/release.yml,project
+  .github/dependabot.yml,project
+  tests/release_pipeline_contract.rs,project
+close_reason: "Added a locked package for the changelog tools, watched by Dependabot"
+body: The old generator describes fixes by the reported problem and has no rules for items that are closed late or repeat a listed delivery. Finished items cannot be closed correctly with it.

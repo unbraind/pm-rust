@@ -1,0 +1,10 @@
+{
+  "name": "pm-rust-changelog-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pins the tools that generate CHANGELOG.md, apart from the parity oracle, so that Dependabot can lift them.",
+  "dependencies": {
+    "@unbrained/pm-cli": "2026.12.24",
+    "pm-changelog": "2026.12.25"
+  }
+}
