@@ -43,6 +43,13 @@ test('the workflow npm script regenerates and verifies a closed scratch item wit
     writeFileSync(lock, `${readFileSync(lock, 'utf8')}\n`);
     run(process.execPath, ['scripts/changelog.mts', 'full', '--check']);
     assert.ok(!existsSync(marker), 'a change that only the lockfile carries installs the tools again');
+    rmSync(join(scratch, 'tools/changelog/node_modules/pm-changelog'), { recursive: true });
+    run(process.execPath, ['scripts/changelog.mts', 'full', '--check']);
+    const manifest = join(scratch, 'tools/changelog/package.json');
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/("pm-changelog": )"[^"]+"/, '$1"2026.12.23"'));
+    const mismatch = spawnSync(process.execPath, ['scripts/changelog.mts', 'full', '--check'], { cwd: scratch, encoding: 'utf8', timeout: 300_000 });
+    assert.notEqual(mismatch.status, 0, 'a manifest that differs from the lockfile is refused even with tools installed');
+    assert.match(mismatch.stderr, /npm ci failed/);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
