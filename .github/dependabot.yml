@@ -24,14 +24,15 @@ updates:
     labels:
       - dependencies
 
-  # The generator of CHANGELOG.md. Both packages move together.
+  # The generator of CHANGELOG.md. Both packages move together. The auto-merge workflow accepts the calendar versions
+  # of the pm-toolchain group in a new year too, when they read as a major update.
   - package-ecosystem: npm
     directory: /tools/changelog
     schedule:
       interval: daily
     open-pull-requests-limit: 5
     groups:
-      changelog-tools:
+      pm-toolchain:
         patterns:
           - "*"
     labels:
@@ -42,5 +43,9 @@ updates:
     schedule:
       interval: daily
     open-pull-requests-limit: 5
+    groups:
+      pm-toolchain:
+        patterns:
+          - "*"
     labels:
       - dependencies

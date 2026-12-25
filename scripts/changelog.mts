@@ -1,6 +1,6 @@
 /** Run the pinned changelog recipe without requiring just on npm workflow runners. */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,31 +22,34 @@ function crateVersion(): string {
   return value;
 }
 
-/** The version of one installed tool, or undefined before the first install. */
-function installed(name: string): string | undefined {
+/** Whether the installed tools come from the committed lockfile. An update can change only a nested package. */
+function toolsAreCurrent(): boolean {
   try {
-    return JSON.parse(readFileSync(join(modules, name, 'package.json'), 'utf8')).version;
+    return readFileSync(installedLock).equals(readFileSync(join(tools, 'package-lock.json')));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
 }
 
-/** Install the locked tools when they are missing or older than their manifest. Standard output stays free for release notes. */
+/** Install the locked tools unless they are current. Standard output stays free for release notes. */
 function installTools(): void {
-  const { dependencies } = JSON.parse(readFileSync(join(tools, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
-  if (Object.entries(dependencies).every(([name, version]) => installed(name) === version)) return;
+  if (toolsAreCurrent()) return;
   // `npm run` hands a user's allow-scripts setting on as if it were an option, and `npm ci` refuses that option.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'npm_config_allow_scripts'));
-  const result = spawnSync(windows ? 'npm.cmd' : 'npm', ['ci', '--prefix', tools, '--ignore-scripts', '--no-audit', '--no-fund'],
-    { cwd: root, env, stdio: ['ignore', 2, 2], shell: windows });
+  // Windows needs a shell for npm.cmd and joins the arguments unquoted, so the folder is the working directory, not an argument.
+  const result = spawnSync(windows ? 'npm.cmd' : 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'],
+    { cwd: tools, env, stdio: ['ignore', 2, 2], shell: windows });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`npm ci failed in ${tools}`);
+  copyFileSync(join(tools, 'package-lock.json'), installedLock);
 }
 
 const windows = process.platform === 'win32';
 const tools = join(root, 'tools', 'changelog');
 const modules = join(tools, 'node_modules');
+// `npm ci` empties node_modules first, so an interrupted installation leaves no copy behind.
+const installedLock = join(modules, '.installed-package-lock.json');
 const [mode, ...extra] = process.argv.slice(2);
 const flags = mode === 'full' ? [
   '--mode', 'replace', '--output', 'CHANGELOG.md', '--all-release-tags',

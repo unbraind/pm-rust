@@ -1038,8 +1038,9 @@ fn changelog_toolchain_pins_the_sdk_exactly() -> Result<(), BoxError> {
             .is_some_and(|entries| entries.iter().any(|entry| {
                 entry["package-ecosystem"].as_str() == Some("npm")
                     && entry["directory"].as_str() == Some("/tools/changelog")
+                    && entry["groups"]["pm-toolchain"].is_mapping()
             })),
-        "Dependabot must lift the changelog tools; an unwatched pin stayed three months behind"
+        "Dependabot must lift the changelog tools in the group that merges calendar versions unattended; an unwatched pin stayed three months behind"
     );
 
     let justfile = read_repo_file("justfile")?;
