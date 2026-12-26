@@ -3,13 +3,18 @@ title: Apply Fleet CI v2 quick PR and full deep tiers
 description: "Companion pm-cli-website-dyhg. Preserve required Rust platform checks and the release aggregate, split quick PR work from full deep gates, retain complete coverage thresholds, and certify routing and depth controls."
 type: Task
 pm_format_version: 2
-status: open
+status: closed
 priority: 2
 tags[3]: ci,"gh:unbraind/pm-rust#173",performance
 created_at: "2026-11-16T05:26:56.154Z"
-updated_at: "2026-12-25T13:41:35.763Z"
+updated_at: "2026-12-26T02:19:22.592Z"
+closed_at: "2026-12-26T02:19:22.465Z"
+completed_at: "2026-11-17T08:37:16.000Z"
 author: codex-sol
 acceptance_criteria: Preserve all required contexts and original checks; prove deterministic quick depth and bounded jobs; record measured CI and release claim.
+resolution: "Pull requests run quick checks with all required contexts, and the full checks passed on Linux, macOS and Windows on main in at most 69 minutes per job."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: https://github.com/unbraind/pm-rust/actions/runs/51750227228 (checked 2026-12-25)"
 comments[39]{created_at,author,text}:
   "2026-11-16T05:26:58.811Z",codex-sol,"Initial audit: required contexts verified as Rust ubuntu-latest, Rust macos-latest, Rust windows-latest and Release gate aggregate; CodeQL is not required. No existing open CI v2 item found. Plan: quick deterministic corpora and property counts; parallel Linux release components with an always-running strict aggregate; full npm/Bun and OS gates in deep. Preserve release workflows and verifier scripts."
   "2026-11-16T05:35:40.449Z",codex-sol,"Baseline run 43729555388: Rust execution Linux 790s, macOS 863s, Windows 1364s; full aggregates Linux npm 1610s, Bun 2376s, macOS 2073s, Windows 3236s. Slow Linux targets: claim/release 180.71s, orientation 138.80s, pagination 108.38s, search/collections 83.77s. Implemented two disjoint platform target shards, fail-closed required aggregates, parallel Linux quick release components, unchanged full-scope 100% LLVM coverage, deterministic quick property prefixes and kind-preserving focused crash replays. Deep keeps complete original gates and unscaled latency budgets. Local setup is user-space and locked; cold WAN tool bootstrap and ptrace still need runner evidence."
@@ -237,4 +242,5 @@ docs[3]{path,scope}:
   .github/workflows/ci.yml,project
   docs/ci-tiers.md,project
   README.md,project
+close_reason: "Pull requests run quick checks with all required contexts, and the full checks passed on Linux, macOS and Windows on main in at most 69 minutes per job."
 body: ""
