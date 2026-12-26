@@ -46,6 +46,7 @@
 - Item update refuses an expired lock that the published CLI reclaims ([pm-rust-evsm](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-evsm.toon)) _type:Issue; status:closed; P2_
 - Windows CI Deep cannot install just: pinned install-action needs unzip, which windows-latest no longer ships ([pm-rust-qeef](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-qeef.toon)) _type:Issue; status:closed; P1_
 - Restore full Windows and macOS Deep release coverage ([pm-rust-platform-coverage-273](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-platform-coverage-273.toon)) _type:Issue; status:closed; P1_
+- Deep native latency gate fails on the shared self-hosted pool ([pm-rust-esmw](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-esmw.toon)) _type:Issue; status:closed; P1_
 - macOS Deep release fails 100% coverage on non-UTF-8 path branches ([pm-rust-macos-coverage-268](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-macos-coverage-268.toon)) _type:Issue; status:closed; P2_
 - Harden context proof subprocess ownership ([pm-rust-github-209f88df620c-161](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-161.toon)) _type:Issue; status:closed; P2_
 - Update serde_json to restore the production Rust audit ([pm-rust-serde-json-audit-264](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-serde-json-audit-264.toon)) _type:Issue; status:closed; P1_
@@ -123,6 +124,7 @@
 - Use the persisted lease TTL when recommending lock GC ([pm-rust-lock-gc-receipt-ttl](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-lock-gc-receipt-ttl.toon)) _type:Task; status:closed; P3_
 - Use the unbrained commit identity ([pm-rust-identity-unbrained](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/chores/pm-rust-identity-unbrained.toon)) _type:Chore; status:closed; P2_
 - Verify owner-authorized PM history redactions in the prefix gate ([pm-rust-history-redaction-prefix](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-history-redaction-prefix.toon)) _type:Task; status:closed; P2_
+- Apply Fleet CI v2 quick PR and full deep tiers ([pm-rust-ci-v2](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-ci-v2.toon)) _type:Task; status:closed; P2_
 - Verify long producer cursors survive bounded intent compaction ([pm-rust-long-intent-cursor](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-long-intent-cursor.toon)) _type:Task; status:closed; P2_
 - Match current published claim and session-lock refusal envelopes ([pm-rust-oracle-1111](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1111.toon)) _type:Task; status:closed; P1_
 - Recover incomplete native lock initialization after process death ([pm-rust-crash-lock-restart](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-crash-lock-restart.toon)) _type:Task; status:closed; P2_
