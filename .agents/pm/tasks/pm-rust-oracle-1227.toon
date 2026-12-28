@@ -1,0 +1,21 @@
+id: pm-rust-oracle-1227
+title: Refresh the published-CLI parity oracle to pm-cli 2026.12.27
+description: "Re-pin both locked oracle packages, COMPATIBLE_PM_VERSION, the crash harness, README and docs to the published @unbrained/pm-cli 2026.12.27, and align native behaviour with every published change the parity tests expose."
+type: Task
+pm_format_version: 4
+status: in_progress
+priority: 1
+tags[1]: oracle
+created_at: "2026-12-28T04:32:09.602Z"
+updated_at: "2026-12-28T06:05:28.076Z"
+assignee: pi-glm
+claim_principal: pi-glm
+author: pi-agent
+estimated_minutes: 180
+acceptance_criteria: "Every oracle pin names the same published version and cargo fmt, clippy, the parity test files and the tests of every changed module pass locally with CARGO_BUILD_JOBS=2."
+deferred_fields[1]{field,reason}:
+  deadline,single-agent oracle refresh without an owner or dated deadline
+comments[2]{created_at,author,text}:
+  "2026-12-28T04:33:54.805Z",pi-glm,"Read the 2026.12.20 refresh (pm-rust-oracle-1220, e2d3ac2) and the published changelog 2026.12.23 through 2026.12.27 (the package tarball ships no CHANGELOG.md). npm view reports 2026.12.27 published 2026-12-27T05:34Z. Re-pinned both package manifests and lockfiles (npm install --package-lock-only, zero vulnerabilities; bundled sentry/node 10.78.1 and tar 8.1.9 moved with it), COMPATIBLE_PM_VERSION, the extension_health doc comment, the crash harness, the lock-reclaim oracle assertion, README, COMPATIBILITY.md and NATIVE_HOT_PATHS.md. docs/NATIVE_ORIENTATION.md and docs/native-history-output.md keep the version whose command inventory they captured, as in the previous refresh. Candidates for the native slice: GH-1902 --pm-path settings.json admission, GH-1882 semicolon tag CSV, GH-1904 canceled-to-closed transition and terminal_state_conflict, close_reason_not_stored on active create, lock_storage_failed, tracker scope in remediation and recovery commands (pm-fnj5ah, pm-5fb5jz), invalid_query_cursor for calendar cursors. Running the differential suites with the required pinned oracle."
+  "2026-12-28T06:05:28.075Z",pi-glm,"Continuation after the provider stopped; nothing was committed. State found: every pin re-pinned (both manifests and lockfiles, COMPATIBLE_PM_VERSION, crash harness, README, COMPATIBILITY.md, NATIVE_HOT_PATHS.md, lock-reclaim oracle assertion), and uncommitted native work for GH-1902 (explicit --pm-path with another tool's settings.json) and GH-1904 (canceled to closed) that did not compile. The earlier orientation run used a binary older than those edits, so its 34 failures are stale. Fixed the build and corrected the GH-1902 port against the published CLI: a folder with a foreign settings.json stands for .agents/pm below it only when that tracker exists or the folder keeps no history/*.jsonl, schema/statuses.json or schema/workflows.json; otherwise it stays the tracker itself, as does any folder whose settings name id_prefix or item_format, no key at all (empty object, number, boolean, null, unparseable) or a folder named .agents/pm. A string or non-empty array value counts as foreign, as the published key listing does. Committing the pin move first, then behaviour alignment."
+body: Dependabot PR #325 bumped only the parity oracle lock to 2026.12.24; every job is red. Follows the 2026.12.20 refresh in pm-rust-oracle-1220 (#301).
