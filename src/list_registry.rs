@@ -212,6 +212,11 @@ impl Lifecycle {
         self.canonical(&self.open)
     }
 
+    /// Resolves the status that a closure stores.
+    pub(crate) fn close_status(&self) -> String {
+        self.canonical(&self.close)
+    }
+
     /// Tests the configured close identity even when its roles are customized.
     pub(crate) fn closes(&self, status: &str) -> bool {
         self.canonical(status) == self.canonical(&self.close)

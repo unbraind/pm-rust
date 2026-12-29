@@ -1565,12 +1565,13 @@ fn recurring_calendar_boundaries() {
         occurrences("2027-08-22T09:59:59.999Z", json!({"freq":"daily"})),
         ["2027-08-22T09:59:59.999Z"]
     );
-    assert!(
+    // Instants compare by when they are, whatever their spelling.
+    assert_eq!(
         occurrences(
             "2026-08-23T10:00:00Z",
             json!({"freq":"weekly","until":"2026-08-23T10:00:00Z"})
-        )
-        .is_empty()
+        ),
+        ["2026-08-23T10:00:00.000Z"]
     );
     assert!(
         occurrences(
@@ -1581,12 +1582,25 @@ fn recurring_calendar_boundaries() {
             == 1
     );
     assert_eq!(occurrences(NOW, json!({"freq":"daily","until":NOW})), [NOW]);
-    assert!(
+    assert_eq!(
         occurrences(
             "2026-08-23T00:15:00.000+05:30",
             json!({
                 "freq":"daily","until":"2026-08-22T18:45:00.000Z"
             })
+        ),
+        ["2026-08-23T00:15:00.000+05:30"]
+    );
+    // A yearly series counts whole years up to the window, and a month whose first
+    // occurrence is written with an offset still uses up its count.
+    assert_eq!(
+        occurrences("2025-09-01T09:00:00.000Z", json!({"freq":"yearly"})),
+        ["2026-09-01T09:00:00.000Z"]
+    );
+    assert!(
+        occurrences(
+            "2026-08-02T00:15:00.000+05:30",
+            json!({"freq":"monthly","count":1})
         )
         .is_empty()
     );

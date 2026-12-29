@@ -885,14 +885,11 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
     let Some(start) = calendar_instant(start_raw) else {
         return Vec::new();
     };
-    let now_raw = now;
     let Some(now) = calendar_instant(now) else {
         return Vec::new();
     };
-    let until_raw = text(rule, "until");
-    let until = calendar_instant(until_raw);
+    let until = calendar_instant(text(rule, "until"));
     let end = now.saturating_add(time::Duration::days(365));
-    let end_raw = calendar_timestamp(end);
     let weekday = start.weekday().number_days_from_monday();
     let monday = start.date() - time::Duration::days(i64::from(weekday));
     let weekdays = rule["by_weekday"].as_array();
@@ -953,7 +950,7 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
         "weekly" => whole_periods(now - monday_midnight, interval * 7 * 86_400),
         _ => (i64::from(now.year() - start.year()) * 12
             + (now.month() as i64 - start.month() as i64))
-            .div_euclid(interval),
+            .div_euclid(interval * month_step),
     }
     .max(0);
     let unfiltered = rule.get("by_weekday").is_none()
@@ -1017,17 +1014,11 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
             } else {
                 calendar_timestamp(candidate)
             };
-            let compare = |instant, raw| {
-                candidate
-                    .cmp(&instant)
-                    .then_with(|| crate::collation::compare(&at, raw))
-            };
-            if compare(start, start_raw).is_lt() {
+            // Instants compare by when they are, however a stored one is written.
+            if candidate < start {
                 continue;
             }
-            if until.is_some_and(|until| compare(until, until_raw).is_gt())
-                || !compare(end, &end_raw).is_lt()
-            {
+            if until.is_some_and(|until| candidate > until) || candidate >= end {
                 return output;
             }
             if excluded.contains(&candidate) {
@@ -1037,7 +1028,7 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
                 return output;
             }
             produced += 1;
-            if !compare(now, now_raw).is_lt() {
+            if candidate >= now {
                 output.push(at);
             }
             if output.len() >= 1000 {

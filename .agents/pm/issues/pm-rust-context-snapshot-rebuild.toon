@@ -1,0 +1,12 @@
+id: pm-rust-context-snapshot-rebuild
+title: Native context refuses while the ranking cache comes from an earlier pm
+description: "When .agents/pm/runtime/context-signals-context.json has an older signal_set_version, the published pm context rebuilds it and answers with the warning context_signal_store_invalid. Native context refuses with unsupported_native_context until the published pm has run once. The file is only a cache, so native can read the items without it and give the same warning."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-29T07:46:37.263Z"
+updated_at: "2026-12-29T07:46:37.263Z"
+author: claude-orchestrator
+acceptance_criteria: "Native context answers like the published CLI when the cache has another version, apart from writing it; the differential test covers version 2 and a damaged file"
+body: ""

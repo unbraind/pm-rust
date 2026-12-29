@@ -14,11 +14,6 @@ thread_local! {
     static TIMESTAMP_PARSES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-/// Classifies terminal statuses in the published built-in lifecycle registry.
-pub(crate) fn terminal(status: &str) -> bool {
-    matches!(status, "closed" | "canceled")
-}
-
 /// Brief projection field names, with an explicit sort key retained once (GH-1481).
 pub(crate) fn brief_fields(sort: Option<&str>) -> Vec<&str> {
     let fields = ["id", "status", "type", "title"];

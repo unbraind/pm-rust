@@ -533,7 +533,6 @@ fn locks(ttl_seconds: u64) -> MutationSettings {
             ttl_seconds,
             wait_ms: 0,
         },
-        workflow: WorkflowSettings::default(),
         governance: OwnershipGovernance {
             preset: "strict".to_owned(),
             ..OwnershipGovernance::default()
@@ -3030,10 +3029,10 @@ fn every_mutation_validates_settings_author_and_existence() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Blank legacy close settings fall back silently when closing a real item.
+/// A close status outside of the schema is no setting of the published CLI and changes nothing.
 #[test]
-fn blank_legacy_close_status_is_ignored() -> Result<(), Box<dyn std::error::Error>> {
-    for value in ["", " \t\u{feff}"] {
+fn close_status_outside_of_the_schema_is_ignored() -> Result<(), Box<dyn std::error::Error>> {
+    for value in ["", " \t\u{feff}", "shipped"] {
         let settings = serde_json::json!({"workflow":{"close_status":value}});
         let (_directory, pm_root) = root(&settings.to_string())?;
         create_item(&pm_root, request())?;
@@ -3089,7 +3088,7 @@ fn close_refuses_canceled_and_honors_configured_close_statuses()
 
     // A configured workflow close status replaces the default and gates
     // repeated closes through the same refusal path.
-    let settings = r#"{"id_prefix":"sample-","item_format":"toon","locks":{"ttl_seconds":1800,"wait_ms":0},"workflow":{"close_status":"shipped"}}"#;
+    let settings = r#"{"id_prefix":"sample-","item_format":"toon","locks":{"ttl_seconds":1800,"wait_ms":0},"schema":{"workflow":{"close_status":"shipped"}}}"#;
     let (_other, shipped_root) = root(settings)?;
     create_item(
         &shipped_root,

@@ -756,6 +756,31 @@ fn round7_parent_index_encoding_modes() -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+/// Settings of another tool stand for the tracker below them, also with a comment
+/// between a key and its colon, as editors allow it.
+#[test]
+fn commented_foreign_settings_select_the_tracker_below() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let project = std::fs::canonicalize(directory.path())?;
+    let root = project.join(".agents/pm");
+    std::fs::create_dir_all(&root)?;
+    std::fs::write(root.join("settings.json"), "{}")?;
+    for (settings, foreign) in [
+        (r#"{ "editor" /* comment */: true }"#, true),
+        ("{ \"editor\" // comment\n : true }", true),
+        (r#"{ "id_prefix" /* comment */: "own-" }"#, false),
+        (r#"{ /* "editor": true */ }"#, false),
+    ] {
+        std::fs::write(project.join("settings.json"), settings)?;
+        assert_eq!(
+            super::Workspace::select(&project)?.pm_root(),
+            if foreign { &root } else { &project },
+            "{settings}"
+        );
+    }
+    Ok(())
+}
+
 /// An explicit path selects itself or the tracker directly below it, never one above.
 #[test]
 fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error::Error>> {
@@ -798,7 +823,8 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
         std::fs::write(folder.join("settings.json"), "{}")?;
         assert_eq!(
             super::Workspace::select(folder)?.pm_root(),
-            std::path::absolute(folder)?
+            // A temporary folder of macOS lies behind a link.
+            std::fs::canonicalize(folder)?
         );
     }
     assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);

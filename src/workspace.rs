@@ -734,14 +734,13 @@ fn commented_top_level_keys(text: &str) -> Vec<String> {
     let mut candidate: Option<String> = None;
     let mut index = 0;
     while let Some(rest) = text.get(index..) {
+        // A comment may stand between a key and its colon, so it leaves the candidate alone.
         if rest.starts_with("//") {
             index += rest.find('\n').map_or(rest.len(), |length| length + 1);
-            candidate = None;
             continue;
         }
         if rest.starts_with("/*") {
             index += rest.find("*/").map_or(rest.len(), |length| length + 2);
-            candidate = None;
             continue;
         }
         let Some(byte) = rest.as_bytes().first().copied() else {
@@ -874,7 +873,7 @@ fn unusable_root(root: &Path) -> PmRustError {
     // The published guidance points to a tracker beside the working directory when one
     // exists: a sibling folder holding a settings.json that names id_prefix or item_format.
     let (title, required, why, examples, next_steps) = match nearby_tracker(root)
-        .and_then(|nearby| nearby.to_str().map(str::to_owned))
+        .and_then(|nearby| nearby.to_str().map(crate::command_line::quote_command_arg))
     {
         Some(nearby) => (
             "Tracker exists at a custom path",
