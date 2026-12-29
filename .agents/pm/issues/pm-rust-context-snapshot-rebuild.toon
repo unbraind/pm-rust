@@ -2,13 +2,18 @@ id: pm-rust-context-snapshot-rebuild
 title: Native context refuses while the ranking cache comes from an earlier pm
 description: "When .agents/pm/runtime/context-signals-context.json has an older signal_set_version, the published pm context rebuilds it and answers with the warning context_signal_store_invalid. Native context refuses with unsupported_native_context until the published pm has run once. The file is only a cache, so native can read the items without it and give the same warning."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-29T07:46:37.263Z"
-updated_at: "2026-12-29T22:21:28.310Z"
+updated_at: "2026-12-29T23:59:03.009Z"
+closed_at: "2026-12-29T23:59:01.658Z"
+completed_at: "2026-12-29T23:59:01.658Z"
 author: claude-orchestrator
 acceptance_criteria: "Native context answers like the published CLI when the cache has another version, apart from writing it; the differential test covers version 2 and a damaged file"
+resolution: "pm-rust#330: an unusable cache is rebuilt in memory with the warning of the published CLI"
+expected_result: "Same answer as the published CLI, apart from writing the file"
+actual_result: "Own comparison with pm 2026.12.27: current, older, newer, damaged, empty and missing cache, a repeated key and a priority edit give the same answer; the version before refused in five of these eight cases. The file is never written"
 comments[8]{created_at,author,text}:
   "2026-12-29T20:30:39.767Z",codex-agent,"Pinned pm 2026.12.27 validates both snapshot versions and payload shape, then rebuilds candidate signals from items and substantive history. I will compare the full supported context output across cache states and verify that native reads preserve the cache bytes."
   "2026-12-29T20:38:08.951Z",codex-agent,"The focused before-fix differential failed on version 2: native exited 2 with unsupported_native_context and pinned pm exited 0 with context_signal_store_invalid. The first passing run compared stdout, stderr, status, and cache bytes across version 2, version 4, broken JSON, a bad fingerprint, empty, missing, and current snapshots."
@@ -31,4 +36,5 @@ tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   timeout -k 15s 300s nice -n 19 cargo +1.90.0 test --locked -j 2 --lib context_derived_cursor_boundary -- --test-threads=2,project,codex-agent,"2026-12-29T21:35:56.462Z",local_mutation,fix/context-with-an-older-ranking-cache
 docs[1]{path,scope,note}:
   README.md,project,Native orientation support and fallback contract
+close_reason: Native context answers like the published CLI whatever state the cache is in
 body: ""
