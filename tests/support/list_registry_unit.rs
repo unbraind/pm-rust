@@ -288,3 +288,19 @@ fn a_registry_without_progress_starts_with_the_open_status() {
         assert!(registry.context_progress("queued"));
     }
 }
+
+/// Work in progress is never finished work: neither a built-in name nor an active role
+/// makes a finished status the one that a started item takes.
+#[test]
+fn a_finished_status_is_never_work_in_progress() {
+    for finished in ["in_progress", "review"] {
+        let settings = json!({"schema":{"statuses":[
+            {"id":"queued","roles":["default_open"],"order":1},
+            {"id":finished,"roles":["active","terminal"],"order":2},
+            {"id":"doing","roles":["active"],"order":3}
+        ]}});
+        let registry = Lifecycle::from_values(&settings, &Value::Null, &Value::Null);
+        assert_eq!(registry.start_status(), "doing", "{finished}");
+        assert_eq!(registry.activity_progress_status(), "doing", "{finished}");
+    }
+}

@@ -3049,6 +3049,47 @@ fn close_status_outside_of_the_schema_is_ignored() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+/// Without a required reason, a closure drops the evidence of an earlier cancellation, and
+/// its receipt counts what is not written again.
+#[test]
+fn close_without_a_reason_drops_the_evidence_of_a_cancellation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root(&mutation_settings(0))?;
+    create_item(&pm_root, request())?;
+    let mut canceled = decode_item(
+        &pm_root.join("tasks/sample-unit.toon"),
+        &fs::read_to_string(pm_root.join("tasks/sample-unit.toon"))?,
+    )?;
+    canceled.metadata.status = "canceled".to_owned();
+    canceled.metadata.extra.extend([
+        ("close_reason".to_owned(), "not needed".into()),
+        ("completed_at".to_owned(), TS.into()),
+    ]);
+    atomic_replace(
+        &pm_root.join("tasks/sample-unit.toon"),
+        &canonical_item_bytes(&canceled)?,
+    )?;
+    let path = pm_root.join("settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    settings["governance"]["require_close_reason"] = false.into();
+    fs::write(&path, settings.to_string())?;
+    let closed = close_item(
+        &pm_root,
+        &pm_root,
+        CloseItem {
+            reason: String::new(),
+            ..closure_request()
+        },
+    )?;
+    assert!(!closed.item.metadata.extra.contains_key("close_reason"));
+    assert!(
+        closed
+            .close_changed_fields
+            .contains(&"close_reason".to_owned())
+    );
+    Ok(())
+}
+
 /// Covers closing canceled items and configured custom close statuses.
 #[test]
 fn close_refuses_canceled_and_honors_configured_close_statuses()

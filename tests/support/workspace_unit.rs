@@ -774,6 +774,7 @@ fn commented_foreign_settings_select_the_tracker_below() -> Result<(), Box<dyn s
         ("{ /**/ \"broken\n: 1 }", false),
         ("{ /**/ \"open", false),
         ("{ /**/ : 1, \"list\": [1] }", true),
+        (r#"{ /**/ é, "outer": {"id_prefix": "x"} }"#, true),
         // Every element of a text or a list counts as a key, a number has none.
         (r#""editor""#, true),
         (r#"["editor"]"#, true),
@@ -789,6 +790,18 @@ fn commented_foreign_settings_select_the_tracker_below() -> Result<(), Box<dyn s
     }
     std::fs::remove_file(project.join("settings.json"))?;
     assert!(!super::foreign_settings(&project), "nothing to read");
+    // Without a tracker below, foreign settings make no tracker, unless the folder keeps
+    // the data of one.
+    let other = project.join("other");
+    std::fs::create_dir_all(other.join("history"))?;
+    std::fs::write(other.join("settings.json"), r#"{"editor":true}"#)?;
+    assert!(super::Workspace::select(&other).is_err());
+    std::fs::write(other.join("history/own-1.jsonl"), "")?;
+    assert_eq!(super::Workspace::select(&other)?.pm_root(), other);
+    // A folder named like a tracker holds none without settings.
+    let bare = project.join("bare/.agents/pm");
+    std::fs::create_dir_all(&bare)?;
+    assert!(super::Workspace::select(&bare).is_err());
     Ok(())
 }
 

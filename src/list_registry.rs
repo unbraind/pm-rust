@@ -95,7 +95,7 @@ impl Lifecycle {
             .unwrap_or_default();
         let open = token(crate::history::trim_evidence_line(configured_open));
         let open = if open.is_empty() {
-            let first = ordered_status(&definitions, "default_open");
+            let first = ordered_status(definitions.iter(), "default_open");
             if let Some((id, _)) = first.filter(|(_, (value, _))| has_role(value, "default_open")) {
                 id.clone()
             } else {
@@ -160,8 +160,9 @@ impl Lifecycle {
                 && !self.terminal(status)
                 && (status == "in_progress" || self.role(status, "active"))
         });
-        // The first status in registry order that carries the active role.
-        let active = ordered_status(&self.definitions, "active")
+        // The first unfinished status in registry order that carries the active role.
+        let startable = self.definitions.iter().filter(|(id, _)| !self.terminal(id));
+        let active = ordered_status(startable, "active")
             .filter(|(_, (definition, _))| has_role(definition, "active"))
             .map(|(id, _)| id.clone());
         // A configured name that resolves to the open status gives way to the built-in
@@ -172,11 +173,10 @@ impl Lifecycle {
             _ => named.clone().or(builtin.clone()).or(active),
         }
         .unwrap_or_else(|| self.open.clone());
-        // A started item takes the progress status when that is a known non-terminal
-        // status other than open, else the built-in progress status, else the open
+        // A started item takes the progress status when that is a known status other
+        // than open (none of the choices above is a finished one), else the built-in progress status, else the open
         // status itself where the workflow names it as the progress status.
-        let started = if progress != self.open && self.known(&progress) && !self.terminal(&progress)
-        {
+        let started = if progress != self.open && self.known(&progress) {
             Some(progress.clone())
         } else {
             builtin
@@ -314,10 +314,10 @@ fn resolve(aliases: &BTreeMap<String, String>, name: &str) -> String {
     reason = "the published registry compares order numbers with JavaScript equality"
 )]
 fn ordered_status<'a>(
-    definitions: &'a BTreeMap<String, (Value, f64)>,
+    definitions: impl Iterator<Item = (&'a String, &'a (Value, f64))>,
     role: &str,
 ) -> Option<(&'a String, &'a (Value, f64))> {
-    definitions.iter().min_by(
+    definitions.min_by(
         |(left_id, (left, left_order)), (right_id, (right, right_order))| {
             has_role(right, role)
                 .cmp(&has_role(left, role))

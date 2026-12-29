@@ -732,40 +732,28 @@ fn commented_top_level_keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut depth = 0usize;
     let mut candidate: Option<String> = None;
-    let mut index = 0;
-    while let Some(rest) = text.get(index..) {
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        let mut length = character.len_utf8();
         // A comment may stand between a key and its colon, so it leaves the candidate alone.
         if rest.starts_with("//") {
-            index += rest.find('\n').map_or(rest.len(), |length| length + 1);
-            continue;
-        }
-        if rest.starts_with("/*") {
-            index += rest.find("*/").map_or(rest.len(), |length| length + 2);
-            continue;
-        }
-        let Some(byte) = rest.as_bytes().first().copied() else {
-            break;
-        };
-        if byte == b'"' {
+            length = rest.find('\n').map_or(rest.len(), |line| line + 1);
+        } else if rest.starts_with("/*") {
+            length = rest.find("*/").map_or(rest.len(), |comment| comment + 2);
+        } else if character == '"' {
             let end = quoted_end(rest);
             candidate = end.map(|end| rest[1..end - 1].to_owned());
-            index += end.unwrap_or(1);
-            continue;
-        }
-        match byte {
-            b'{' | b'[' => depth += 1,
-            b'}' | b']' => depth = depth.saturating_sub(1),
-            b':' if depth == 1 => {
-                if let Some(key) = candidate.take() {
-                    keys.push(key);
-                }
+            length = end.unwrap_or(1);
+        } else if matches!(character, '{' | '[' | '}' | ']' | ':' | ',') {
+            let key = candidate.take();
+            match character {
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth = depth.saturating_sub(1),
+                ':' if depth == 1 => keys.extend(key),
+                _ => {}
             }
-            _ => {}
         }
-        if matches!(byte, b'{' | b'[' | b'}' | b']' | b':' | b',') {
-            candidate = None;
-        }
-        index += 1;
+        rest = &rest[length..];
     }
     keys
 }
