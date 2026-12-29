@@ -94,8 +94,14 @@ fn configure_close_status(root: &Path, place: &str, status: &str) -> TestResult 
         root.join("settings.json")
     };
     let mut document: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
-    if place == "settings beside a partial sidecar" {
-        fs::write(&sidecar, r#"{"workflow":{"open_status":"open"}}"#)?;
+    match place {
+        "settings beside a partial sidecar" => {
+            fs::write(&sidecar, r#"{"workflow":{"open_status":"open"}}"#)?;
+        }
+        "settings beside a blank sidecar" => {
+            fs::write(&sidecar, r#"{"workflow":{"close_status":" "}}"#)?;
+        }
+        _ => {}
     }
     let workflow = if place == "sidecar" {
         &mut document["workflow"]
@@ -459,6 +465,7 @@ fn configured_close_status_matches_oracle() -> TestResult {
         ("settings", "done"),
         ("settings", " "),
         ("settings beside a partial sidecar", "done"),
+        ("settings beside a blank sidecar", "done"),
     ] {
         let configured = [
             vec!["schema", "add-status", "done", "--role", "terminal"],

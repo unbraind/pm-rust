@@ -117,12 +117,14 @@ impl Lifecycle {
             progress: String::new(),
             started: None,
             in_progress_work: BTreeSet::new(),
-            // A blank name configures nothing, so it falls through like a missing one.
-            close: [workflow, &schema["workflow"]]
-                .into_iter()
-                .filter_map(|source| source["close_status"].as_str())
+            // The workflows file counts as soon as it has the key. A blank name or
+            // another value than a text there configures nothing.
+            close: workflow
+                .get("close_status")
+                .unwrap_or(&schema["workflow"]["close_status"])
+                .as_str()
                 .map(|name| token(crate::history::trim_evidence_line(name)))
-                .find(|name| !name.is_empty())
+                .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "closed".to_owned()),
             open,
         };
