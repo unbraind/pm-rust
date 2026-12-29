@@ -13,7 +13,7 @@ permissions:
   actions: write
 jobs:
   gated-sync:
-    uses: unbraind/pm-github/.github/workflows/pm-github-sync.yml@888211435e6ae4aeaccb957422f12b855067d9fb # pm-github 2026.12.24
+    uses: unbraind/pm-github/.github/workflows/pm-github-sync.yml@b1fafc5c506474adb9df90c7585917a5c41fbb98 # pm-github 2026.12.25
     with:
       # pm-rust has no root package.json; the pinned pm CLI oracle lives in tests/oracle.
       npm-project-dir: "tests/oracle"
