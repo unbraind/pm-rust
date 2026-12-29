@@ -45,7 +45,8 @@ Historical receipts remain unchanged. Their original source commits are retained
 on `evidence/crash-review-2026-10-23`, `evidence/native-context-2026-10-19`,
 `evidence/native-hot-paths-2026-10-22`, `evidence/native-orientation-2026-10-18`,
 and `evidence/native-read-2026-10-18`. The corrected oracle recorder's source is
-retained on `evidence/crash-oracle-recorder-2026-10-25`.
+retained on `evidence/crash-oracle-recorder-2026-10-25`, and the one of the current
+receipt (published CLI 2026.12.27) on `evidence/crash-oracle-2026-12-29`.
 
 The evidence clone gate and proof recorders require Git and a reachable origin.
 The corpus and normal tracker operations still work in plain directories without
