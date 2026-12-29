@@ -3,6 +3,7 @@ mod extension_health;
 use extension_health::extension_health;
 mod intent;
 mod sections;
+mod signal_cache;
 use crate::list_registry::Lifecycle;
 use crate::orientation::{context_records, invalid, numeric, trim_control};
 use crate::{ContextOptions, ListOutput, PmRustError, Workspace};
@@ -340,7 +341,8 @@ fn ranked(
     lifecycle: &Lifecycle,
     author: &str,
     affinity: &Affinity,
-) -> Vec<(Value, f64)> {
+    cache: Option<&signal_cache::Rows>,
+) -> Result<Vec<(Value, f64)>, PmRustError> {
     let mut degrees: BTreeMap<String, usize> = BTreeMap::new();
     for item in items {
         let id = text(item, "id");
@@ -448,6 +450,16 @@ fn ranked(
             ),
             (if assigned { 1.0 } else { 0.0 }, 0.2),
         ];
+        if cache
+            .and_then(|rows| rows.get(text(item, "id")))
+            .is_some_and(|cached| cached.changes_score(&signals))
+        {
+            return Err(crate::collections::refusal(
+                "Native context cannot certify the freshness of cached signals that differ from rebuilt signals; use the published pm CLI.",
+                2,
+                json!({"code":"unsupported_native_context"}),
+            ));
+        }
         let total = signals.iter().map(|(_, weight)| weight).sum::<f64>();
         let mut weighted = signals
             .iter()
@@ -462,7 +474,7 @@ fn ranked(
         scored.push((item.clone(), score));
     }
     scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    scored
+    Ok(scored)
 }
 /// Selects identities by marginal score density with the context redundancy penalty.
 fn pack(candidates: &[(Value, f64)], budget: usize, required: &BTreeSet<String>) -> Vec<Value> {
@@ -1202,10 +1214,9 @@ fn agenda(
         rows,
     )
 }
-/// Refuses unsupported mutable ranking state instead of silently ignoring it.
-fn context_state_boundary(
+/// Refuses ranking overrides supplied by extension code.
+fn context_extension_boundary(
     workspace: &Workspace,
-    corpus: &[Value],
     global: Option<std::path::PathBuf>,
 ) -> Result<(), PmRustError> {
     for root in global
@@ -1238,42 +1249,6 @@ fn context_state_boundary(
                 ));
             }
         }
-    }
-    let runtime = workspace.pm_root().join("runtime");
-    let load = |name: &str| {
-        std::fs::read(runtime.join(name))
-            .ok()
-            .and_then(|bytes| crate::strict_json::from_slice::<Value>(&bytes).ok())
-    };
-    let snapshot = load("context-signals-context.json");
-    // The published store keeps format 3 and moved its signal set to version 3; it rebuilds
-    // a snapshot of any other version as invalid, which the native port refuses instead.
-    let invalid = runtime.join("context-signals-context.json").is_file()
-        && snapshot.as_ref().is_none_or(|snapshot| {
-            snapshot["format_version"] != 3
-                || snapshot["signal_set_version"] != 3
-                || !snapshot["items"].is_array()
-        });
-    let stale = snapshot.as_ref().is_some_and(|snapshot| {
-        let ids: BTreeSet<_> = snapshot["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|row| row["id"].as_str())
-            .collect();
-        let actual: BTreeSet<_> = corpus.iter().map(|item| text(item, "id")).collect();
-        ids != actual
-            || (snapshot["source"] == "derived_index"
-                && load("metadata-cache-manifest.json")
-                    .as_ref()
-                    .is_some_and(|manifest| manifest["source_cursor"] != snapshot["source_cursor"]))
-    });
-    if invalid || stale {
-        return Err(crate::collections::refusal(
-            "Native brief context cannot certify invalid or stale derived ranking state; use the published pm CLI.",
-            2,
-            json!({"code":"unsupported_native_context"}),
-        ));
     }
     Ok(())
 }
@@ -1330,6 +1305,7 @@ fn project_tags(result: &mut Value, omit: bool) {
 /// Ranking and advisory counts computed from the same per-item history snapshot.
 struct ContextHistory<'a> {
     ranks: BTreeMap<&'a str, usize>,
+    cache_stale: bool,
     unowned: usize,
     idle: usize,
 }
@@ -1341,11 +1317,13 @@ fn context_history<'a>(
     lifecycle: &Lifecycle,
     settings: &Value,
     now: time::OffsetDateTime,
+    cache: Option<&signal_cache::Rows>,
 ) -> Result<ContextHistory<'a>, PmRustError> {
     use crate::mutation::claim_activity;
     let threshold = claim_activity::context_threshold(settings);
     let now = claim_activity::epoch_millis(now);
     let mut recent = Vec::new();
+    let mut cache_stale = false;
     let mut unowned = 0;
     let mut idle = 0;
     for item in items {
@@ -1359,7 +1337,11 @@ fn context_history<'a>(
             context_records(workspace, id).unwrap_or_default()
         } else {
             let history = context_records(workspace, id)?;
-            recent.push((id, recency_key(&recency(&history, item))));
+            let key = recency_key(&recency(&history, item));
+            if let Some((cached, coordinate)) = cache.and_then(|rows| rows.get(id)).zip(key.0) {
+                cache_stale |= cached.recency != coordinate;
+            }
+            recent.push((id, key));
             history
         };
         if !advisory {
@@ -1388,16 +1370,17 @@ fn context_history<'a>(
         .collect();
     Ok(ContextHistory {
         ranks,
+        cache_stale,
         unowned,
         idle,
     })
 }
 
-/// Preserve producer warnings and append faults from the captured item stream.
-fn append_item_warnings(result: &mut Value, item_warnings: Vec<String>) {
-    if !item_warnings.is_empty() {
+/// Appends warnings in delivery order.
+fn append_context_warnings(result: &mut Value, additional: Vec<String>) {
+    if !additional.is_empty() {
         let mut warnings = result["warnings"].as_array().cloned().unwrap_or_default();
-        warnings.extend(item_warnings.into_iter().map(Value::String));
+        warnings.extend(additional.into_iter().map(Value::String));
         result["warnings"] = json!(warnings);
     }
 }
@@ -1673,9 +1656,18 @@ impl Workspace {
             .collect();
         let identity =
             crate::AuthorIdentity::resolve(None, settings["author_default"].as_str(), &env);
-        context_state_boundary(self, &items, global.clone())?;
+        context_extension_boundary(self, global.clone())?;
+        let cache = signal_cache::read(&self.pm_root().join("runtime"), &items);
+        let cached_rows = cache.as_ref().ok().and_then(Option::as_ref);
         let affinity = affinity(self, &identity, now);
-        let history = context_history(self, &corpus, &lifecycle, &settings, now_instant)?;
+        let history = context_history(
+            self,
+            &corpus,
+            &lifecycle,
+            &settings,
+            now_instant,
+            cached_rows,
+        )?;
         let ranking = ranked(
             &history.ranks,
             &items,
@@ -1683,7 +1675,8 @@ impl Workspace {
             &lifecycle,
             &identity.author,
             &affinity,
-        );
+            cached_rows.filter(|_| !history.cache_stale),
+        )?;
         let active: Vec<_> = ranking
             .iter()
             .filter(|(item, _)| lifecycle.role(text(item, "status"), "active"))
@@ -1944,9 +1937,18 @@ impl Workspace {
                 result[name] = value.clone();
             }
         }
+        if cache.is_err() {
+            result["warning_details"] = json!([{
+                "code": signal_cache::INVALID,
+                "meaning": "The persisted context-signal snapshot was unreadable or invalid and was rebuilt from authoritative items.",
+                "recovery_command": "pm context",
+                "recovery_effect": "Re-read context and confirm the rebuilt snapshot can be loaded without the warning."
+            }]);
+            result["warnings"] = json!([signal_cache::INVALID]);
+        }
         project_tags(&mut result, options.no_tags);
         if intent.is_none() {
-            append_item_warnings(&mut result, std::mem::take(&mut item_warnings));
+            append_context_warnings(&mut result, std::mem::take(&mut item_warnings));
         }
         if packed_active.is_empty() && packed_blocked.is_empty() && events.is_empty() {
             result["suggestions"] = json!([

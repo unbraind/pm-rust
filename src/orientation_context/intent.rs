@@ -233,7 +233,7 @@ impl Intent {
         &self,
         mut result: ListOutput,
         original: &ContextOptions,
-        item_warnings: Vec<String>,
+        mut item_warnings: Vec<String>,
     ) -> ListOutput {
         let Self {
             core,
@@ -262,13 +262,14 @@ impl Intent {
                 receipt["limit_override"]["restore_with"] =
                     json!(format!("--token-budget {sufficient}"));
             }
-            result.value["warnings"] = json!([format!(
+            item_warnings.push(format!(
                 "limit_overridden_by_intent:--limit {requested}->{derived}"
-            )]);
+            ));
+            super::append_context_warnings(&mut result.value, std::mem::take(&mut item_warnings));
             result.value["filters"]["requested_limit"] = json!(requested.to_string());
         }
         result.value["context_intent"] = receipt;
-        super::append_item_warnings(&mut result.value, item_warnings);
+        super::append_context_warnings(&mut result.value, item_warnings);
         read_output::update_intent_estimate(&mut result, original.toon);
         if read_output::measure_intent(&result, original.toon) > *budget {
             read_output::compact_strings_with_intent(&mut result.value, true);
