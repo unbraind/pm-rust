@@ -425,9 +425,24 @@ fn context_blank_workflow_resolves_default_open_before_progress() -> TestResult 
             String::from_utf8_lossy(&expected.stderr)
         );
         let result: Value = serde_json::from_slice(&expected.stdout)?;
+        // A blank workflow resolves progress to the first active status (alpha) before
+        // the default open (queued). Since 2026.12.26 the published summary counts only
+        // unheld in-progress items as unowned, so the assigned alpha item is not.
+        assert_eq!(
+            result["summary"]["in_progress"],
+            if include_progress { json!(2) } else { json!(1) }
+        );
+        assert_eq!(
+            result["summary"]["open"],
+            if include_progress { json!(2) } else { json!(1) }
+        );
         assert_eq!(
             result["summary"]["in_progress_unowned"],
-            if include_progress { 2 } else { 1 }
+            if include_progress {
+                json!(2)
+            } else {
+                Value::Null
+            }
         );
         let actual = native(root.path(), &args)?;
         assert!(
@@ -436,7 +451,12 @@ fn context_blank_workflow_resolves_default_open_before_progress() -> TestResult 
             String::from_utf8_lossy(&actual.stderr)
         );
         let actual: Value = serde_json::from_slice(&actual.stdout)?;
-        for field in ["open", "in_progress", "in_progress_unowned"] {
+        for field in [
+            "open",
+            "in_progress",
+            "in_progress_unowned",
+            "in_progress_idle",
+        ] {
             assert_eq!(
                 actual["summary"][field], result["summary"][field],
                 "{field}"
@@ -652,7 +672,8 @@ fn context_focus_recency_matches_history_admission() -> TestResult {
     Ok(())
 }
 
-/// Configured terminal progress uses readable activity despite lossy UTF-8 decoding.
+/// Configured terminal progress is ignored (the item counts under the built-in `in_progress`
+/// status since 2026.12.23) and its activity stays readable despite lossy UTF-8 decoding.
 #[test]
 fn terminal_context_idle_uses_lossy_history_activity() -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("terminal progress activity") else {
@@ -675,7 +696,7 @@ fn terminal_context_idle_uses_lossy_history_activity() -> TestResult {
         pm.join("schema/workflows.json"),
         json!({"workflow":workflow}).to_string(),
     )?;
-    let mut row = item("sample-terminal", "Task", "closed", 1);
+    let mut row = item("sample-terminal", "Task", "in_progress", 1);
     row["created_at"] = json!("2026-08-17T00:00:00.000Z");
     row["updated_at"] = json!("2026-08-18T00:00:00.000Z");
     fixture(root.path(), &[row])?;
@@ -709,11 +730,12 @@ fn terminal_context_idle_uses_lossy_history_activity() -> TestResult {
     Ok(())
 }
 
-/// Context follows regular symlinks and falls back promptly when a terminal stream is a FIFO.
+/// Context follows regular symlinks. A FIFO history of a non-terminal item is refused
+/// promptly: the published CLI blocks on it, so no published output exists to compare.
 #[cfg(unix)]
 fn terminal_context_history_file_types(
     root: &Path,
-    driver: &Path,
+    _driver: &Path,
     history: &Path,
     regular: &Output,
 ) -> TestResult {
@@ -726,9 +748,6 @@ fn terminal_context_history_file_types(
     std::os::unix::fs::symlink(&saved, history)?;
     compare(regular, &native(root, &args)?, &args);
     fs::remove_file(history)?;
-    let fallback = oracle(driver, root, &args)?;
-    let value: Value = serde_json::from_slice(&fallback.stdout)?;
-    assert_eq!(value["summary"]["in_progress_idle"], 1);
     assert!(
         Command::new("mkfifo")
             .args(["-m", "600"])
@@ -749,7 +768,13 @@ fn terminal_context_history_file_types(
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    compare(&fallback, &child.wait_with_output()?, &args);
+    let output = child.wait_with_output()?;
+    assert_eq!(parity_exit::completed(output.status).code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("history stream is not a regular file"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }
 
@@ -2958,14 +2983,22 @@ fn context_recurrence_timezones_match_oracle() -> TestResult {
                 if limit == "1" {
                     assert!(rows.is_empty());
                 } else {
+                    // The series start is an excluded date (2026-08-22T18:45:00Z), and
+                    // since 2026.12.26 the published calendar excludes it by instant;
+                    // the three counted occurrences follow on the next three days.
                     assert!(rows.iter().any(|row| row["event_title"] == "Daily offset"
-                        && row["at"] == "2026-08-23T00:15:00.000+05:30"
-                        && row["event_end"] == "2026-08-22T19:45:00.000Z"));
+                        && row["at"] == "2026-08-24T18:45:00.000Z"
+                        && row["event_end"] == "2026-08-24T19:45:00.000Z"));
+                    assert!(!rows.iter().any(|row| row["event_title"] == "Daily offset"
+                        && row["at"] == "2026-08-23T00:15:00.000+05:30"));
                     assert!(rows.iter().any(|row| row["event_title"] == "Reference zone"
                         && row["date"] == "2026-08-22"
                         && row["reference_only"] == true));
+                    // Since 2026.12.26 the published calendar expands a series from the
+                    // window's index, so the far past daily series reaches the window.
+                    assert!(rows.iter().any(|row| row["event_title"] == "Far past daily"
+                        && row["at"] == "2026-08-22T10:00:00.000Z"));
                     for title in [
-                        "Far past daily",
                         "Exclusive edge",
                         "Too far ahead",
                         "Closed event fills first slot",
@@ -4379,6 +4412,11 @@ fn explicit_paths_never_select_a_tracker_above_them() -> TestResult {
     fs::write(tracker.join("settings.json"), settings)?;
     assert_eq!(stored_files(&tracker)?, before);
     // Without a path, the same folder still finds the tracker above it.
+    // GH-1902: another tool's settings.json (keys, but neither id_prefix nor
+    // item_format) in a folder named by --pm-path makes the folder stand for
+    // .agents/pm below it. The refusal names that tracker, never the folder. A
+    // folder that holds item history itself stays the tracker.
+    foreign_settings_stand_for_the_tracker_below(&driver, root.path())?;
     let deep = root.path().join("src/deep");
     for output in [
         oracle(&driver, &deep, &["list"])?,
@@ -4474,6 +4512,206 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
             let copy = side.path().join(other).join("tasks/sample-one.toon");
             assert!(!copy.exists());
         }
+    }
+    Ok(())
+}
+
+/// GH-1902: an explicit path whose `settings.json` belongs to another tool stands for the
+/// `.agents/pm` tracker below it, and the published refusal names that tracker. A folder
+/// that keeps item history or a schema itself stays the tracker, like an empty settings
+/// document or a folder named `.agents/pm`, and a tracker below is selected.
+fn foreign_settings_stand_for_the_tracker_below(driver: &Path, root: &Path) -> TestResult {
+    let selected = root.join(".agents/pm");
+    let before = stored_files(&selected)?;
+    // Another tool's settings: object keys, also in a document with comments, or a
+    // string value; none of them names id_prefix or item_format.
+    for (folder, settings) in [
+        ("editor", r#"{"name":"editor","version":"1"}"#),
+        (
+            "commented",
+            "{\n  // editor settings\n  \"name\": \"editor\",\n  \"version\": \"2\"\n}\n",
+        ),
+        ("string", r#""editor""#),
+    ] {
+        let folder_root = root.join(folder);
+        fs::create_dir_all(&folder_root)?;
+        fs::write(folder_root.join("settings.json"), settings)?;
+        for command in [&["list", "--json"][..], &FOREIGN_CREATE[..]] {
+            let mut args = vec!["--pm-path", folder];
+            args.extend(command);
+            let expected = oracle(driver, root, &args)?;
+            assert_eq!(
+                parity_exit::completed(expected.status).code(),
+                Some(3),
+                "{args:?}"
+            );
+            // The JSON refusal names the tracker below the folder in its retry; the
+            // human refusal of create is compared as it is.
+            if command.contains(&"--json") {
+                let refusal: Value = serde_json::from_slice(&expected.stderr)?;
+                assert_eq!(refusal["code"], "tracker_root_missing", "{args:?}");
+                let retry = refusal["recovery"]["suggested_retry_args"]
+                    .as_array()
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .map(|part| part.as_str().unwrap_or("").to_owned())
+                            .collect::<Vec<_>>()
+                    })
+                    .ok_or("retry arguments")?;
+                assert_eq!(
+                    retry,
+                    [
+                        "--pm-path",
+                        root.join(folder)
+                            .join(".agents/pm")
+                            .to_str()
+                            .ok_or("tracker path")?,
+                        "init",
+                        "--defaults",
+                        "--agent-guidance",
+                        "skip"
+                    ],
+                    "{args:?}"
+                );
+            }
+            compare(&expected, &native(root, &args)?, &args);
+        }
+    }
+    folder_with_tracker_storage_stays_the_tracker(driver, root)?;
+    // A tracker below another tool's settings is selected like one in .agents/pm.
+    let below = ["--pm-path", "editor", "init", "inner-", "--defaults"];
+    assert!(oracle(driver, root, &below)?.status.success());
+    for command in [&["list", "--json"][..], &["context", "--json"][..]] {
+        let args = ["--pm-path", "editor", command[0], command[1]];
+        let expected = oracle(driver, root, &args)?;
+        assert!(expected.status.success(), "{args:?}");
+        // List output carries the read clock, so the native side reads the fixed clock.
+        let mut command = native_invocation(root, &args);
+        command.arg("--timestamp").arg(CLOCK);
+        compare(&expected, &command.output()?, &args);
+    }
+    assert_eq!(stored_files(&selected)?, before);
+    Ok(())
+}
+
+/// The create command both foreign-settings checks run against a selected tracker.
+const FOREIGN_CREATE: [&str; 9] = [
+    "create",
+    "--id",
+    "sample-foreign",
+    "--title",
+    "Foreign",
+    "--type",
+    "Task",
+    "--author",
+    "probe",
+];
+
+/// A folder that keeps item history or a schema beside another tool's settings stays the
+/// tracker, as does a folder with settings that name no key or one named `.agents/pm`.
+/// Both sides get their own copy, because create stores the item there.
+fn folder_with_tracker_storage_stays_the_tracker(driver: &Path, root: &Path) -> TestResult {
+    for (folder, settings, stored) in [
+        (
+            "history-{}",
+            r#"{"name":"editor"}"#,
+            Some("history/old.jsonl"),
+        ),
+        (
+            "statuses-{}",
+            r#"{"name":"editor"}"#,
+            Some("schema/statuses.json"),
+        ),
+        (
+            "workflows-{}",
+            r#"{"name":"editor"}"#,
+            Some("schema/workflows.json"),
+        ),
+        ("empty-{}", "{}", None),
+        ("nested-{}/.agents/pm", r#"{"name":"editor"}"#, None),
+    ] {
+        let mut outputs = Vec::new();
+        for side in ["oracle", "native"] {
+            let folder_root = root.join(folder.replace("{}", side));
+            fs::create_dir_all(&folder_root)?;
+            fs::write(folder_root.join("settings.json"), settings)?;
+            if let Some(stored) = stored {
+                let path = folder_root.join(stored);
+                fs::create_dir_all(path.parent().ok_or("stored parent")?)?;
+                fs::write(path, "{}\n")?;
+            }
+            let mut side_outputs = Vec::new();
+            for command in [&["list", "--json"][..], &FOREIGN_CREATE[..]] {
+                let mut args = vec![
+                    "--pm-path".to_owned(),
+                    folder_root.to_string_lossy().into_owned(),
+                ];
+                args.extend(command.iter().map(ToString::to_string));
+                let borrowed = args.iter().map(String::as_str).collect::<Vec<_>>();
+                let output = if side == "oracle" {
+                    oracle(driver, root, &borrowed)?
+                } else {
+                    // List output carries the read clock, so the native side reads the
+                    // oracle's fixed clock.
+                    let mut command = native_invocation(root, &borrowed);
+                    command.arg("--timestamp").arg(CLOCK);
+                    command.output()?
+                };
+                side_outputs.push((args, output));
+            }
+            outputs.push(side_outputs);
+        }
+        for ((args, expected), (_, actual)) in outputs[0].iter().zip(&outputs[1]) {
+            assert!(expected.status.success(), "{args:?}");
+            // The folder stays the tracker although its settings are another tool's,
+            // so the published CLI reads an invalid settings schema, warns and uses
+            // its defaults (which also prefixes a created id). The native still reads
+            // such legacy documents without the settings_read_invalid_schema warning
+            // (pm-rust-settings-fallback-parity). Selection and list output match; the
+            // known difference is the warning and the default prefix.
+            let warning = String::from_utf8_lossy(&expected.stderr);
+            let warnings: Vec<&str> = warning
+                .lines()
+                .filter(|line| line.contains("settings_read_invalid_schema"))
+                .collect();
+            // The JSON envelope carries one warning line; the human create output adds
+            // its warning receipt line.
+            assert!((1..=2).contains(&warnings.len()), "{args:?}");
+            assert!(
+                warning
+                    .lines()
+                    .all(|line| line.is_empty() || line.contains("settings_read_invalid_schema")),
+                "{args:?}"
+            );
+            assert!(actual.stderr.is_empty(), "{args:?}");
+            assert!(actual.status.success(), "{args:?}");
+            if args.iter().any(|arg| *arg == "list") {
+                let mut expected = expected.clone();
+                expected.stderr.clone_from(&actual.stderr);
+                compare(
+                    &expected,
+                    actual,
+                    &args.iter().map(String::as_str).collect::<Vec<_>>(),
+                );
+            } else {
+                assert!(
+                    String::from_utf8_lossy(&expected.stdout).contains("pm-sample-foreign"),
+                    "{args:?}"
+                );
+                assert!(
+                    String::from_utf8_lossy(&actual.stdout).contains("sample-foreign"),
+                    "{args:?}"
+                );
+            }
+        }
+        assert!(outputs[1][1].1.status.success());
+        assert!(
+            root.join(folder.replace("{}", "native"))
+                .join("tasks/sample-foreign.toon")
+                .is_file(),
+            "{folder}"
+        );
     }
     Ok(())
 }

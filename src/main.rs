@@ -563,7 +563,12 @@ fn run_with_io(
                     item_type,
                     status,
                     priority,
-                    tags,
+                    // The argument parser already splits at commas; semicolons
+                    // separate tags as well (GH-1882).
+                    tags: tags
+                        .iter()
+                        .flat_map(|part| pm_rust::split_tag_csv(part))
+                        .collect(),
                     body,
                     author,
                     timestamp,
@@ -615,14 +620,8 @@ fn run_with_io(
                     // trimmed before the empty filter so `--tags "alpha, beta"`
                     // stores `beta`, not `" beta"`, and `--tags "alpha, "`
                     // stores only `alpha` rather than keeping a whitespace-only
-                    // segment.
-                    tags: tags_csv.map(|csv| {
-                        csv.split(',')
-                            .map(str::trim)
-                            .map(str::to_owned)
-                            .filter(|tag| !tag.is_empty())
-                            .collect()
-                    }),
+                    // segment. Semicolons separate tags as well (GH-1882).
+                    tags: tags_csv.map(|csv| pm_rust::split_tag_csv(&csv)),
                     body,
                     author,
                     timestamp,
@@ -2076,9 +2075,15 @@ fn recovery_arguments(payload: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-/// A repeat close reports a conflict with optional evidence recovery.
+/// A repeat close reports a conflict with optional evidence recovery. Since GH-1904 the
+/// published code is `terminal_state_conflict`.
 fn terminal_close_refusal(payload: &serde_json::Value, command: Option<&str>) -> bool {
-    command == Some("close") && payload["exit_code"] == 4 && payload["code"] == "command_failed"
+    command == Some("close")
+        && payload["exit_code"] == 4
+        && matches!(
+            payload["code"].as_str(),
+            Some("command_failed" | "terminal_state_conflict")
+        )
 }
 
 /// Escape untrusted prose without rewriting any executable recovery command.
@@ -2140,7 +2145,11 @@ fn write_command_refusal_to(
         .map(|index| args[index].as_str());
     let terminal_close = terminal_close_refusal(payload, command);
     let json = json_requested(args);
-    let uninitialized = uninitialized_tracker(context);
+    // The published CLI prints the compact form only for the plain uninitialized-tracker
+    // refusal; the rewrite that points to a tracker beside the working directory uses
+    // the full readable refusal.
+    let uninitialized =
+        uninitialized_tracker(context) && context["title"] != "Tracker exists at a custom path";
     let structured = json
         || (context["code"] != "close_validation_missing_fields"
             && !unusable_tracker(context)

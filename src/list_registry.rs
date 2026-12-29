@@ -1,6 +1,10 @@
 //! Configured lifecycle classification for native list selection.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use serde_json::{Value, json};
 
@@ -12,8 +16,14 @@ pub(crate) struct Lifecycle {
     definitions: BTreeMap<String, (Value, f64)>,
     /// Alias tokens mapped to canonical status identities.
     aliases: BTreeMap<String, String>,
-    /// Configured in-progress status used by lifecycle buckets.
+    /// The registry's `in_progress_status`: the configured name resolved through the
+    /// aliases, or the published fallback (`start-task-status.js`).
     progress: String,
+    /// The status a started item takes when it differs from the open status.
+    started: Option<String>,
+    /// Statuses that count as in-progress work: the started status and, unless the
+    /// workflow names no in-progress status, the configured one.
+    in_progress_work: BTreeSet<String>,
     /// Configured close target, independent of the roles assigned to it.
     close: String,
     /// Configured fallback active status when no definition carries an active role.
@@ -97,19 +107,16 @@ impl Lifecycle {
                     .to_owned()
             }
         } else {
-            open
+            resolve(&aliases, &open)
         };
-        let progress = if progress.is_empty() {
-            progress_fallback(&definitions, &open)
-        } else {
-            progress
-        };
-        Self {
+        let lifecycle = Self {
             type_workflows,
             hierarchy: Hierarchy::new(&settings["schema"]["relationship_kinds"]),
             definitions,
             aliases,
-            progress,
+            progress: String::new(),
+            started: None,
+            in_progress_work: BTreeSet::new(),
             close: token(
                 workflow["close_status"]
                     .as_str()
@@ -117,7 +124,65 @@ impl Lifecycle {
                     .unwrap_or("closed"),
             ),
             open,
+        };
+        let (progress, started, open_stands_in) = lifecycle.resolve_progress(&progress);
+        let mut in_progress_work = BTreeSet::new();
+        in_progress_work.extend(started.clone());
+        if !open_stands_in {
+            in_progress_work.insert(progress.clone());
         }
+        Self {
+            progress,
+            started,
+            in_progress_work,
+            ..lifecycle
+        }
+    }
+
+    /// Resolves the configured in-progress name to the registry's `in_progress_status`,
+    /// the status a started item takes, and whether the open status stands in for it
+    /// without the workflow naming one, as the published registry does since 2026.12.23.
+    fn resolve_progress(&self, configured: &str) -> (String, Option<String>, bool) {
+        // A configured name resolves through the aliases; a terminal one is dropped.
+        let named = if configured.is_empty() {
+            None
+        } else {
+            let status = self.canonical(configured);
+            (!self.terminal(&status)).then_some(status)
+        };
+        // The canonical in_progress status, when it is usable and carries the built-in
+        // id or the active role.
+        let builtin = Some(self.canonical("in_progress")).filter(|status| {
+            self.known(status)
+                && !self.terminal(status)
+                && (status == "in_progress" || self.role(status, "active"))
+        });
+        // The first status in registry order that carries the active role.
+        let active = ordered_status(&self.definitions, "active")
+            .filter(|(_, (definition, _))| has_role(definition, "active"))
+            .map(|(id, _)| id.clone());
+        // A configured name that resolves to the open status gives way to the built-in
+        // progress status; otherwise the configured, built-in or first active status
+        // wins, and the open status stands in when there is none.
+        let progress = match &named {
+            Some(name) if *name == self.open => builtin.clone().or_else(|| Some(name.clone())),
+            _ => named.clone().or(builtin.clone()).or(active),
+        }
+        .unwrap_or_else(|| self.open.clone());
+        // A started item takes the progress status when that is a known non-terminal
+        // status other than open, else the built-in progress status, else the open
+        // status itself where the workflow names it as the progress status.
+        let started = if progress != self.open && self.known(&progress) && !self.terminal(&progress)
+        {
+            Some(progress.clone())
+        } else {
+            builtin
+                .or_else(|| (progress == self.open && named.is_some()).then(|| self.open.clone()))
+        };
+        // The open status stands in for progress only when the workflow names no
+        // in-progress status and no other status takes its place.
+        let open_stands_in = progress == self.open && named.is_none();
+        (progress, started, open_stands_in)
     }
 
     /// Resolves a status token or alias to its canonical registry identity.
@@ -126,22 +191,15 @@ impl Lifecycle {
         self.aliases.get(&normalized).cloned().unwrap_or(normalized)
     }
 
-    /// Resolves the published progress fallback when workflow statuses coincide or are removed.
+    /// Resolves the published start status for a claimed item: the status a started
+    /// item takes, or the open status.
     pub(crate) fn start_status(&self) -> String {
-        let open = self.canonical(&self.open);
-        let progress = self.canonical(&self.progress);
-        if progress != open && self.known(&progress) {
-            progress
-        } else if self.known("in_progress") {
-            self.canonical("in_progress")
-        } else {
-            self.canonical(&self.open)
-        }
+        self.started.clone().unwrap_or_else(|| self.open.clone())
     }
 
-    /// Resolves the progress alias for activity advisories independent of list buckets.
+    /// Resolves the registry's in-progress status for activity advisories.
     pub(crate) fn activity_progress_status(&self) -> String {
-        self.canonical(&self.progress)
+        self.progress.clone()
     }
 
     /// Context compares both sides through the workflow alias registry.
@@ -186,10 +244,15 @@ impl Lifecycle {
     }
 
     /// Applies the named open/progress buckets, retaining exact custom selectors.
+    /// The progress bucket holds the in-progress work statuses and the open bucket
+    /// the remaining active statuses, as the published list does.
     pub(crate) fn matches(&self, status: &str, selected: &str) -> bool {
         match selected {
-            "open" => self.role(status, "active") && self.canonical(status) != self.progress,
-            "in_progress" => self.canonical(status) == self.progress,
+            "open" => {
+                self.role(status, "active")
+                    && !self.in_progress_work.contains(&self.canonical(status))
+            }
+            "in_progress" => self.in_progress_work.contains(&self.canonical(status)),
             _ => self.canonical(status) == self.canonical(selected),
         }
     }
@@ -229,17 +292,12 @@ fn has_role(definition: &Value, role: &str) -> bool {
     })
 }
 
-/// Selects the published active fallback for an unset progress setting.
-fn progress_fallback(definitions: &BTreeMap<String, (Value, f64)>, open: &str) -> String {
-    if let Some(preferred) = ["in_progress", open]
-        .into_iter()
-        .find(|status| definitions.contains_key(*status))
-    {
-        return preferred.to_owned();
-    }
-    ordered_status(definitions, "active")
-        .map(|(id, _)| id.clone())
-        .unwrap_or_default()
+/// Resolves a configured workflow name through the alias table, keeping an unknown token.
+fn resolve(aliases: &BTreeMap<String, String>, name: &str) -> String {
+    aliases
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// Selects the first definition with the requested role, or the first definition overall.

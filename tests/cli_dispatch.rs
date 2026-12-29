@@ -530,6 +530,46 @@ fn update_dispatch_trims_tag_csv_segments() -> Result<(), Box<dyn std::error::Er
 }
 
 #[test]
+/// Proves the CLI splits a `--tags` value at semicolons as well as commas, as the
+/// published CLI does since GH-1882, so `--tags "alpha; beta"` stores `alpha,beta`
+/// on create and on update, and empty segments store nothing.
+fn tag_csv_splits_at_semicolons_on_create_and_update() -> Result<(), Box<dyn std::error::Error>> {
+    let workspace = workspace()?;
+    seed_item(&workspace)?;
+    expect_ok(
+        &workspace,
+        &[
+            "update",
+            "sample-cli",
+            "--tags=alpha; beta;;",
+            "--author=cli-agent",
+        ],
+    )?;
+    let item = fs::read_to_string(workspace.path().join(".agents/pm/tasks/sample-cli.toon"))?;
+    assert!(
+        item.contains("tags[2]: alpha,beta"),
+        "update kept a semicolon inside a tag: {item}"
+    );
+    expect_ok(
+        &workspace,
+        &[
+            "create",
+            "--id=sample-semi",
+            "--title=Semicolon tags",
+            "--type=Task",
+            "--tags=delta,epsilon;zeta",
+            "--author=cli-agent",
+        ],
+    )?;
+    let item = fs::read_to_string(workspace.path().join(".agents/pm/tasks/sample-semi.toon"))?;
+    assert!(
+        item.contains("tags[3]: delta,epsilon,zeta"),
+        "create kept a semicolon inside a tag: {item}"
+    );
+    Ok(())
+}
+
+#[test]
 /// Covers comment dispatch including its empty-text refusal.
 fn comment_dispatch_appends_and_refuses_empty_text() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = workspace()?;

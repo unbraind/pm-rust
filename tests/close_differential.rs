@@ -376,6 +376,47 @@ fn terminal_retry_preserves_evidence_in_both_wire_formats() -> TestResult {
     Ok(())
 }
 
+/// GH-1904: a canceled item closes under the ordinary reason rules, and the closure
+/// stores its own reason and completion time in place of the ones the earlier closure
+/// left behind. A second closure is the repeat closure, refused as `terminal_state_conflict`
+/// in both wire formats.
+#[test]
+fn canceled_item_closes_again_with_its_own_reason_and_completion() -> TestResult {
+    let reopen = vec![
+        "update",
+        "sample-close",
+        "--status",
+        "canceled",
+        "--author",
+        "alpha",
+    ];
+    let first = vec!["close", "sample-close", "First"];
+    for fields in [
+        vec!["--json"],
+        vec!["Done", "--json"],
+        vec!["Done"],
+        vec![
+            "Done",
+            "--completed-at",
+            "2026-08-21T10:00:00.123Z",
+            "--json",
+        ],
+    ] {
+        compare_close(&[first.clone(), reopen.clone()], &fields)?;
+    }
+    for fields in [vec!["Again", "--json"], vec!["Again"]] {
+        compare_close(
+            &[
+                first.clone(),
+                reopen.clone(),
+                vec!["close", "sample-close", "Second"],
+            ],
+            &fields,
+        )?;
+    }
+    Ok(())
+}
+
 /// Stored evidence survives blank options; strict governance validates author-controlled reasons.
 #[test]
 fn close_existing_evidence_children_and_governance_match_oracle() -> TestResult {

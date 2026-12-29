@@ -50,6 +50,8 @@ mod toon_input;
 mod toon_output;
 mod workspace;
 
+#[doc(hidden)]
+pub use collation::split_tag_csv;
 pub use collections::CollectionOptions;
 pub use command_line::{
     exact_recovery_arg, parse_command_args, parse_recovery_command, pm_path_args,

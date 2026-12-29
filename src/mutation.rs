@@ -3204,11 +3204,10 @@ pub(crate) fn close_item(
     )?;
     #[cfg(test)]
     tests::after_item_read();
-    if (crate::list::terminal(&before.metadata.status)
-        || before.metadata.status == settings.workflow.close_status)
-        && !request.fields.force
-    {
-        let mut context = serde_json::json!({});
+    // GH-1904: a canceled item closes under the ordinary rules; only a second closure of an
+    // item already in the close status is a repeat closure (terminal_state_conflict).
+    if before.metadata.status == settings.workflow.close_status && !request.fields.force {
+        let mut context = serde_json::json!({"code":"terminal_state_conflict"});
         if let Some(recovery) =
             close_evidence_guidance(display_root, &before, Some(&request.fields), false)
         {
@@ -3359,6 +3358,17 @@ pub(crate) fn close_item(
             children.join(",")
         ));
     }
+    // GH-1904: a closure stores its own reason and completion time, so the ones that
+    // an earlier terminal status left behind are dropped first. An item already in the
+    // close status keeps its closure, so nothing is dropped there.
+    if crate::list::terminal(&before.metadata.status)
+        && before.metadata.status != settings.workflow.close_status
+    {
+        for key in ["close_reason", "completed_at"] {
+            document.metadata.extra.remove(key);
+        }
+    }
+    let keeps_completion = document.metadata.extra.contains_key("completed_at");
     let mut changed = vec!["status", "closed_at"];
     document
         .metadata
@@ -3368,9 +3378,7 @@ pub(crate) fn close_item(
         .metadata
         .extra
         .insert("closed_at".to_owned(), Value::String(timestamp.clone()));
-    if request.fields.completed_at.is_some()
-        || !document.metadata.extra.contains_key("completed_at")
-    {
+    if request.fields.completed_at.is_some() || !keeps_completion {
         document
             .metadata
             .extra
@@ -3451,7 +3459,7 @@ pub(crate) fn close_item(
     }
     let completion_source = if request.fields.completed_at.is_some() {
         "asserted"
-    } else if before.metadata.extra.contains_key("completed_at") {
+    } else if keeps_completion {
         "existing"
     } else {
         "close_time"

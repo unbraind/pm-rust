@@ -1,0 +1,12 @@
+id: pm-rust-alias-status-projection
+title: List shows a stored alias status under its canonical id while native shows the alias
+description: "Discovered during the 2026.12.27 oracle refresh (pm-rust-oracle-1227). With schema/statuses.json declaring status in_progress with alias doing, an item stored as status doing is listed by the published CLI as in_progress (the light metadata read normalizes it through the registry), while the native list prints the stored alias. The published get refuses the same item as item_document_invalid. Native list should project the canonical status for registry-normalized reads and native get should reproduce the refusal; add a differential test that fails without the change."
+type: Issue
+status: open
+priority: 2
+tags[3]: list,oracle,parity
+created_at: "2026-12-28T16:17:44.047Z"
+updated_at: "2026-12-28T16:17:44.047Z"
+author: pi-glm
+acceptance_criteria: "A differential test with an item stored under a status alias passes: native list prints the canonical status and native get reproduces the published refusal."
+body: ""

@@ -1,0 +1,12 @@
+id: pm-rust-settings-fallback-parity
+title: Native reads legacy partial settings documents silently while the published CLI warns settings_read_invalid_schema and uses defaults
+description: "Found during the 2026.12.27 oracle refresh (pm-rust-oracle-1227) and present with the 2026.12.20 CLI as well. A tracker whose settings.json is not a complete valid settings document (for example an empty object, another tool's settings with keys but no id_prefix, or a partial pm document such as id_prefix alone) makes the published CLI report settings_read_invalid_schema on stderr and continue with its defaults. The native settings reader deliberately keeps legacy partial documents readable without the warning (tests/support/settings_unit.rs). The GH-1902 differential asserts the known stderr difference instead of hiding it. Decide whether the native reader adopts the published whole-document validation (with the warning and defaults) and port it with a test that fails without the change."
+type: Issue
+status: open
+priority: 2
+tags[3]: oracle,parity,settings
+created_at: "2026-12-29T01:21:20.586Z"
+updated_at: "2026-12-29T01:21:20.586Z"
+author: pi-glm
+acceptance_criteria: "list and context on a tracker with a partial or foreign settings.json produce the same stderr warning envelope and the same default-derived output as the published CLI, or the difference is recorded in docs/COMPATIBILITY.md."
+body: ""

@@ -1218,13 +1218,19 @@ fn context_cache_and_extension_boundaries() -> Result<(), Box<dyn std::error::Er
     fs::create_dir_all(&runtime)?;
     for (name, value) in [
         ("context-signals-context.json", json!({"format_version":99})),
+        // The signal set of the earlier release is invalid to the current store, which
+        // rebuilds it; a snapshot of the current version with a missing id is invalid too.
         (
             "context-signals-context.json",
-            json!({"format_version":3,"signal_set_version":2,"items":null}),
+            json!({"format_version":3,"signal_set_version":2,"items":[]}),
         ),
         (
             "context-signals-context.json",
-            json!({"format_version":3,"signal_set_version":2,"items":[{"id":"missing"}]}),
+            json!({"format_version":3,"signal_set_version":3,"items":null}),
+        ),
+        (
+            "context-signals-context.json",
+            json!({"format_version":3,"signal_set_version":3,"items":[{"id":"missing"}]}),
         ),
     ] {
         fs::write(runtime.join(name), serde_json::to_vec(&value)?)?;
@@ -1437,13 +1443,14 @@ fn weekly_calendar_contract() {
         .is_empty()
     );
     assert!(event_dates(&event, "invalid").is_empty());
-    assert!(
-        event_dates(
-            &json!({"start_at":"1900-01-01T00:00:00.000Z","recurrence":{"freq":"weekly"}}),
-            NOW
-        )
-        .is_empty()
+    // Since 2026.12.26 the published calendar expands a series from the window's
+    // index, so a weekly series that began in 1900 still reaches the window.
+    let far_past = event_dates(
+        &json!({"start_at":"1900-01-01T00:00:00.000Z","recurrence":{"freq":"weekly"}}),
+        NOW,
     );
+    assert!(!far_past.is_empty());
+    assert!(far_past.iter().all(|at| at.as_str() >= NOW));
     assert!(
         event_dates(
             &json!({"start_at":NOW,"recurrence":{"freq":"weekly","by_weekday":["unknown"]}}),
@@ -1487,7 +1494,8 @@ fn recurring_calendar_boundaries() {
                 "freq":"daily","count":2,"exdates":["2026-08-22T18:45:00.000Z"]
             })
         ),
-        ["2026-08-23T00:15:00.000+05:30", "2026-08-23T18:45:00.000Z"]
+        // The excluded instant is the series start itself; it is compared by instant.
+        ["2026-08-23T18:45:00.000Z", "2026-08-24T18:45:00.000Z"]
     );
     assert_eq!(
         occurrences(
@@ -1541,10 +1549,16 @@ fn recurring_calendar_boundaries() {
         ),
         ["2027-02-28T04:30:00.000Z"]
     );
-    assert!(occurrences("2023-11-26T10:00:00.000Z", json!({"freq":"daily"})).is_empty());
+    // A daily series that began before the window is expanded from the window's index.
+    assert!(!occurrences("2023-11-26T10:00:00.000Z", json!({"freq":"daily"})).is_empty());
+    let far_past_daily = occurrences("2023-11-27T10:00:00.000Z", json!({"freq":"daily"}));
+    // The window, not the series start, bounds the expansion: one occurrence per day
+    // through the year after the window start.
+    assert_eq!(far_past_daily.len(), 365);
+    assert_eq!(far_past_daily.first(), Some(&NOW.to_owned()));
     assert_eq!(
-        occurrences("2023-11-27T10:00:00.000Z", json!({"freq":"daily"})),
-        [NOW]
+        far_past_daily.last(),
+        Some(&"2027-08-21T10:00:00.000Z".to_owned())
     );
     assert!(occurrences("2027-08-22T10:00:00.000Z", json!({"freq":"daily"})).is_empty());
     assert_eq!(
@@ -1586,15 +1600,12 @@ fn recurring_calendar_boundaries() {
     );
     let ancient = "0050-08-22T10:00:00.000Z";
     let rule = json!({"start_at":ancient,"recurrence":{"freq":"yearly","count":1}});
-    assert_eq!(
-        event_dates(&rule, "0100-08-22T10:00:00.000Z"),
-        ["0100-08-22T10:00:00.000Z"]
-    );
+    // A counted simple rule counts from the window's index (50 years before the
+    // window), so this single occurrence lies before it.
+    assert!(event_dates(&rule, "0100-08-22T10:00:00.000Z").is_empty());
     let rule = json!({"start_at":ancient,"recurrence":{"freq":"monthly","count":1}});
-    assert_eq!(
-        event_dates(&rule, "1950-08-22T10:00:00.000Z"),
-        ["1950-08-22T10:00:00.000Z"]
-    );
+    // The same counted rule, monthly, is likewise exhausted before the window.
+    assert!(event_dates(&rule, "1950-08-22T10:00:00.000Z").is_empty());
 }
 
 /// The published calendar takes its cap before removing terminal rows.
@@ -1907,7 +1918,7 @@ fn context_snapshot_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> 
     let (_root, workspace, _) = workspace()?;
     let runtime = workspace.pm_root().join("runtime");
     fs::create_dir_all(&runtime)?;
-    let snapshot = json!({"format_version":3,"signal_set_version":2,"source":"derived_index","source_cursor":"one","items":[]});
+    let snapshot = json!({"format_version":3,"signal_set_version":3,"source":"derived_index","source_cursor":"one","items":[]});
     fs::write(
         runtime.join("context-signals-context.json"),
         serde_json::to_vec(&snapshot)?,
@@ -2739,9 +2750,10 @@ fn review154_each_intent_retains_receipt() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// A custom terminal progress status contributes advisory evidence without joining ranking.
+/// A terminal status named as the in-progress status is ignored since 2026.12.23: the
+/// closed item is neither advisory nor ranked, and its history is never read.
 #[test]
-fn terminal_progress_reads_advisory_history_once() -> Result<(), Box<dyn std::error::Error>> {
+fn terminal_progress_is_ignored_and_never_read() -> Result<(), Box<dyn std::error::Error>> {
     let (_temp, workspace, _) = workspace()?;
     fs::write(
         workspace.pm_root().join("settings.json"),
@@ -2766,8 +2778,8 @@ fn terminal_progress_reads_advisory_history_once() -> Result<(), Box<dyn std::er
             + time::Duration::hours(73),
     )?;
     assert!(snapshot.ranks.is_empty());
-    assert_eq!((snapshot.unowned, snapshot.idle), (1, 1));
-    assert_eq!(HISTORY_READS.get(), 1);
+    assert_eq!((snapshot.unowned, snapshot.idle), (0, 0));
+    assert_eq!(HISTORY_READS.get(), 0);
     Ok(())
 }
 

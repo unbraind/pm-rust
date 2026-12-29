@@ -156,7 +156,9 @@ impl Workspace {
 
     /// Selects the tracker that an explicit path names: the folder itself, or the
     /// `.agents/pm` folder directly below it. The folders above stay out of it. Like
-    /// the published CLI, it folds parent components before it follows any link.
+    /// the published CLI, it folds parent components before it follows any link. A
+    /// folder whose `settings.json` belongs to another tool stands for the `.agents/pm`
+    /// folder below it unless it keeps item history or a schema itself (GH-1902).
     ///
     /// # Errors
     /// Returns the published refusal when the path holds no tracker, and
@@ -164,6 +166,27 @@ impl Workspace {
     pub fn select(path: &Path) -> Result<Self, PmRustError> {
         let path = lexical_path(path)?;
         if is_root_layout(&path) {
+            return Ok(Self::opened(&path));
+        }
+        if names_tracker_folder(&path) {
+            return if path.join("settings.json").is_file() {
+                Ok(Self::opened(&path))
+            } else {
+                Err(unusable_root(&path))
+            };
+        }
+        if path.join("settings.json").is_file() {
+            // GH-1902: another tool's settings make the folder stand for the tracker
+            // directly below it, unless the folder keeps tracker storage itself.
+            if foreign_settings(&path) {
+                let below = path.join(".agents").join("pm");
+                if below.join("settings.json").is_file() {
+                    return Ok(Self::opened(&below));
+                }
+                if !holds_tracker_storage(&path) {
+                    return Err(unusable_root(&below));
+                }
+            }
             return Ok(Self::opened(&path));
         }
         Self::discover(&path)
@@ -691,6 +714,117 @@ fn is_root_layout(folder: &Path) -> bool {
         .is_some_and(|settings| settings["id_prefix"].is_string())
 }
 
+/// Names the two components of a tracker folder, whatever their case, as the published
+/// CLI compares the end of an explicit path without regard to case.
+fn names_tracker_folder(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("pm"))
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(".agents"))
+}
+
+/// Collects the top-level keys of a settings document that strict JSON cannot parse, as
+/// the published fallback reads them past comments. A key is a quoted string directly
+/// before a colon at depth one.
+fn commented_top_level_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut depth = 0usize;
+    let mut candidate: Option<String> = None;
+    let mut index = 0;
+    while let Some(rest) = text.get(index..) {
+        if rest.starts_with("//") {
+            index += rest.find('\n').map_or(rest.len(), |length| length + 1);
+            candidate = None;
+            continue;
+        }
+        if rest.starts_with("/*") {
+            index += rest.find("*/").map_or(rest.len(), |length| length + 2);
+            candidate = None;
+            continue;
+        }
+        let Some(byte) = rest.as_bytes().first().copied() else {
+            break;
+        };
+        if byte == b'"' {
+            let end = quoted_end(rest);
+            candidate = end.map(|end| rest[1..end - 1].to_owned());
+            index += end.unwrap_or(1);
+            continue;
+        }
+        match byte {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b':' if depth == 1 => {
+                if let Some(key) = candidate.take() {
+                    keys.push(key);
+                }
+            }
+            _ => {}
+        }
+        if matches!(byte, b'{' | b'[' | b'}' | b']' | b':' | b',') {
+            candidate = None;
+        }
+        index += 1;
+    }
+    keys
+}
+
+/// Returns the length of a quoted string that starts at the slice, including both quotes.
+fn quoted_end(text: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (offset, character) in text.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == '"' {
+            return Some(offset + 1);
+        } else if character == '\n' {
+            break;
+        }
+    }
+    None
+}
+
+/// Whether a folder holds another tool's `settings.json`: its parsed value has keys,
+/// as the published check lists them, but names neither `id_prefix` nor `item_format`
+/// (GH-1902).
+fn foreign_settings(folder: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(folder.join("settings.json")) else {
+        return false;
+    };
+    let keys: Vec<String> = match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(serde_json::Value::Object(object)) => object.keys().cloned().collect(),
+        // Every element of a string or an array counts as one key of the parsed value.
+        Ok(serde_json::Value::String(value)) => value.chars().map(|_| String::new()).collect(),
+        Ok(serde_json::Value::Array(values)) => values.iter().map(|_| String::new()).collect(),
+        Ok(_) => Vec::new(),
+        Err(_) => commented_top_level_keys(&text),
+    };
+    !keys.is_empty()
+        && !keys
+            .iter()
+            .any(|key| key == "id_prefix" || key == "item_format")
+}
+
+/// Whether a folder keeps its own tracker storage: a status or workflow schema, or an
+/// item history stream. Such a folder stays the tracker although its settings are not
+/// pm's.
+fn holds_tracker_storage(folder: &Path) -> bool {
+    ["statuses.json", "workflows.json"]
+        .iter()
+        .any(|name| folder.join("schema").join(name).is_file())
+        || fs::read_dir(folder.join("history"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .any(|entry| entry.file_name().to_string_lossy().ends_with(".jsonl"))
+            })
+            .unwrap_or(false)
+}
+
 /// Makes a path absolute and folds its parent components without reading the disk.
 fn lexical_path(path: &Path) -> Result<PathBuf, PmRustError> {
     let resolved = std::path::absolute(path).map_err(|source| PmRustError::Io {
@@ -737,19 +871,83 @@ fn unusable_root(root: &Path) -> PmRustError {
     };
     let mut retry = crate::pm_path_args(&name);
     retry.extend(["init", "--defaults", "--agent-guidance", "skip"].map(str::to_owned));
+    // The published guidance points to a tracker beside the working directory when one
+    // exists: a sibling folder holding a settings.json that names id_prefix or item_format.
+    let (title, required, why, examples, next_steps) = match nearby_tracker(root)
+        .and_then(|nearby| nearby.to_str().map(str::to_owned))
+    {
+        Some(nearby) => (
+            "Tracker exists at a custom path",
+            "Select the existing tracker root explicitly.",
+            "Implicit discovery checks the default .agents/pm layout and ancestor root-layout trackers, while custom nested roots require an explicit path.",
+            vec![
+                format!("pm --pm-path {nearby} <command>"),
+                format!("PM_PATH={nearby} pm <command>"),
+            ],
+            // The published rewrite keeps the init retry as the next step.
+            vec![step.to_owned()],
+        ),
+        None => (
+            "Tracker is not initialized",
+            "Select an existing tracker with --pm-path/PM_PATH, or initialize the default .agents/pm storage.",
+            "Most commands require settings in an explicitly selected root, an ancestor root-layout tracker, or the default .agents/pm directory.",
+            vec!["pm init".to_owned(), "pm init acme".to_owned()],
+            vec![step.to_owned()],
+        ),
+    };
     PmRustError::CommandRefusal {
         detail: format!("Tracker is not initialized at {name}.{missing} Run pm init first."),
         exit_code: 3,
         context: serde_json::json!({
             "code": code,
-            "title": "Tracker is not initialized",
-            "required": "Select an existing tracker with --pm-path/PM_PATH, or initialize the default .agents/pm storage.",
-            "why": "Most commands require settings in an explicitly selected root, an ancestor root-layout tracker, or the default .agents/pm directory.",
-            "examples": ["pm init", "pm init acme"],
-            "next_steps": [step],
+            "title": title,
+            "required": required,
+            "why": why,
+            "examples": examples,
+            "next_steps": next_steps,
             "recovery": {"suggested_retry_args": retry},
         }),
     }
+}
+
+/// Finds the tracker the published guidance offers beside the working directory for a
+/// path that holds none: the first folder of the working directory, in collation order,
+/// that is not the path itself and holds a `settings.json` naming `id_prefix` or
+/// `item_format` (`discoverNearbyPmRoot`).
+fn nearby_tracker(missing: &Path) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let missing = lexical_path(missing).ok()?;
+    let mut nearby: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(cwd).ok()?.filter_map(Result::ok) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+            || matches!(
+                entry.file_name().to_str(),
+                Some(".git" | "coverage" | "dist" | "node_modules")
+            )
+        {
+            continue;
+        }
+        let folder = entry.path();
+        if lexical_path(&folder).is_ok_and(|resolved| resolved == missing) {
+            continue;
+        }
+        let initialized = fs::metadata(folder.join("settings.json")).is_ok()
+            && fs::read(folder.join("settings.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|settings| {
+                    settings.as_object().is_some_and(|object| {
+                        object.contains_key("id_prefix") || object.contains_key("item_format")
+                    })
+                });
+        if initialized {
+            nearby.push(folder);
+        }
+    }
+    nearby.sort_by(|left, right| {
+        crate::collation::compare(&left.to_string_lossy(), &right.to_string_lossy())
+    });
+    nearby.into_iter().next()
 }
 
 /// Resolves every link as Node's `realpathSync` does. All other components keep

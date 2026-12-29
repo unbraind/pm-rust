@@ -921,13 +921,14 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
     };
     days.sort_unstable();
     days.dedup();
+    // Exdates compare by instant: the first daily occurrence keeps the raw spelling of
+    // the start, which may carry another UTC offset than the exclusion.
     let excluded: BTreeSet<_> = rule["exdates"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter_map(calendar_instant)
-        .map(calendar_timestamp)
         .collect();
     let mut output = Vec::new();
     let mut produced = 0u64;
@@ -939,7 +940,39 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
         _ => None,
     };
     let month_step = if freq == "yearly" { 12 } else { 1 };
-    for step in 0..1000i64 {
+    // Since 2026.12.26 the published calendar expands a series from the index of the
+    // window start, so an old series still reaches the window. A `count` on a rule
+    // without weekday, month-day or exdate filters (daily, weekly, or a start day that
+    // every month holds) then counts only the occurrences from that index on; any other
+    // counted rule expands from its series start.
+    let monday_midnight = start
+        .replace_date(monday)
+        .replace_time(time::Time::MIDNIGHT);
+    let window_index = match freq {
+        "daily" => whole_periods(now - start, interval * 86_400),
+        "weekly" => whole_periods(now - monday_midnight, interval * 7 * 86_400),
+        _ => (i64::from(now.year() - start.year()) * 12
+            + (now.month() as i64 - start.month() as i64))
+            .div_euclid(interval),
+    }
+    .max(0);
+    let unfiltered = rule.get("by_weekday").is_none()
+        && rule.get("by_month_day").is_none()
+        && rule.get("exdates").is_none();
+    let counted_from_window = unfiltered && (day_step.is_some() || start.day() <= 28);
+    let budget = match rule["count"].as_u64() {
+        None => u64::MAX,
+        Some(count) if counted_from_window => {
+            count.saturating_sub(u64::try_from(window_index).unwrap_or_default())
+        }
+        Some(count) => count,
+    };
+    let first_step = if rule["count"].as_u64().is_none() || counted_from_window {
+        window_index
+    } else {
+        0
+    };
+    for step in first_step..first_step + 1000 {
         for &day in &days {
             let stride = step * interval;
             let date = if let Some((base, unit)) = day_step {
@@ -997,19 +1030,35 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
             {
                 return output;
             }
-            if excluded.contains(&at) {
+            if excluded.contains(&candidate) {
                 continue;
+            }
+            if produced >= budget {
+                return output;
             }
             produced += 1;
             if !compare(now, now_raw).is_lt() {
                 output.push(at);
             }
-            if produced >= rule["count"].as_u64().unwrap_or(u64::MAX) || output.len() >= 1000 {
+            if output.len() >= 1000 {
                 return output;
             }
         }
     }
     output
+}
+
+/// Counts the whole periods of `period_seconds` that lie between a series anchor and a
+/// later instant, as the published calendar's `indexAt` does.
+fn whole_periods(elapsed: time::Duration, period_seconds: i64) -> i64 {
+    let period = period_seconds.saturating_mul(1000);
+    if period <= 0 {
+        return 0;
+    }
+    let milliseconds = elapsed.whole_milliseconds();
+    let whole =
+        i64::try_from(milliseconds).unwrap_or(if milliseconds < 0 { i64::MIN } else { i64::MAX });
+    whole.div_euclid(period)
 }
 /// Renders the recurrence metadata in the published deterministic field order.
 fn recurrence_summary(rule: &Value) -> Value {
@@ -1209,10 +1258,12 @@ fn context_state_boundary(
             .and_then(|bytes| crate::strict_json::from_slice::<Value>(&bytes).ok())
     };
     let snapshot = load("context-signals-context.json");
+    // The published store keeps format 3 and moved its signal set to version 3; it rebuilds
+    // a snapshot of any other version as invalid, which the native port refuses instead.
     let invalid = runtime.join("context-signals-context.json").is_file()
         && snapshot.as_ref().is_none_or(|snapshot| {
             snapshot["format_version"] != 3
-                || snapshot["signal_set_version"] != 2
+                || snapshot["signal_set_version"] != 3
                 || !snapshot["items"].is_array()
         });
     let stale = snapshot.as_ref().is_some_and(|snapshot| {

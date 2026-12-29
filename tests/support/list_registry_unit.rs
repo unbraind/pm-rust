@@ -119,7 +119,12 @@ fn schema_files_extend_and_override() -> Result<(), Box<dyn std::error::Error>> 
             fs::write(directory.path().join("workflow.json"), workflow.to_string())?;
             let registry = Lifecycle::load(directory.path())?;
             assert!(registry.terminal("done"));
-            assert!(registry.matches("open", "in_progress"));
+            // A workflow whose in-progress status names the open status gives the
+            // progress bucket to the built-in in_progress status, which leaves the
+            // open bucket (published registry since 2026.12.23).
+            assert!(registry.matches("in_progress", "in_progress"));
+            assert!(!registry.matches("open", "in_progress"));
+            assert!(!registry.matches("in_progress", "open"));
         }
         fs::write(directory.path().join("statuses.json"), "invalid json")?;
         assert!(!Lifecycle::load(directory.path())?.terminal("done"));
@@ -203,4 +208,71 @@ fn empty_active_role_fallback() -> Result<(), Box<dyn std::error::Error>> {
     assert!(registry.active_for_blocking("open"));
     assert!(!registry.active_for_blocking("draft"));
     Ok(())
+}
+
+/// The published registry resolves a configured in-progress name through the aliases and
+/// falls back to the built-in `in_progress` status when the name is unknown or terminal
+/// (`start-task-status.js`, 2026.12.23). The progress bucket holds that status, the
+/// configured name and every alias of either; the open bucket holds the other active
+/// statuses.
+#[test]
+fn configured_progress_names_resolve_through_the_registry() {
+    let statuses = json!([
+        {"id":"open","roles":["active"]},
+        {"id":"in_progress","roles":["active"],"aliases":["doing"]},
+        {"id":"closed","roles":["terminal"]}
+    ]);
+    for (progress, started, in_progress, open) in [
+        (
+            "doing",
+            Some("in_progress"),
+            vec!["doing", "in_progress"],
+            vec!["open"],
+        ),
+        (
+            "removed",
+            Some("in_progress"),
+            vec!["doing", "in_progress", "removed"],
+            vec!["open"],
+        ),
+        (
+            "closed",
+            Some("in_progress"),
+            vec!["doing", "in_progress"],
+            vec!["open"],
+        ),
+        (
+            " ",
+            Some("in_progress"),
+            vec!["doing", "in_progress"],
+            vec!["open"],
+        ),
+        (
+            "open",
+            Some("in_progress"),
+            vec!["doing", "in_progress"],
+            vec!["open"],
+        ),
+    ] {
+        let settings =
+            json!({"schema":{"statuses":statuses,"workflow":{"in_progress_status":progress}}});
+        let registry = Lifecycle::from_values(&settings, &Value::Null, &Value::Null);
+        assert_eq!(
+            registry.start_status(),
+            started.unwrap_or("open"),
+            "{progress}"
+        );
+        for status in ["open", "in_progress", "doing", "removed", "closed"] {
+            assert_eq!(
+                registry.matches(status, "in_progress"),
+                in_progress.contains(&status),
+                "{progress}: {status} in progress"
+            );
+            assert_eq!(
+                registry.matches(status, "open"),
+                open.contains(&status),
+                "{progress}: {status} open"
+            );
+        }
+    }
 }

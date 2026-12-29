@@ -3054,7 +3054,8 @@ fn blank_legacy_close_status_is_ignored() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn close_refuses_canceled_and_honors_configured_close_statuses()
 -> Result<(), Box<dyn std::error::Error>> {
-    // A canceled item refuses a second terminal transition.
+    // A canceled item closes under the ordinary rules since GH-1904; only a second
+    // closure of the closed item is refused as terminal_state_conflict.
     let (_directory, pm_root) = root(&mutation_settings(0))?;
     create_item(&pm_root, request())?;
     let mut canceled = decode_item(
@@ -3064,22 +3065,28 @@ fn close_refuses_canceled_and_honors_configured_close_statuses()
     canceled.metadata.status = "canceled".to_owned();
     let canceled_bytes = canonical_item_bytes(&canceled)?;
     atomic_replace(&pm_root.join("tasks/sample-unit.toon"), &canceled_bytes)?;
-    assert!(matches!(
-        close_item(
-            &pm_root,
-            &pm_root,
-            CloseItem {
-                id: "sample-unit".to_owned(),
-                reason: "reason".to_owned(),
-                author: "unit-agent".to_owned(),
-                timestamp: Some(TS.to_owned()),
-                provenance_role: None,
-                fields: CloseFields::default(),
-                force_stale_lock: false,
-            }
-        ),
-        Err(PmRustError::CommandRefusal { .. })
-    ));
+    let close = CloseItem {
+        id: "sample-unit".to_owned(),
+        reason: "reason".to_owned(),
+        author: "unit-agent".to_owned(),
+        timestamp: Some(TS.to_owned()),
+        provenance_role: None,
+        fields: CloseFields::default(),
+        force_stale_lock: false,
+    };
+    assert!(
+        close_item(&pm_root, &pm_root, close.clone()).is_ok(),
+        "a canceled item closes"
+    );
+    let closed = fs::read_to_string(pm_root.join("tasks/sample-unit.toon"))?;
+    assert!(closed.contains("status: closed\n"), "{closed}");
+    assert!(closed.contains("close_reason: reason\n"), "{closed}");
+    match close_item(&pm_root, &pm_root, close) {
+        Err(PmRustError::CommandRefusal { context, .. }) => {
+            assert_eq!(context["code"], "terminal_state_conflict");
+        }
+        other => panic!("a second closure is refused: {other:?}"),
+    }
 
     // A configured workflow close status replaces the default and gates
     // repeated closes through the same refusal path.

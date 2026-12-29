@@ -766,14 +766,18 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
     std::fs::create_dir_all(&root)?;
     std::fs::create_dir_all(&nested)?;
     std::fs::write(root.join("settings.json"), "{}")?;
-    // An unrelated settings file beside the tracker does not hide it.
+    // Without a settings file of its own, the project selects the tracker below it;
+    // with one (GH-1902: a settings.json that names no key is not another tool's,
+    // so it does not stand for the tracker below), the project is the tracker itself.
     for unrelated in [false, true] {
         if unrelated {
             std::fs::write(project.join("settings.json"), "{}")?;
         }
-        for path in [&project, &root] {
-            assert_eq!(super::Workspace::select(path)?.pm_root(), root);
-        }
+        assert_eq!(
+            super::Workspace::select(&project)?.pm_root(),
+            if unrelated { &project } else { &root }
+        );
+        assert_eq!(super::Workspace::select(&root)?.pm_root(), root);
     }
     let file = root.join("settings.json");
     for (path, code, exit) in [
@@ -787,15 +791,15 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
                 if context["code"] == code && exit_code == exit
         ));
     }
-    // A folder with its own settings file is no reason to use the tracker above it.
+    // A folder with its own settings file is the tracker itself and never selects the
+    // tracker above it; its settings fall back to the defaults when read (GH-1902).
     let plain = tempfile::tempdir()?;
     for folder in [nested.as_path(), plain.path()] {
         std::fs::write(folder.join("settings.json"), "{}")?;
-        assert!(matches!(
-            super::Workspace::select(folder),
-            Err(PmRustError::CommandRefusal { context, .. })
-                if context["code"] == "tracker_not_initialized"
-        ));
+        assert_eq!(
+            super::Workspace::select(folder)?.pm_root(),
+            std::path::absolute(folder)?
+        );
     }
     assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
     // A folder named `pm` needs `.agents` above it to be a tracker without a prefix.
