@@ -1,0 +1,12 @@
+id: pm-rust-oracle-1227-followups
+title: Port the remaining published CLI changes from 2026.12.23 through 2026.12.27 that the parity suites do not cover
+description: "Found during the 2026.12.27 oracle refresh (pm-rust-oracle-1227) and deferred because no differential suite exercises them. The published CLI of 2026.12.27 does, and the native does not: create accepts --close-reason, stores it for a terminal status and warns close_reason_not_stored for an active one (pm-9dwtp2); an unwritable locks folder ends at once in lock_storage_failed with the file error as cause instead of a generic filesystem error (GH-1900); recovery and remediation commands name the selected tracker so --pm-path trimming cannot re-resolve them (pm-fnj5ah, pm-5fb5jz); a calendar cursor of an earlier release is refused once with invalid_query_cursor (GH-1898). Port each against the pinned oracle with a test that fails without the change. Related open items: pm-rust-alias-status-projection and pm-rust-settings-fallback-parity."
+type: Task
+status: open
+priority: 2
+tags[3]: follow-up,oracle,parity
+created_at: "2026-12-29T03:01:58.279Z"
+updated_at: "2026-12-29T03:01:58.279Z"
+author: pi-glm
+acceptance_criteria: "Differential tests cover close_reason_not_stored on create, lock_storage_failed, tracker scope in recovery commands and invalid_query_cursor, and each passes against the pinned published CLI."
+body: ""
