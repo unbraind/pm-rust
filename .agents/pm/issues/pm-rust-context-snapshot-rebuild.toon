@@ -6,7 +6,28 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-12-29T07:46:37.263Z"
-updated_at: "2026-12-29T07:46:37.263Z"
+updated_at: "2026-12-29T21:49:29.385Z"
 author: claude-orchestrator
 acceptance_criteria: "Native context answers like the published CLI when the cache has another version, apart from writing it; the differential test covers version 2 and a damaged file"
+comments[7]{created_at,author,text}:
+  "2026-12-29T20:30:39.767Z",codex-agent,"Pinned pm 2026.12.27 validates both snapshot versions and payload shape, then rebuilds candidate signals from items and substantive history. I will compare the full supported context output across cache states and verify that native reads preserve the cache bytes."
+  "2026-12-29T20:38:08.951Z",codex-agent,"The focused before-fix differential failed on version 2: native exited 2 with unsupported_native_context and pinned pm exited 0 with context_signal_store_invalid. The first passing run compared stdout, stderr, status, and cache bytes across version 2, version 4, broken JSON, a bad fingerprint, empty, missing, and current snapshots."
+  "2026-12-29T20:44:30.479Z",codex-agent,"With only the production fix reverted, the differential failed and all three cache behavior unit tests failed (zero passing). Cached evidence is skipped when candidate IDs, the scan cursor, or recency coordinates prove it stale. If a valid cache could alter scores and its freshness cannot be certified, native still returns unsupported_native_context."
+  "2026-12-29T21:14:22.046Z",codex-agent,"Final behavioral revert reproduced native exit 2 against pm exit 0. The differential and all three cache units failed. The restored implementation passed the focused instrumented differential and unit tests, including stale scan and item-set rebuilds. The cache reader covered 128 of 128 lines, 14 of 14 functions, 237 of 237 regions, and 38 of 38 branches in the targeted run. The broader quick context suites passed 34 differential and 55 unit tests."
+  "2026-12-29T21:30:33.550Z",codex-agent,"PR review raised a derived-index case where a metadata edit changes scores before the signal cache refreshes. Verifying the actual pinned CLI manifest and delta cursor selection, warning ordering, and duplicate signal key behavior on a scratch tracker."
+  "2026-12-29T21:35:58.422Z",codex-agent,"Pinned pm reproduced a priority edit where the metadata delta advanced the effective cursor and the signal snapshot kept the manifest cursor. Published context rebuilt silently and the edited item moved to first. The pinned CLI also emits unreadable-item warnings before the intent limit warning and accepts the last value for duplicate signal keys in a fresh cache, so both existing parity choices stand."
+  "2026-12-29T21:49:26.059Z",codex-agent,"The derived-index differential and unit tests both failed on f3e4799. The pinned CLI returned exit 0 while native returned exit 2 after the real priority update. The follow-up passed three targeted differentials and four cache unit tests. It checks the v9 manifest and an applicable metadata delta only when stored signals could affect ranking. The first head's CI passed tracker policy, release quality, both coverage shards, and both Windows shards. Ubuntu, macOS, the crash harness, and the coverage union were pending around the 30-minute cap. First-head CI run https://github.com/unbraind/pm-rust/actions/runs/52616004007."
+files[5]{path,scope}:
+  src/orientation_context.rs,project
+  src/orientation_context/intent.rs,project
+  src/orientation_context/signal_cache.rs,project
+  tests/orientation_differential.rs,project
+  tests/support/orientation_context_unit.rs,project
+tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  timeout -k 15s 240s nice -n 19 cargo +1.90.0 test --locked -j 2 --test orientation_differential context_ranking_cache_matches_oracle -- --exact --test-threads=2,project,codex-agent,"2026-12-29T20:42:10.571Z",local_mutation,fix/context-with-an-older-ranking-cache
+  timeout -k 15s 240s nice -n 19 cargo +1.90.0 test --locked -j 2 --lib -- --test-threads=2 context_cache_and_extension_boundaries context_snapshot_cursor_boundary context_storage_failure_propagation,project,codex-agent,"2026-12-29T20:53:05.471Z",local_mutation,fix/context-with-an-older-ranking-cache
+  timeout -k 15s 300s nice -n 19 cargo +1.90.0 test --locked -j 2 --test orientation_differential context_derived_index_delta_matches_oracle -- --exact --test-threads=2,project,codex-agent,"2026-12-29T21:35:56.462Z",local_mutation,fix/context-with-an-older-ranking-cache
+  timeout -k 15s 300s nice -n 19 cargo +1.90.0 test --locked -j 2 --lib context_derived_cursor_boundary -- --test-threads=2,project,codex-agent,"2026-12-29T21:35:56.462Z",local_mutation,fix/context-with-an-older-ranking-cache
+docs[1]{path,scope,note}:
+  README.md,project,Native orientation support and fallback contract
 body: ""

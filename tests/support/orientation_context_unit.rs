@@ -189,15 +189,9 @@ fn ranked(
         lifecycle,
         &json!({}),
         time::OffsetDateTime::UNIX_EPOCH,
+        None,
     )?;
-    Ok(super::ranked(
-        &history.ranks,
-        rows,
-        now,
-        lifecycle,
-        author,
-        affinity,
-    ))
+    super::ranked(&history.ranks, rows, now, lifecycle, author, affinity, None)
 }
 
 /// Builds metadata with controlled signal and lifecycle inputs.
@@ -577,8 +571,8 @@ fn context_explicit_global_root() -> Result<(), Box<dyn std::error::Error>> {
         &manifest,
         json!({"name":"synthetic-scorer","version":"1.0.0","contributions":{"service_overrides":["context_relevance"]}}).to_string(),
     )?;
-    assert!(context_state_boundary(&workspace, &[], None).is_ok());
-    assert!(context_state_boundary(&workspace, &[], Some(global.path().to_path_buf())).is_err());
+    assert!(context_extension_boundary(&workspace, None).is_ok());
+    assert!(context_extension_boundary(&workspace, Some(global.path().to_path_buf())).is_err());
     for no_extension_health in [false, true] {
         let options = ContextOptions {
             no_extension_health,
@@ -1210,36 +1204,81 @@ fn context_settings_select_each_optional_section() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
-/// Invalid derived caches refuse while supported static extension diagnostics remain bounded.
+/// Invalid derived caches warn while supported static extension diagnostics remain bounded.
 #[test]
 fn context_cache_and_extension_boundaries() -> Result<(), Box<dyn std::error::Error>> {
     let (_root, workspace, _) = workspace()?;
     let runtime = workspace.pm_root().join("runtime");
     fs::create_dir_all(&runtime)?;
-    for (name, value) in [
-        ("context-signals-context.json", json!({"format_version":99})),
-        // The signal set of the earlier release is invalid to the current store, which
-        // rebuilds it; a snapshot of the current version with a missing id is invalid too.
+    let path = runtime.join("context-signals-context.json");
+    let snapshot = json!({"format_version":3,"signal_set_version":3,"source":"derived_index",
+    "source_cursor":"one","generated_at":NOW,"recency_evidence_fingerprint":"bad",
+    "items":[{"id":"sample-one","signals":{"recency":1},"signal_provenance":{
+        "recency":{"source":"substantive_history","coordinate":NOW,"history_op":"update","event_class":"substantive"}
+    }}]});
+    for (pointer, value) in [
+        ("/format_version", json!(99)),
+        ("/signal_set_version", json!(2)),
+        ("/source_cursor", json!(" ")),
+        ("/generated_at", json!("broken")),
+        ("/source", json!("unknown")),
+        ("/items", json!(null)),
         (
-            "context-signals-context.json",
-            json!({"format_version":3,"signal_set_version":2,"items":[]}),
+            "/items",
+            json!([snapshot["items"][0], snapshot["items"][0]]),
+        ),
+        ("/items/0/id", json!(" ")),
+        ("/items/0/signals", json!({"unknown":1})),
+        ("/items/0/signals/recency", json!("1")),
+        ("/items/0/signals/recency", json!(1.1)),
+        ("/items/0/signal_provenance", Value::Null),
+        ("/items/0/signal_provenance/recency/coordinate", Value::Null),
+        ("/items/0/signal_provenance/recency/coordinate", json!("x")),
+        (
+            "/items/0/signal_provenance/recency/coordinate",
+            json!("9999-12-31T23:59:59-01:00"),
         ),
         (
-            "context-signals-context.json",
-            json!({"format_version":3,"signal_set_version":3,"items":null}),
+            "/items/0/signal_provenance/recency/source",
+            json!("unknown"),
         ),
         (
-            "context-signals-context.json",
-            json!({"format_version":3,"signal_set_version":3,"items":[{"id":"missing"}]}),
+            "/items/0/signal_provenance/recency",
+            json!({
+                "source":"substantive_history","coordinate":NOW,"event_class":"maintenance"
+            }),
+        ),
+        (
+            "/items/0/signal_provenance/recency",
+            json!({"source":"substantive_history","coordinate":NOW,"history_op":1}),
+        ),
+        (
+            "/items/0/signal_provenance/recency",
+            json!({"source":"created_at","coordinate":NOW,"event_class":"substantive"}),
+        ),
+        (
+            "/items/0/signal_provenance/recency",
+            json!({"source":"created_at","coordinate":NOW,"history_op":"update"}),
         ),
     ] {
-        fs::write(runtime.join(name), serde_json::to_vec(&value)?)?;
-        assert!(context_state_boundary(&workspace, &[], None).is_err());
-        fs::remove_file(runtime.join(name))?;
+        let mut invalid = snapshot.clone();
+        *invalid.pointer_mut(pointer).ok_or("cache fixture member")? = value;
+        fs::write(&path, serde_json::to_vec(&invalid)?)?;
+        let context = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+        assert_eq!(context["warnings"], json!(["context_signal_store_invalid"]));
     }
-    fs::write(runtime.join("context-signals-context.json"), "not JSON")?;
-    assert!(context_state_boundary(&workspace, &[], None).is_err());
-    fs::remove_file(runtime.join("context-signals-context.json"))?;
+    fs::write(&path, "not JSON")?;
+    let context = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert_eq!(context["warnings"], json!(["context_signal_store_invalid"]));
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    let context = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert_eq!(context["warnings"], json!(["context_signal_store_invalid"]));
+    fs::remove_dir(&path)?;
+    fs::write(&path, "null")?;
+    let context = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert!(context.get("warnings").is_none());
+    fs::remove_file(&path)?;
     let extensions = workspace.pm_root().join("extensions");
     fs::create_dir_all(extensions.join("good"))?;
     fs::write(
@@ -1261,7 +1300,7 @@ fn context_cache_and_extension_boundaries() -> Result<(), Box<dyn std::error::Er
         )?;
         std::os::unix::fs::symlink(outside, extensions.join("linked"))?;
     }
-    assert!(context_state_boundary(&workspace, &[], None).is_ok());
+    assert!(context_extension_boundary(&workspace, None).is_ok());
     Ok(())
 }
 
@@ -1948,38 +1987,145 @@ fn untrusted_affinity_evidence() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Stale cache cursors refuse while complete current snapshots remain read-only inputs.
+/// A valid cache can only block native context when its signals could change scores.
 #[test]
 fn context_snapshot_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> {
     let (_root, workspace, _) = workspace()?;
     let runtime = workspace.pm_root().join("runtime");
     fs::create_dir_all(&runtime)?;
-    let snapshot = json!({"format_version":3,"signal_set_version":3,"source":"derived_index","source_cursor":"one","items":[]});
+    let mut row = item("sample-one", "open");
+    row["dependencies"] =
+        json!([{"id":"sample-c","kind":"related"},{"id":"sample-a","kind":"related"}]);
     fs::write(
-        runtime.join("context-signals-context.json"),
-        serde_json::to_vec(&snapshot)?,
+        workspace.pm_root().join("tasks/sample-one.toon"),
+        toon_format::encode_default(&row)?,
     )?;
-    assert!(context_state_boundary(&workspace, &[], None).is_ok());
-    let authoritative = fs::read(runtime.join("context-signals-context.json"))?;
-    for cursor in ["one", "two"] {
-        fs::write(
-            runtime.join("metadata-cache-manifest.json"),
-            serde_json::to_vec(&json!({"source_cursor":cursor}))?,
-        )?;
-        let result = workspace.context_with_global(&ContextOptions::default(), NOW, None);
-        if cursor == "one" {
-            assert!(result.is_ok());
+    let path = runtime.join("context-signals-context.json");
+    let scan_hash = crate::history::sha256_digest(
+        format!(r#"["sample-one","{NOW}","open",null,2,null,["sample-a","sample-c"],0,0,0,0]"#)
+            .as_bytes(),
+    );
+    let scan_cursor = format!("scan:{scan_hash}");
+    for (id, source, cursor, recency, refuses) in [
+        ("sample-one", "derived_index", "one", 1, false),
+        ("sample-one", "derived_index", "one", 0, true),
+        ("sample-stale", "derived_index", "one", 0, false),
+        ("sample-one", "scan_fallback", "scan:old", 0, false),
+        ("sample-one", "scan_fallback", &scan_cursor, 0, true),
+    ] {
+        let (origin, stored_coordinate, coordinate) = if id == "sample-stale" {
+            ("release_cohort", "2026-08-21", "2026-08-21T00:00:00.000Z")
         } else {
+            ("created_at", NOW, NOW)
+        };
+        let hash = crate::history::sha256_digest(
+            format!(r#"["{id}","{origin}","{coordinate}",null,null]"#).as_bytes(),
+        );
+        let snapshot = json!({"format_version":3,"signal_set_version":3,"source":source,
+        "source_cursor":cursor,"generated_at":NOW,"recency_evidence_fingerprint":format!("sha256:{hash}"),
+        "items":[{"id":id,"signals":{"recency":recency},"signal_provenance":{"recency":{
+            "source":origin,"coordinate":stored_coordinate
+        }}}]});
+        let bytes = serde_json::to_vec(&snapshot)?;
+        fs::write(&path, &bytes)?;
+        let result = workspace.context_with_global(&ContextOptions::default(), NOW, None);
+        if refuses {
             assert!(
                 matches!(result, Err(PmRustError::CommandRefusal { context, detail, .. })
-                if context["code"] == "unsupported_native_context" && detail.contains("invalid or stale derived ranking state"))
+                if context["code"] == "unsupported_native_context" && detail.contains("signals that differ"))
             );
+        } else {
+            assert!(result?.get("warnings").is_none());
         }
-        assert_eq!(
-            fs::read(runtime.join("context-signals-context.json"))?,
-            authoritative
-        );
+        assert_eq!(fs::read(&path)?, bytes);
     }
+    fs::remove_file(workspace.pm_root().join("tasks/sample-one.toon"))?;
+    let context = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert!(context.get("warnings").is_none());
+    Ok(())
+}
+
+/// A derived-index cursor can prove that a score-changing snapshot is stale.
+#[test]
+fn context_derived_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace, _) = workspace()?;
+    let runtime = workspace.pm_root().join("runtime");
+    fs::create_dir_all(&runtime)?;
+    fs::write(
+        workspace.pm_root().join("tasks/sample-one.toon"),
+        toon_format::encode_default(&item("sample-one", "open"))?,
+    )?;
+    let hash = crate::history::sha256_digest(
+        format!(r#"["sample-one","created_at","{NOW}",null,null]"#).as_bytes(),
+    );
+    let snapshot = json!({"format_version":3,"signal_set_version":3,"source":"derived_index",
+    "source_cursor":"one","generated_at":NOW,"recency_evidence_fingerprint":format!("sha256:{hash}"),
+    "items":[{"id":"sample-one","signals":{"recency":0},"signal_provenance":{"recency":{
+        "source":"created_at","coordinate":NOW
+    }}}]});
+    let cache = runtime.join("context-signals-context.json");
+    let cache_bytes = serde_json::to_vec(&snapshot)?;
+    fs::write(&cache, &cache_bytes)?;
+    let manifest = runtime.join("metadata-cache-manifest.json");
+    let delta = runtime.join("metadata-cache-delta.json");
+    let manifest_row = |version, cursor| {
+        json!({"version":version,"source_cursor":cursor,"context_fingerprint":"schema",
+            "entry_count":1,"directory_signatures":{}})
+    };
+    let delta_row = |version, schema, base| {
+        json!({"version":version,"source_cursor":"two","base_source_cursor":base,
+            "context_fingerprint":schema,"directory_signatures":{},"changes":{}})
+    };
+    for (manifest_row, delta_row, refuses) in [
+        (Value::Null, None, true),
+        (manifest_row(8, "one"), None, true),
+        (manifest_row(9, "one"), None, true),
+        (manifest_row(9, "two"), None, false),
+        (manifest_row(9, "one"), Some(Value::Null), true),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(8, "schema", "one")),
+            true,
+        ),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(9, "other", "one")),
+            true,
+        ),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(9, "schema", "old")),
+            true,
+        ),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(9, "schema", "one")),
+            false,
+        ),
+    ] {
+        fs::write(&manifest, serde_json::to_vec(&manifest_row)?)?;
+        if let Some(delta_row) = delta_row {
+            fs::write(&delta, serde_json::to_vec(&delta_row)?)?;
+        }
+        let context = workspace.context_with_global(&ContextOptions::default(), NOW, None);
+        if refuses {
+            assert!(
+                matches!(context, Err(PmRustError::CommandRefusal { context, .. })
+                if context["code"] == "unsupported_native_context")
+            );
+        } else {
+            assert!(context?.get("warnings").is_none());
+        }
+        if delta.is_file() {
+            fs::remove_file(&delta)?;
+        }
+        assert_eq!(fs::read(&cache)?, cache_bytes);
+    }
+    fs::create_dir(&delta)?;
+    assert!(matches!(
+        workspace.context_with_global(&ContextOptions::default(), NOW, None),
+        Err(PmRustError::CommandRefusal { context, .. }) if context["code"] == "unsupported_native_context"
+    ));
     Ok(())
 }
 
@@ -2217,11 +2363,8 @@ fn context_storage_failure_propagation() -> Result<(), Box<dyn std::error::Error
             .join("runtime/context-signals-context.json"),
         r#"{"format_version":3,"signal_set_version":1,"items":[]}"#,
     )?;
-    assert!(
-        workspace
-            .context_with_global(&ContextOptions::default(), NOW, None)
-            .is_err()
-    );
+    let rebuilt = workspace.context_with_global(&ContextOptions::default(), NOW, None)?;
+    assert_eq!(rebuilt["warnings"], json!(["context_signal_store_invalid"]));
     Ok(())
 }
 
@@ -2354,7 +2497,7 @@ fn extension_health_refusal_boundary() -> Result<(), Box<dyn std::error::Error>>
     );
     fs::write(path.join("manifest.json"), "{broken}")?;
     assert!(fixture_extension_health(&workspace, &empty, None).is_err());
-    assert!(context_state_boundary(&workspace, &[], None).is_err());
+    assert!(context_extension_boundary(&workspace, None).is_err());
     Ok(())
 }
 
@@ -2749,6 +2892,7 @@ fn in_progress_counts_keep_ownership_without_a_valid_activity_timestamp()
             &lifecycle,
             &json!({"mutation_guard":{"stale_in_progress_hours":24}}),
             now,
+            None,
         )?;
         assert_eq!((history.unowned, history.idle), counts);
     }
@@ -2763,6 +2907,7 @@ fn in_progress_counts_keep_ownership_without_a_valid_activity_timestamp()
         &finished,
         &json!({}),
         now,
+        None,
     )?;
     assert_eq!(history.unowned, 1);
     Ok(())
@@ -2825,6 +2970,7 @@ fn terminal_progress_is_ignored_and_never_read() -> Result<(), Box<dyn std::erro
         &json!({}),
         time::OffsetDateTime::parse(NOW, &time::format_description::well_known::Rfc3339)?
             + time::Duration::hours(73),
+        None,
     )?;
     assert!(snapshot.ranks.is_empty());
     assert_eq!((snapshot.unowned, snapshot.idle), (0, 0));
