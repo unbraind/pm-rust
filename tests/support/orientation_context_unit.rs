@@ -1635,6 +1635,20 @@ fn recurring_calendar_closed_slot() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// An occurrence at the start of the window belongs to it, however its time is written.
+#[test]
+fn agenda_keeps_an_offset_occurrence_at_the_window_start() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_root, _workspace, lifecycle) = workspace()?;
+    let mut open = item("sample-open", "open");
+    let start = "2026-08-22T05:00:00.000-05:00";
+    open["events"] = json!([{"start_at":start,"recurrence":{"freq":"daily"}}]);
+    let (_, rows) = agenda(&[open], &BTreeSet::new(), NOW, 1, &lifecycle);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["at"], start);
+    Ok(())
+}
+
 /// Omits items whose deadline or reminders the published reader rejects.
 #[test]
 fn schedule_validation() -> Result<(), Box<dyn std::error::Error>> {

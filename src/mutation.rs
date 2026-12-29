@@ -3120,7 +3120,7 @@ pub(crate) fn close_item(
     let settings = read_settings(pm_root)?;
     let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
     let value = crate::ownership::runtime_settings(pm_root)?;
-    let lifecycle = crate::list_registry::Lifecycle::load_from_settings(pm_root, &value)?;
+    let lifecycle = crate::list_registry::Lifecycle::load(pm_root)?;
     let duplicate = close_duplicate(pm_root, &request.id, request.fields.duplicate_of.as_deref())?;
     let duplicate_reason = duplicate.as_ref().map(|id| format!("Duplicate of {id}"));
     let reason = [

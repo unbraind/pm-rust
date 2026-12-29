@@ -1140,7 +1140,8 @@ fn agenda(
             }
         }
         for (at, kind, message, event) in events {
-            if date_compare(&at, now).is_lt() {
+            // The window compares instants; another spelling of its start belongs to it.
+            if date_compare(&at, now).is_lt() && calendar_instant(&at) != calendar_instant(now) {
                 continue;
             }
             let mut row = json!({"at":at,"date":utc_day(&at),"kind":kind,"reminder_text":message,"event_title":null,"event_end":null,"event_location":null,"event_all_day":null,"event_timezone":null,"event_recurring":null,"event_recurrence_rule":null,"item_id":item["id"],"item_title":item["title"],"item_type":item["type"],"item_status":item["status"],"item_priority":item["priority"],"item_assignee":item["assignee"],"item_deadline":item["deadline"],"item_tags":item["tags"]});

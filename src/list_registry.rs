@@ -117,12 +117,13 @@ impl Lifecycle {
             progress: String::new(),
             started: None,
             in_progress_work: BTreeSet::new(),
-            close: token(
-                workflow["close_status"]
-                    .as_str()
-                    .or_else(|| schema["workflow"]["close_status"].as_str())
-                    .unwrap_or("closed"),
-            ),
+            // A blank name configures nothing, so it falls through like a missing one.
+            close: [workflow, &schema["workflow"]]
+                .into_iter()
+                .filter_map(|source| source["close_status"].as_str())
+                .map(|name| token(crate::history::trim_evidence_line(name)))
+                .find(|name| !name.is_empty())
+                .unwrap_or_else(|| "closed".to_owned()),
             open,
         };
         let (progress, started, open_stands_in) = lifecycle.resolve_progress(&progress);

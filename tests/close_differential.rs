@@ -88,12 +88,15 @@ fn edited_by_hand(root: &Path, step: &[&str]) -> Result<bool, Box<dyn std::error
 fn configure_close_status(root: &Path, place: &str, status: &str) -> TestResult {
     let sidecar = root.join("schema/workflows.json");
     let path = if place == "sidecar" {
-        sidecar
+        sidecar.clone()
     } else {
-        fs::remove_file(sidecar)?;
+        fs::remove_file(&sidecar)?;
         root.join("settings.json")
     };
     let mut document: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    if place == "settings beside a partial sidecar" {
+        fs::write(&sidecar, r#"{"workflow":{"open_status":"open"}}"#)?;
+    }
     let workflow = if place == "sidecar" {
         &mut document["workflow"]
     } else {
@@ -450,10 +453,16 @@ fn canceled_item_closes_again_with_its_own_reason_and_completion() -> TestResult
 /// the settings, and an item in that status is closed already.
 #[test]
 fn configured_close_status_matches_oracle() -> TestResult {
-    for place in ["sidecar", "settings"] {
+    for (place, status) in [
+        ("sidecar", "done"),
+        ("sidecar", " "),
+        ("settings", "done"),
+        ("settings", " "),
+        ("settings beside a partial sidecar", "done"),
+    ] {
         let configured = [
             vec!["schema", "add-status", "done", "--role", "terminal"],
-            vec!["__close_status", place, "done"],
+            vec!["__close_status", place, status],
         ];
         compare_close(&configured, &["Shipped", "--json"])?;
         let mut repeated = configured.to_vec();
