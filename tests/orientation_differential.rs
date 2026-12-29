@@ -4568,7 +4568,8 @@ fn foreign_settings_stand_for_the_tracker_below(driver: &Path, root: &Path) -> T
                     [
                         "--pm-path",
                         root.join(folder)
-                            .join(".agents/pm")
+                            .join(".agents")
+                            .join("pm")
                             .to_str()
                             .ok_or("tracker path")?,
                         "init",

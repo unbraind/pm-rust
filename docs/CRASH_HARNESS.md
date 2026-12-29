@@ -80,8 +80,9 @@ just crash --native target/debug/pm-rust --artifacts .crash-failures \
 Root caches (`locks`, `transactions`, `checkpoints`, `search`) are
 excluded from the authoritative copy. The complete `runtime/` tree is captured,
 including native `runtime/transactions/` recovery intent. The exact state oracle
-excludes only the derived `runtime/context-usage.jsonl` access log,
-`runtime/metadata-cache-delta.json` metadata cache and private
+excludes only the derived `runtime/context-usage.jsonl` access log, the
+`runtime/metadata-cache-delta.json` and `runtime/metadata-cache-manifest.json`
+of the metadata cache and private
 atomic-write staging names (`.*.tmp`), in addition to the root caches above.
 Other runtime files, all config/schema files, all items, every complete history
 stream and canonical pending journals remain in the exact inventory. Pending

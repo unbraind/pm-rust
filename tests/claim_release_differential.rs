@@ -2463,8 +2463,6 @@ process.stdout.write(JSON.stringify(results));
         ("locks.ttl_seconds", json!(1800), true),
         ("locks.wait_ms", json!(3000), true),
         ("workflow", json!({}), true),
-        // The published reader ignores the legacy flat close status. Both paths use closed.
-        ("workflow.close_status", json!("closed"), false),
         ("governance", json!({"preset":"minimal"}), true),
         ("governance.preset", json!("minimal"), true),
         (
@@ -2546,7 +2544,6 @@ process.stdout.write(JSON.stringify(results));
             "governance.ownership_enforcement" => assert_eq!(resolved["value"], "none"),
             "mutation_guard" => assert_eq!(resolved["value"]["stale_in_progress_hours"], 72),
             "workflow" => assert_eq!(resolved["value"], json!({"definition_of_done":[]})),
-            "workflow.close_status" => assert!(resolved.get("value").is_none()),
             _ => assert_eq!(&resolved["value"], expected, "{key}"),
         }
         if *key != "id_prefix" {

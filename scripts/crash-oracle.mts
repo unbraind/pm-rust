@@ -3,10 +3,16 @@ import type { Snapshot } from './crash-storage.mts';
 
 /** Recovery obligation determined by observed publication, independent of injection ordinals. */
 export type TransactionPhase = 'before-commit' | 'after-commit' | 'during-cleanup';
+/**
+ * Files that the published CLI derives from the items or writes for its own statistics. Since 2026.12.27 it withdraws the
+ * manifest of its item cache when a write does not follow the cached state. Its readers compare the manifest with the item
+ * folders, so one that a native write leaves behind is not used.
+ */
+const derivedFiles = new Set(['runtime/context-usage.jsonl', 'runtime/metadata-cache-delta.json', 'runtime/metadata-cache-manifest.json']);
 /** All canonical tracker bytes plus pending recovery intent; only documented derived/transient data is excluded. */
 export function transactionState(files: Snapshot): Snapshot {
   return new Map([...files].filter(([name]) => {
-    if (name === 'runtime/context-usage.jsonl' || name === 'runtime/metadata-cache-delta.json') return false;
+    if (derivedFiles.has(name)) return false;
     // Private atomic-write staging names are not published item/history files.
     return !name.split('/').at(-1)!.startsWith('.') || !name.endsWith('.tmp');
   }));
