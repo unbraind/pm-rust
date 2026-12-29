@@ -35,7 +35,7 @@ function main(): void {
   if (spawnSync('git', ['rev-parse', '--is-inside-work-tree']).status !== 0) throw new Error('crash-oracle-proof needs a git repository; just crash and plain tracker operations still work without git.');
   const sourceCommit = command('git', ['rev-parse', 'HEAD']).trim();
   command('git', ['diff', '--quiet', 'HEAD', '--', 'scripts', 'src', 'tests', 'Cargo.toml', 'Cargo.lock']);
-  verifyEvidenceCommits(process.cwd(), [{ receipt: 'docs/CRASH_ORACLE_2026_10_25.json', field: 'sourceCommit', commit: sourceCommit }]);
+  verifyEvidenceCommits(process.cwd(), [{ receipt: 'docs/CRASH_ORACLE_2026_12_29.json', field: 'sourceCommit', commit: sourceCommit }]);
   const root = mkdtempSync(join(tmpdir(), 'pm-crash-oracle-proof-'));
   const file = 'scripts/crash-oracle.mts';
   const original = readFileSync(file);
@@ -49,7 +49,7 @@ function main(): void {
       { name: 'phase-pairing', before: 'published.phase === native.phase',
         after: 'published.syscall === native.syscall && published.boundary === native.boundary', pattern: 'phase parity', expected: [PHASE_CHECK] },
     ];
-    mkdirSync('docs/controls/crash-oracle', { recursive: true });
+    mkdirSync('docs/controls/crash-oracle-2026-12-29', { recursive: true });
     const proofs = [];
     for (const control of controls) {
       assert.equal(original.toString().split(control.before).length, 2);
@@ -59,7 +59,7 @@ function main(): void {
       const patch = command('git', ['diff', '--no-index', '--no-ext-diff', oldFile, newFile], 1)
         .replace(/^diff --git .*$/m, `diff --git a/${file} b/${file}`)
         .replace(/^--- .*$/m, `--- a/${file}`).replace(/^\+\+\+ .*$/m, `+++ b/${file}`).replace(/^ $/gm, '');
-      const patchFile = `docs/controls/crash-oracle/${control.name}.patch`;
+      const patchFile = `docs/controls/crash-oracle-2026-12-29/${control.name}.patch`;
       writeFileSync(patchFile, patch);
       let negative;
       try { writeFileSync(file, changed); negative = runChecks(control.pattern, control.expected); }
@@ -103,7 +103,7 @@ function main(): void {
       definition: 'Exact canonical tracker inventory and bytes, including every complete history and pending journal; phase chooses the clean PRE or POST plus the acknowledged restart and return operations.',
       phases: ['before-commit', 'after-commit', 'during-cleanup'],
       mutations, equivalence: checks.find(row => row.name === PHASE_CHECK), proofs, publicCopy };
-    writeFileSync('docs/CRASH_ORACLE_2026_10_25.json', JSON.stringify(receipt, null, 2) + '\n');
+    writeFileSync('docs/CRASH_ORACLE_2026_12_29.json', JSON.stringify(receipt, null, 2) + '\n');
     console.log(JSON.stringify({ kills: publicCopy.killed, casesPassed: publicCopy.cases.filter(row => row.ok).length,
       parity: publicCopy.recoveryParity.length, parityPassed: publicCopy.recoveryParity.filter(row => row.ok).length,
       retained: publicCopy.failuresRetained, sourceItems: publicCopy.sourceItems, sourceUnchanged: publicCopy.sourceUnchanged }));

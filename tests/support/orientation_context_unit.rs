@@ -1612,6 +1612,14 @@ fn recurring_calendar_boundaries() {
         .len(),
         1000
     );
+    // The published calendar keeps the years 0 to 99 as they are.
+    assert_eq!(
+        event_dates(
+            &json!({"start_at":"0050-08-22T10:00:00.000Z","recurrence":{"freq":"yearly"}}),
+            "0060-01-01T00:00:00.000Z"
+        ),
+        ["0060-08-22T10:00:00.000Z"]
+    );
     let ancient = "0050-08-22T10:00:00.000Z";
     let rule = json!({"start_at":ancient,"recurrence":{"freq":"yearly","count":1}});
     // A counted simple rule counts from the window's index (50 years before the
@@ -2744,6 +2752,19 @@ fn in_progress_counts_keep_ownership_without_a_valid_activity_timestamp()
         )?;
         assert_eq!((history.unowned, history.idle), counts);
     }
+    // A finished status can stand in for work in progress when a project has no other.
+    let settings =
+        json!({"schema":{"statuses":[{"id":"queued","roles":["default_open","terminal"]}]}});
+    let finished = Lifecycle::from_values(&settings, &Value::Null, &Value::Null);
+    let row = json!({"id":"sample-absent","status":"queued","updated_at":"2026-08-20T00:00:00Z"});
+    let history = super::context_history(
+        &workspace,
+        std::slice::from_ref(&row),
+        &finished,
+        &json!({}),
+        now,
+    )?;
+    assert_eq!(history.unowned, 1);
     Ok(())
 }
 

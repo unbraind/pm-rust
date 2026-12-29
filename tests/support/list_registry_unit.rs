@@ -276,3 +276,15 @@ fn configured_progress_names_resolve_through_the_registry() {
         }
     }
 }
+
+/// Without a status for work in progress, a started item takes the open status, even one
+/// that a project declares as finished.
+#[test]
+fn a_registry_without_progress_starts_with_the_open_status() {
+    for roles in [json!(["default_open"]), json!(["default_open", "terminal"])] {
+        let settings = json!({"schema":{"statuses":[{"id":"queued","roles":roles}]}});
+        let registry = Lifecycle::from_values(&settings, &Value::Null, &Value::Null);
+        assert_eq!(registry.start_status(), "queued");
+        assert!(registry.context_progress("queued"));
+    }
+}

@@ -984,14 +984,10 @@ fn event_dates(event: &Value, now: &str) -> Vec<String> {
                 let year = i64::from(start.year()) + month.div_euclid(12);
                 let month = time::Month::January
                     .nth_next(month.rem_euclid(12).try_into().unwrap_or_default());
-                // Date.UTC interprets years 0 through 99 as 1900 through 1999,
-                // which fail the oracle's round-trip check (monthly first pivots the month).
-                if !(0..=9999).contains(&year) || (freq == "yearly" && year < 100) {
-                    continue;
-                }
-                let year =
-                    i32::try_from(if year < 100 { year + 1900 } else { year }).unwrap_or_default();
-                let Ok(date) = time::Date::from_calendar_date(year, month, day) else {
+                let Some(date) = i32::try_from(year)
+                    .ok()
+                    .and_then(|year| time::Date::from_calendar_date(year, month, day).ok())
+                else {
                     continue;
                 };
                 date

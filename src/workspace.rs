@@ -914,39 +914,33 @@ fn unusable_root(root: &Path) -> PmRustError {
 /// that is not the path itself and holds a `settings.json` naming `id_prefix` or
 /// `item_format` (`discoverNearbyPmRoot`).
 fn nearby_tracker(missing: &Path) -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
-    let missing = lexical_path(missing).ok()?;
-    let mut nearby: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(cwd).ok()?.filter_map(Result::ok) {
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir())
-            || matches!(
-                entry.file_name().to_str(),
-                Some(".git" | "coverage" | "dist" | "node_modules")
-            )
-        {
-            continue;
-        }
-        let folder = entry.path();
-        if lexical_path(&folder).is_ok_and(|resolved| resolved == missing) {
-            continue;
-        }
-        let initialized = fs::metadata(folder.join("settings.json")).is_ok()
-            && fs::read(folder.join("settings.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                .is_some_and(|settings| {
-                    settings.as_object().is_some_and(|object| {
-                        object.contains_key("id_prefix") || object.contains_key("item_format")
+    let missing = lexical_path(missing).unwrap_or_default();
+    // Without a readable working directory there is nothing to offer.
+    std::env::current_dir()
+        .and_then(fs::read_dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !matches!(
+                    entry.file_name().to_str(),
+                    Some(".git" | "coverage" | "dist" | "node_modules")
+                )
+        })
+        .map(|entry| entry.path())
+        .filter(|folder| {
+            lexical_path(folder).is_ok_and(|resolved| resolved != missing)
+                && fs::read(folder.join("settings.json"))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .is_some_and(|settings| {
+                        settings.get("id_prefix").is_some() || settings.get("item_format").is_some()
                     })
-                });
-        if initialized {
-            nearby.push(folder);
-        }
-    }
-    nearby.sort_by(|left, right| {
-        crate::collation::compare(&left.to_string_lossy(), &right.to_string_lossy())
-    });
-    nearby.into_iter().next()
+        })
+        .min_by(|left, right| {
+            crate::collation::compare(&left.to_string_lossy(), &right.to_string_lossy())
+        })
 }
 
 /// Resolves every link as Node's `realpathSync` does. All other components keep

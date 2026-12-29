@@ -769,6 +769,15 @@ fn commented_foreign_settings_select_the_tracker_below() -> Result<(), Box<dyn s
         (r#"{ "editor" /* comment */: true }"#, true),
         ("{ \"editor\" // comment\n : true }", true),
         (r#"{ "id_prefix" /* comment */: "own-" }"#, false),
+        // Text with comments is read without a parser: escapes, damage and stray signs.
+        (r#"{ /**/ "a \"quoted\" name\\": 1 }"#, true),
+        ("{ /**/ \"broken\n: 1 }", false),
+        ("{ /**/ \"open", false),
+        ("{ /**/ : 1, \"list\": [1] }", true),
+        // Every element of a text or a list counts as a key, a number has none.
+        (r#""editor""#, true),
+        (r#"["editor"]"#, true),
+        ("5", false),
         (r#"{ /* "editor": true */ }"#, false),
     ] {
         std::fs::write(project.join("settings.json"), settings)?;
@@ -778,6 +787,8 @@ fn commented_foreign_settings_select_the_tracker_below() -> Result<(), Box<dyn s
             "{settings}"
         );
     }
+    std::fs::remove_file(project.join("settings.json"))?;
+    assert!(!super::foreign_settings(&project), "nothing to read");
     Ok(())
 }
 

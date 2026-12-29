@@ -4527,6 +4527,12 @@ fn root_layout_tracker_matches_oracle() -> TestResult {
 fn foreign_settings_stand_for_the_tracker_below(driver: &Path, root: &Path) -> TestResult {
     let selected = root.join(".agents/pm");
     let before = stored_files(&selected)?;
+    // A process names its folder with links resolved, and temporary folders of macOS lie behind one.
+    let shown = if cfg!(windows) {
+        root.to_path_buf()
+    } else {
+        fs::canonicalize(root)?
+    };
     // Another tool's settings: object keys, also in a document with comments, or a
     // string value; none of them names id_prefix or item_format.
     for (folder, settings) in [
@@ -4567,7 +4573,8 @@ fn foreign_settings_stand_for_the_tracker_below(driver: &Path, root: &Path) -> T
                     retry,
                     [
                         "--pm-path",
-                        root.join(folder)
+                        shown
+                            .join(folder)
                             .join(".agents")
                             .join("pm")
                             .to_str()

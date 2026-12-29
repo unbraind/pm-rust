@@ -940,12 +940,15 @@ fn nearby_tracker_advice_quotes_its_path_like_the_oracle() -> TestResult {
     let scratch = tempfile::tempdir()?;
     let driver = write_driver(scratch.path(), &published)?;
     let folder = tempfile::tempdir()?;
-    let created = oracle(
-        &driver,
-        folder.path(),
-        &["init", "near-", "--defaults", "--path", "team tracker"],
-    )?;
-    assert!(created.status.success());
+    // Two trackers beside the working folder: the first by name is offered.
+    for name in ["work tracker", "team tracker"] {
+        let created = oracle(
+            &driver,
+            folder.path(),
+            &["init", "near-", "--defaults", "--path", name],
+        )?;
+        assert!(created.status.success());
+    }
     let args = ["--pm-path", "missing", "list", "--json"];
     let expected: serde_json::Value =
         serde_json::from_slice(&oracle(&driver, folder.path(), &args)?.stderr)?;

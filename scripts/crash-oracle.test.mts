@@ -141,7 +141,7 @@ for (const stage of ['restart', 'return']) for (const mutation of ['delete-item'
 
 
 test('phase oracle receipt pins mutation tables and independently applicable reverts', () => {
-  const receipt = JSON.parse(readFileSync('docs/CRASH_ORACLE_2026_10_25.json', 'utf8'));
+  const receipt = JSON.parse(readFileSync('docs/CRASH_ORACLE_2026_12_29.json', 'utf8'));
   assert.equal(receipt.schema, 'pm-rust/crash-oracle-v2');
   const checks = receipt.proofs.flatMap((proof: { restored: { checks: { name: string; status: 'passed' | 'failed' | 'not_run' }[] } }) => proof.restored.checks);
   assert.deepEqual(checks.map((row: { name: string }) => row.name).sort(), [...EXPECTED_CHECKS].sort());
