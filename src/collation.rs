@@ -40,6 +40,16 @@ pub(crate) fn normalize_tags(tags: &mut Vec<String>) {
     tags.retain(|tag| seen.insert(tag.clone()));
 }
 
+/// Splits a `--tags` value as the published CLI does since GH-1882: at commas and
+/// semicolons, trimming every part and dropping the empty ones.
+pub fn split_tag_csv(csv: &str) -> Vec<String> {
+    csv.split([',', ';'])
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Orders equal-time annotation rows by text, then by author.
 pub(crate) fn normalize_comments(rows: &mut [serde_json::Value]) {
     rows.sort_by(|left, right| {

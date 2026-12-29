@@ -71,6 +71,48 @@ fn compare_close(setup: &[Vec<&str>], fields: &[&str]) -> TestResult {
     compare_close_bootstrap(setup, fields, false)
 }
 
+/// Applies a setup step that no command offers, and returns whether the step was one.
+fn edited_by_hand(root: &Path, step: &[&str]) -> Result<bool, Box<dyn std::error::Error>> {
+    match step[0] {
+        "__stale_session" => fs::write(
+            root.join("locks/session-state.lock"),
+            r#"{"id":"session-state","pid":1,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1800,"token":"fixture"}"#,
+        )?,
+        "__close_status" => configure_close_status(root, step[1], step[2])?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Names the close status in the workflows file, or only in the settings without that file.
+fn configure_close_status(root: &Path, place: &str, status: &str) -> TestResult {
+    let sidecar = root.join("schema/workflows.json");
+    let path = if place == "sidecar" {
+        sidecar.clone()
+    } else {
+        fs::remove_file(&sidecar)?;
+        root.join("settings.json")
+    };
+    let mut document: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    match place {
+        "settings beside a partial sidecar" => {
+            fs::write(&sidecar, r#"{"workflow":{"open_status":"open"}}"#)?;
+        }
+        "settings beside a blank sidecar" => {
+            fs::write(&sidecar, r#"{"workflow":{"close_status":" "}}"#)?;
+        }
+        _ => {}
+    }
+    let workflow = if place == "sidecar" {
+        &mut document["workflow"]
+    } else {
+        &mut document["schema"]["workflow"]
+    };
+    workflow["close_status"] = serde_json::json!(status);
+    fs::write(path, serde_json::to_vec_pretty(&document)?)?;
+    Ok(())
+}
+
 /// Exercises bootstrap scope at the same tracker path in both real CLIs.
 fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("Close differential") else {
@@ -96,11 +138,7 @@ fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -
     .iter()
     .chain(setup)
     {
-        if args[0] == "__stale_session" {
-            fs::write(
-                tracker.path().join(".agents/pm/locks/session-state.lock"),
-                r#"{"id":"session-state","pid":1,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1800,"token":"fixture"}"#,
-            )?;
+        if edited_by_hand(&tracker.path().join(".agents/pm"), args)? {
             continue;
         }
         let output = oracle(&driver, tracker.path(), args)?;
@@ -374,6 +412,98 @@ fn terminal_retry_preserves_evidence_in_both_wire_formats() -> TestResult {
         compare_close_bootstrap(&[vec!["close", "sample-close", "First"]], &fields, scoped)?;
     }
     Ok(())
+}
+
+/// GH-1904: a canceled item closes under the ordinary reason rules, and the closure
+/// stores its own reason and completion time in place of the ones the earlier closure
+/// left behind. A second closure is the repeat closure, refused as `terminal_state_conflict`
+/// in both wire formats.
+#[test]
+fn canceled_item_closes_again_with_its_own_reason_and_completion() -> TestResult {
+    let reopen = vec![
+        "update",
+        "sample-close",
+        "--status",
+        "canceled",
+        "--author",
+        "alpha",
+    ];
+    let first = vec!["close", "sample-close", "First"];
+    for fields in [
+        vec!["--json"],
+        vec!["Done", "--json"],
+        vec!["Done"],
+        vec![
+            "Done",
+            "--completed-at",
+            "2026-08-21T10:00:00.123Z",
+            "--json",
+        ],
+    ] {
+        compare_close(&[first.clone(), reopen.clone()], &fields)?;
+    }
+    for fields in [vec!["Again", "--json"], vec!["Again"]] {
+        compare_close(
+            &[
+                first.clone(),
+                reopen.clone(),
+                vec!["close", "sample-close", "Second"],
+            ],
+            &fields,
+        )?;
+    }
+    Ok(())
+}
+
+/// A closure stores the close status of the project, named in the workflows file or only in
+/// the settings, and an item in that status is closed already.
+#[test]
+fn configured_close_status_matches_oracle() -> TestResult {
+    for (place, status) in [
+        ("sidecar", "done"),
+        ("sidecar", " "),
+        ("settings", "done"),
+        ("settings", " "),
+        ("settings beside a partial sidecar", "done"),
+        ("settings beside a blank sidecar", "done"),
+    ] {
+        let configured = [
+            vec!["schema", "add-status", "done", "--role", "terminal"],
+            vec!["__close_status", place, status],
+        ];
+        compare_close(&configured, &["Shipped", "--json"])?;
+        let mut repeated = configured.to_vec();
+        repeated.push(vec!["close", "sample-close", "First"]);
+        compare_close(&repeated, &["Again", "--json"])?;
+    }
+    Ok(())
+}
+
+/// Without a required reason, the receipt names the reason that a closure drops.
+#[test]
+fn dropped_close_reason_counts_as_a_changed_field() -> TestResult {
+    compare_close(
+        &[
+            vec![
+                "config",
+                "set",
+                "governance-require-close-reason",
+                "--policy",
+                "disabled",
+            ],
+            vec![
+                "update",
+                "sample-close",
+                "--status",
+                "canceled",
+                "--close-reason",
+                "Not needed",
+                "--author",
+                "alpha",
+            ],
+        ],
+        &["--json"],
+    )
 }
 
 /// Stored evidence survives blank options; strict governance validates author-controlled reasons.
@@ -798,5 +928,41 @@ fn update_count_matches_oracle_for_replaced_tags() -> TestResult {
         args.extend_from_slice(changes);
         compare_update(&driver, root, &args, 0)?;
     }
+    Ok(())
+}
+
+/// The advice to use a tracker beside the working folder quotes a path with a space.
+#[test]
+fn nearby_tracker_advice_quotes_its_path_like_the_oracle() -> TestResult {
+    let Some(published) = published_cli::published_cli_or_skip("Nearby tracker advice") else {
+        return Ok(());
+    };
+    let scratch = tempfile::tempdir()?;
+    let driver = write_driver(scratch.path(), &published)?;
+    let folder = tempfile::tempdir()?;
+    // Two trackers beside the working folder: the first by name is offered.
+    for name in ["work tracker", "team tracker"] {
+        let created = oracle(
+            &driver,
+            folder.path(),
+            &["init", "near-", "--defaults", "--path", name],
+        )?;
+        assert!(created.status.success());
+    }
+    let args = ["--pm-path", "missing", "list", "--json"];
+    let expected: serde_json::Value =
+        serde_json::from_slice(&oracle(&driver, folder.path(), &args)?.stderr)?;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    mutation_differential::isolate_environment(&mut command);
+    let output = command
+        .current_dir(folder.path())
+        .env_remove("PM_PATH")
+        .args(args)
+        .output()?;
+    let actual: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(actual["examples"], expected["examples"]);
+    assert!(actual["examples"][0].as_str().is_some_and(|example| {
+        example.contains("team tracker\" <command>") || example.contains("team tracker' <command>")
+    }));
     Ok(())
 }

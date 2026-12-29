@@ -533,7 +533,6 @@ fn locks(ttl_seconds: u64) -> MutationSettings {
             ttl_seconds,
             wait_ms: 0,
         },
-        workflow: WorkflowSettings::default(),
         governance: OwnershipGovernance {
             preset: "strict".to_owned(),
             ..OwnershipGovernance::default()
@@ -3030,10 +3029,10 @@ fn every_mutation_validates_settings_author_and_existence() -> Result<(), Box<dy
     Ok(())
 }
 
-/// Blank legacy close settings fall back silently when closing a real item.
+/// A close status outside of the schema is no setting of the published CLI and changes nothing.
 #[test]
-fn blank_legacy_close_status_is_ignored() -> Result<(), Box<dyn std::error::Error>> {
-    for value in ["", " \t\u{feff}"] {
+fn close_status_outside_of_the_schema_is_ignored() -> Result<(), Box<dyn std::error::Error>> {
+    for value in ["", " \t\u{feff}", "shipped"] {
         let settings = serde_json::json!({"workflow":{"close_status":value}});
         let (_directory, pm_root) = root(&settings.to_string())?;
         create_item(&pm_root, request())?;
@@ -3050,11 +3049,53 @@ fn blank_legacy_close_status_is_ignored() -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+/// Without a required reason, a closure drops the evidence of an earlier cancellation, and
+/// its receipt counts what is not written again.
+#[test]
+fn close_without_a_reason_drops_the_evidence_of_a_cancellation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root(&mutation_settings(0))?;
+    create_item(&pm_root, request())?;
+    let mut canceled = decode_item(
+        &pm_root.join("tasks/sample-unit.toon"),
+        &fs::read_to_string(pm_root.join("tasks/sample-unit.toon"))?,
+    )?;
+    canceled.metadata.status = "canceled".to_owned();
+    canceled.metadata.extra.extend([
+        ("close_reason".to_owned(), "not needed".into()),
+        ("completed_at".to_owned(), TS.into()),
+    ]);
+    atomic_replace(
+        &pm_root.join("tasks/sample-unit.toon"),
+        &canonical_item_bytes(&canceled)?,
+    )?;
+    let path = pm_root.join("settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    settings["governance"]["require_close_reason"] = false.into();
+    fs::write(&path, settings.to_string())?;
+    let closed = close_item(
+        &pm_root,
+        &pm_root,
+        CloseItem {
+            reason: String::new(),
+            ..closure_request()
+        },
+    )?;
+    assert!(!closed.item.metadata.extra.contains_key("close_reason"));
+    assert!(
+        closed
+            .close_changed_fields
+            .contains(&"close_reason".to_owned())
+    );
+    Ok(())
+}
+
 /// Covers closing canceled items and configured custom close statuses.
 #[test]
 fn close_refuses_canceled_and_honors_configured_close_statuses()
 -> Result<(), Box<dyn std::error::Error>> {
-    // A canceled item refuses a second terminal transition.
+    // A canceled item closes under the ordinary rules since GH-1904; only a second
+    // closure of the closed item is refused as terminal_state_conflict.
     let (_directory, pm_root) = root(&mutation_settings(0))?;
     create_item(&pm_root, request())?;
     let mut canceled = decode_item(
@@ -3064,26 +3105,31 @@ fn close_refuses_canceled_and_honors_configured_close_statuses()
     canceled.metadata.status = "canceled".to_owned();
     let canceled_bytes = canonical_item_bytes(&canceled)?;
     atomic_replace(&pm_root.join("tasks/sample-unit.toon"), &canceled_bytes)?;
-    assert!(matches!(
-        close_item(
-            &pm_root,
-            &pm_root,
-            CloseItem {
-                id: "sample-unit".to_owned(),
-                reason: "reason".to_owned(),
-                author: "unit-agent".to_owned(),
-                timestamp: Some(TS.to_owned()),
-                provenance_role: None,
-                fields: CloseFields::default(),
-                force_stale_lock: false,
-            }
-        ),
-        Err(PmRustError::CommandRefusal { .. })
-    ));
+    let close = CloseItem {
+        id: "sample-unit".to_owned(),
+        reason: "reason".to_owned(),
+        author: "unit-agent".to_owned(),
+        timestamp: Some(TS.to_owned()),
+        provenance_role: None,
+        fields: CloseFields::default(),
+        force_stale_lock: false,
+    };
+    assert!(
+        close_item(&pm_root, &pm_root, close.clone()).is_ok(),
+        "a canceled item closes"
+    );
+    let closed = fs::read_to_string(pm_root.join("tasks/sample-unit.toon"))?;
+    assert!(closed.contains("status: closed\n"), "{closed}");
+    assert!(closed.contains("close_reason: reason\n"), "{closed}");
+    let Err(PmRustError::CommandRefusal { context, .. }) = close_item(&pm_root, &pm_root, close)
+    else {
+        return Err("a second closure must be refused".into());
+    };
+    assert_eq!(context["code"], "terminal_state_conflict");
 
     // A configured workflow close status replaces the default and gates
     // repeated closes through the same refusal path.
-    let settings = r#"{"id_prefix":"sample-","item_format":"toon","locks":{"ttl_seconds":1800,"wait_ms":0},"workflow":{"close_status":"shipped"}}"#;
+    let settings = r#"{"id_prefix":"sample-","item_format":"toon","locks":{"ttl_seconds":1800,"wait_ms":0},"schema":{"workflow":{"close_status":"shipped"}}}"#;
     let (_other, shipped_root) = root(settings)?;
     create_item(
         &shipped_root,

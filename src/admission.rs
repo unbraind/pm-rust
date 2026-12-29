@@ -568,10 +568,10 @@ impl Source {
         .iter()
         .any(|v| declares_contract(v));
         let mut statuses = crate::list_registry::default_schema("statuses");
-        // Start resolution retains inline settings when the sidecar is missing.
-        // Published bulk previews keep scaffold closure defaults in this case.
+        // Inline settings stay in force when the sidecar is missing. Since 2026.12.26
+        // the published bulk previews take the close status from them too.
         let mut workflows = crate::list_registry::default_schema("workflows");
-        for key in ["open_status", "in_progress_status"] {
+        for key in ["open_status", "in_progress_status", "close_status"] {
             if let Some(inline) = settings["schema"]["workflow"].get(key) {
                 workflows["workflow"][key] = inline.clone();
             }

@@ -308,8 +308,6 @@ struct MutationSettings {
     #[serde(default)]
     locks: LockSettings,
     #[serde(default)]
-    workflow: WorkflowSettings,
-    #[serde(default)]
     governance: OwnershipGovernance,
     #[serde(default)]
     mutation_guard: Option<claim_activity::MutationGuard>,
@@ -362,21 +360,6 @@ impl Default for LockSettings {
         Self {
             ttl_seconds: default_lock_ttl(),
             wait_ms: 0,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkflowSettings {
-    #[serde(default = "default_close_status")]
-    close_status: String,
-}
-
-impl Default for WorkflowSettings {
-    /// Builds workflow settings with the canonical default close status.
-    fn default() -> Self {
-        Self {
-            close_status: default_close_status(),
         }
     }
 }
@@ -516,11 +499,6 @@ const fn default_lock_ttl() -> u64 {
     1_800
 }
 
-/// Returns the canonical lifecycle status written by a close mutation.
-fn default_close_status() -> String {
-    "closed".to_owned()
-}
-
 /// Constructs a typed validation failure with a stable human-readable reason.
 fn invalid(reason: impl Into<String>) -> PmRustError {
     PmRustError::InvalidCreateRequest {
@@ -595,19 +573,6 @@ pub fn normalize_mutation_settings(settings: &mut Value) -> bool {
     if let Some(locks) = settings.get_mut("locks").and_then(Value::as_object_mut) {
         warned |= normalize_lock_number(locks, "ttl_seconds", default_lock_ttl());
         warned |= normalize_lock_number(locks, "wait_ms", 3000);
-    }
-    if let Some(workflow) = settings.get_mut("workflow").and_then(Value::as_object_mut) {
-        // The published settings reader ignores this legacy native field.
-        fallback_setting(
-            workflow,
-            "close_status",
-            |value| {
-                value
-                    .as_str()
-                    .is_some_and(|status| !crate::history::trim_evidence_line(status).is_empty())
-            },
-            serde_json::json!("closed"),
-        );
     }
     if let Some(governance) = settings
         .get_mut("governance")
@@ -3154,7 +3119,9 @@ pub(crate) fn close_item(
 ) -> Result<MutationResult, PmRustError> {
     let settings = read_settings(pm_root)?;
     let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
-    let value = crate::ownership::runtime_settings(pm_root)?;
+    let (value, lifecycle) = crate::ownership::runtime_settings(pm_root).and_then(|value| {
+        crate::list_registry::Lifecycle::load(pm_root).map(|lifecycle| (value, lifecycle))
+    })?;
     let duplicate = close_duplicate(pm_root, &request.id, request.fields.duplicate_of.as_deref())?;
     let duplicate_reason = duplicate.as_ref().map(|id| format!("Duplicate of {id}"));
     let reason = [
@@ -3204,11 +3171,10 @@ pub(crate) fn close_item(
     )?;
     #[cfg(test)]
     tests::after_item_read();
-    if (crate::list::terminal(&before.metadata.status)
-        || before.metadata.status == settings.workflow.close_status)
-        && !request.fields.force
-    {
-        let mut context = serde_json::json!({});
+    // GH-1904: a canceled item closes under the ordinary rules; only a second closure of an
+    // item already in the close status is a repeat closure (terminal_state_conflict).
+    if lifecycle.closes(&before.metadata.status) && !request.fields.force {
+        let mut context = serde_json::json!({"code":"terminal_state_conflict"});
         if let Some(recovery) =
             close_evidence_guidance(display_root, &before, Some(&request.fields), false)
         {
@@ -3331,7 +3297,7 @@ pub(crate) fn close_item(
         .into_iter()
         .filter(|item| {
             item.metadata.parent.as_deref() == Some(&request.id)
-                && !crate::list::terminal(&item.metadata.status)
+                && !lifecycle.terminal(&item.metadata.status)
         })
         .map(|item| item.metadata.id)
         .collect();
@@ -3359,18 +3325,25 @@ pub(crate) fn close_item(
             children.join(",")
         ));
     }
+    // GH-1904: a closure stores its own reason and completion time, so the ones that
+    // an earlier terminal status left behind are dropped first. An item already in the
+    // close status keeps its closure, so nothing is dropped there.
+    let mut dropped = Vec::new();
+    if lifecycle.terminal(&before.metadata.status) && !lifecycle.closes(&before.metadata.status) {
+        for key in ["close_reason", "completed_at"] {
+            if document.metadata.extra.remove(key).is_some() {
+                dropped.push(key);
+            }
+        }
+    }
+    let keeps_completion = document.metadata.extra.contains_key("completed_at");
     let mut changed = vec!["status", "closed_at"];
-    document
-        .metadata
-        .status
-        .clone_from(&settings.workflow.close_status);
+    document.metadata.status = lifecycle.close_status();
     document
         .metadata
         .extra
         .insert("closed_at".to_owned(), Value::String(timestamp.clone()));
-    if request.fields.completed_at.is_some()
-        || !document.metadata.extra.contains_key("completed_at")
-    {
+    if request.fields.completed_at.is_some() || !keeps_completion {
         document
             .metadata
             .extra
@@ -3433,6 +3406,12 @@ pub(crate) fn close_item(
             blockers.join(",")
         ));
     }
+    // The receipt also names evidence that was dropped and not written again.
+    for key in dropped {
+        if !changed.contains(&key) {
+            changed.push(key);
+        }
+    }
     document.metadata.updated_at.clone_from(&timestamp);
     let recovery = if mode == "warn" {
         close_evidence_guidance(display_root, &document, None, true)
@@ -3451,7 +3430,7 @@ pub(crate) fn close_item(
     }
     let completion_source = if request.fields.completed_at.is_some() {
         "asserted"
-    } else if before.metadata.extra.contains_key("completed_at") {
+    } else if keeps_completion {
         "existing"
     } else {
         "close_time"

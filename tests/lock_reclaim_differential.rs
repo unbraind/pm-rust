@@ -322,7 +322,7 @@ impl Fixture {
             let package = PathBuf::from(package).canonicalize()?;
             let metadata: Value = serde_json::from_slice(&fs::read(package.join("package.json"))?)?;
             assert_eq!(metadata["name"], "@unbrained/pm-cli");
-            assert_eq!(metadata["version"], "2026.12.20");
+            assert_eq!(metadata["version"], "2026.12.27");
             package.join("dist/cli.js")
         } else if let Some(cli) = published_cli::published_cli_or_skip("Item lock reclamation") {
             cli.package_root.join("dist/cli.js")

@@ -1,0 +1,1696 @@
+{
+  "schema": "pm-rust/crash-oracle-v2",
+  "sourceCommit": "70c81e07b1121f7047b9c331a491799f5bb511a8",
+  "publicTrackerCommit": "5a6ec4b183d314f18076dfdcbce57055c40ebcdd",
+  "parsingSource": "Node test:pass/test:fail events via scripts/crash-test-reporter.mts (JSON lines); skip/todo/absent = not_run",
+  "counts": {
+    "expected": 33,
+    "executed": 33,
+    "passed": 33,
+    "failed": 0,
+    "not_run": 0
+  },
+  "sourceFiles": {
+    "Cargo.lock": "0ca2323022a1eeedef86e9d264d7fc9923f1dd8889ef16470ff326b576eef8b7",
+    "Cargo.toml": "b4fd9a5d5f0ad680e86f6b646fe9045ddce0182e3df33f4d70d8be3fa6540839",
+    "scripts/crash-ci-contract.test.mts": "619e6728789fdd70032fba6ada4da248616426ce627371170a501e1890182bc0",
+    "scripts/crash-cli.mts": "ad93e4ef39b31fb7d6617aa0b520365b678601d9c1ffc9eeb7e39ab203dda47f",
+    "scripts/crash-clock.mts": "aa001dd0b3ce57c073875bbc94589ac83e655b78ea4a72eac992fc9b91df21fb",
+    "scripts/crash-coverage-union.test.mts": "3dd7a177390d0b037c5669fb2f276f25684794f8e6e18f8d61155df3f7ba6f55",
+    "scripts/crash-evidence-commits.mts": "8afa1d8406ebdf9e9fac8c62ffc0becbd00580b7673856cfc01c907c0f4e464a",
+    "scripts/crash-evidence-commits.test.mts": "2dd077fb0e35f8cb79b1ee31d085bdb94e30f322871536fc3fc0ee9b5d3e0aa1",
+    "scripts/crash-harness.mts": "3dfa63c4869d325827f90cc5a16434c0f4f603d7a2317a6305b8c538bc445b11",
+    "scripts/crash-harness.test.mts": "b35e02828fc0f747bbf99dd7644f407ca2a638160499f554b071ef7217cab066",
+    "scripts/crash-history-prefix.mts": "efb9f6a26010a4eb6115dc251fd5c8c974417d6f69c52d23256bccded636814c",
+    "scripts/crash-history-prefix.test.mts": "7ef3b0a3b24c5c7d19000552a6451fccb482126a7f6c89f4abf0ee98a0f66701",
+    "scripts/crash-history-redaction.mts": "bd20d00039ddb2a770d74f3eb270fa80d978edd996c45535ead42c5847878a7c",
+    "scripts/crash-install.test.mts": "b7a733dfe4c7aca714c5aad2c6a97f921329cb2295f5c8dac20e40ed43b4925d",
+    "scripts/crash-oracle-pin.test.mts": "f940f845bc0c40d5baf38f6613eb9e6ccb712f177b965bc45ffb35e82007e9e0",
+    "scripts/crash-oracle-proof.mts": "9fd88d32a9f11025121de0cb31283e3e6c4077c9f55043c5a105cc9d39a914fb",
+    "scripts/crash-oracle.mts": "5c2a0f3890cf435f5cf30ccbf1668318fee05294e5e9dda94c883f82865e341e",
+    "scripts/crash-oracle.test.mts": "582945826298effe0d67df6c1b94335c7e47ec5a70a8ed631b46b83eb7410f92",
+    "scripts/crash-output.mts": "4073271a4eb55a7230bb7769e419d1060e3b95c682096659f840386145b9fc46",
+    "scripts/crash-process.mts": "069c68f945ccd639eed0ee693869d5ca6207b1e05997a42f6ff3c09ec3a24202",
+    "scripts/crash-proof-results.mts": "0834772ad43cc95586679b059b711dd5b9ab917550ed80040f9d5a6dc42906a1",
+    "scripts/crash-proof-results.test.mts": "f267ecfdc924c8505f67fe6a0f0353630d2e1eb27d5e23cb930da1f6575ce629",
+    "scripts/crash-review-proof.mts": "5d95aefb16de889c031dcb8d92852f70150b513db5cb6ce9d40459ed233256b8",
+    "scripts/crash-review.test.mts": "c69726eae0a7f4d8044c29f7cf9755ae5421661fd959173513c16ba7cf67fb45",
+    "scripts/crash-storage.mts": "ed7baf9f8b44b70979cec241379e3a63ab5dd3ea18416efeaf56f1c5148d5c23",
+    "scripts/crash-test-depth.mts": "5f606772fe5b89c960e3141eff83883ee72416f71ecd4707d00ff9516fc753ce",
+    "scripts/crash-test-reporter.mts": "933665be9bed8339d05aeccb342e155e128300da8854272885859b8b9e32b26e",
+    "src/admission.rs": "c49daa1d75a60c70f0f126fdfde58379e59863836bab1c89995876466143319d",
+    "src/assurance.rs": "5a09f37367ed7f2d14289f1a6a961ffa1ef88c3ea97e402e5326235fa6dabaae",
+    "src/changes.rs": "18f1790697abedc76ba1c788beb559b7c3ed2163224c5a1356f9c6e3a724c041",
+    "src/cli.rs": "4ec68a952cc9cb9825bfd5c792c3d82a4ce5a8d611e243013b6898654e00ceae",
+    "src/collation.rs": "500fadd989af015d98102c698344e1910c2f3a50749f1201fcb95f276fbe118b",
+    "src/collections.rs": "fbaddcd881b2c83feb5b75d725bd03c82d042677674d6b3ebddd06ff3806ca81",
+    "src/command_line.rs": "cb01e06f18d04d7d22ab3d16b75f9f917bc89e95ef98c844b15cb613bf1aa952",
+    "src/discovery.rs": "b3a5587b2c6bc1ffc03a3fbb58db4e191233ee830062daa59297e776f0d7cf28",
+    "src/error.rs": "602bdf9b72193f41eccccbe8150f4b4de2f18875d9a1d23e6d25bf35a63c719e",
+    "src/history.rs": "8a9bb55bb19ca78364d30dd216c06d31588d4494ed546d77186fef5459783234",
+    "src/history_output.rs": "d6cec58504dd99bc2ab5f3ba763932f797f6c161a55d89c8040d8c64d5a7f6ab",
+    "src/identity_probes.rs": "cee177bc04c3126f9b73a3874ac27a457afd611b59900da2ca52aa637eb2c871",
+    "src/invocation.rs": "587a3302c496db9c8a4b59978a3a5ebc1a9d5c758e3cfde703d7ff74df9120f1",
+    "src/item.rs": "7d2e0e919e9e6d62443ca18efdea844b3d24cc88058d3f552853c1d3a1682d6d",
+    "src/json_output.rs": "8d0589862c2b63d0d611339d95c33be160f5c93a0869ac42aad89aaf6704ad68",
+    "src/lib.rs": "267ead6c251b9ca84271a8945a754a17669d83cd454278a751419b0d2529194c",
+    "src/lifecycle_admission.rs": "a3a258e2de119f9e74c8dd32769d243d3995ea5323c75bf3009390decc6245d3",
+    "src/list.rs": "2d1ae7bd20bd7fb017250a1027c07f1d4b685122bfee5b587b9547625c2d874c",
+    "src/list_intent.rs": "3e2244d0df61f6200b0ad1ef838c4ac8d2388a3ce543c2a18aaaae2712b47731",
+    "src/list_registry.rs": "b3bdd632cdb45e708e36add078ab56d07b9dafcece7b339af84eab812e5a28cd",
+    "src/lock_owner.rs": "3e00484810a87d9a2abc57356538f784a6169a2fbb9a1440b8489ff07b5dac3a",
+    "src/main.rs": "1386d89473c9281275290ee46e346f85f2d8d29e8f7eca023fe2eff4c6546852",
+    "src/mutation.rs": "5fe9484ee8eb6a5330d67881a07df974f94cf7dc94f554aa97f3379b857fa696",
+    "src/mutation/claim_activity.rs": "4860410cb66b3c72ff31e32941bae731a2de29836217e603531c3a7eee5eb05f",
+    "src/mutation/revision.rs": "1a26aa378238711fb8eaadc55be30e511a9ee2ec238df7c32b4e152825acd9df",
+    "src/native_adapter.rs": "0731478ef2849bddd0e84628e84e2d54b72f77d4035fa98ebb381e96e5026bf2",
+    "src/orientation.rs": "7fd9ec500cdaf4b8d8726ac546f0a0f749d80a569db7994075ab7663d683ff24",
+    "src/orientation_context.rs": "666ba94d23bae93b3c787d2ff5440781ac080f31af8eae07eb6d4f5f2f89fc29",
+    "src/orientation_context/calendar_zones.tsv": "1ef54c0dfb1fb5a6a1ac09e07b30c93e33ea295b929a9d2e977f2d4fd92581df",
+    "src/orientation_context/extension_health.rs": "dbb8d7741843f1b911cb26260d248bdc62891e9e4d4d44b675b6bb28ce692175",
+    "src/orientation_context/intent.rs": "684f73e6cd8bd5a5ed746ee19f88ae3088109ae53c661a7d2e28f0f1dcfbbe85",
+    "src/orientation_context/sections.rs": "41beb5535ef92486d2884dd2f83fb6434f33a88256788be1b7c6b2278b1e4780",
+    "src/orientation_deps.rs": "3678fc1bc409da270d0bd19fd34c11450fa1e48bdf68a171ae5f75179219fe44",
+    "src/orientation_deps/budget_recovery.rs": "d20a4ec88d4459e86e9aaf958c25133ef753ff8ec6cc28bdec224a08ce12e084",
+    "src/orientation_deps/packet.rs": "c433e0a1967b37485954df3927dcfbcfefe2fe5b36842f44b2c1717529312667",
+    "src/ownership.rs": "ea719ef6e199aa3de417e61f15b99fefcc5bdc4be60317fa45d5837442d00bdd",
+    "src/pagination.rs": "44edbac4151ba1efa4e39c8a80855b33671a097eda650415dd088de8244dbe17",
+    "src/query_cost.rs": "8b69ba0ab959d28bafaeb0c646d7b1b953fe1400fc22b40f8f38e418e0597958",
+    "src/read_output.rs": "c43e5a2891d515385bd473706116c07b2c5ded4c86a2e724707f648d8c41b26d",
+    "src/read_projection.rs": "7195c42515cbf08e1beb7899d546d46785561121db2251beed643c83e22af253",
+    "src/read_session.rs": "e8ee504198d212fbfed15b6b834bf604220f3e4116b2e27dd158db94207ecd4f",
+    "src/refusal.rs": "a7250b361501be95f9cb87fe2d19bd40705cc91167e505806aead9a632cca26e",
+    "src/search.rs": "653bbb1330f888991c421dfa25613fe6af172d266e8d9a0653c4264771c7b8f9",
+    "src/selection.rs": "c96874b1ca9bb4d421c639ff6dcc797910ee95ddee796802d92e558fa417ed2b",
+    "src/settings.rs": "3909cf779077303fd1cf39a95d584c197b547c316449fa7bdfb66fe5e0eb8ec6",
+    "src/settings_shape.json": "64e4c83e151b5bcf2dccc7104d20db6cf892667fc62cb6bd537f35d8e0fbe96c",
+    "src/strict_json.rs": "dbcc6d16a815cacb8de4f179c312daa3ffc24b3bee81ada25d0fbd71e3a9ba06",
+    "src/toon_input.rs": "43850c39cfeeb3a1909aefa71d34207d7b2b0e1bb576493f2fb29dd4c4c13c13",
+    "src/toon_output.rs": "08df18e9dc51bdbdaed35dd5c309fd529e0d933573d736bc9a09c1aae69d4e2c",
+    "src/workspace.rs": "77bc42bea85e467592cab8c062e7b979b5ebd3aa00423dea90ec19a297181e7e",
+    "tests/harness/package-lock.json": "5331c61015bc7d64f3d4cf6085f598bf8ef25356c07ce6d78408f69ad8e08040",
+    "tests/oracle/package-lock.json": "0649ce434cb0dc4b6e7953878106c2cfe0fa881d339b120424634a3364b76885"
+  },
+  "definition": "Exact canonical tracker inventory and bytes, including every complete history and pending journal; phase chooses the clean PRE or POST plus the acknowledged restart and return operations.",
+  "phases": [
+    "before-commit",
+    "after-commit",
+    "during-cleanup"
+  ],
+  "mutations": [
+    {
+      "mutation": "delete-item",
+      "realStateChecks": 6,
+      "realStateKilled": 6,
+      "liveRestartKilled": 1,
+      "liveReturnKilled": 1,
+      "failed": 0,
+      "not_run": 0
+    },
+    {
+      "mutation": "truncate-event",
+      "realStateChecks": 6,
+      "realStateKilled": 6,
+      "liveRestartKilled": 1,
+      "liveReturnKilled": 1,
+      "failed": 0,
+      "not_run": 0
+    },
+    {
+      "mutation": "drop-field",
+      "realStateChecks": 6,
+      "realStateKilled": 6,
+      "liveRestartKilled": 1,
+      "liveReturnKilled": 1,
+      "failed": 0,
+      "not_run": 0
+    },
+    {
+      "mutation": "reorder-history",
+      "realStateChecks": 6,
+      "realStateKilled": 6,
+      "liveRestartKilled": 1,
+      "liveReturnKilled": 1,
+      "failed": 0,
+      "not_run": 0
+    }
+  ],
+  "equivalence": {
+    "name": "phase parity pairs equivalent cuts with different ordinals and rejects ordinal aliases",
+    "status": "passed"
+  },
+  "proofs": [
+    {
+      "name": "exact-state",
+      "file": "scripts/crash-oracle.mts",
+      "sourceSha256": "5c2a0f3890cf435f5cf30ccbf1668318fee05294e5e9dda94c883f82865e341e",
+      "patch": "docs/controls/crash-oracle-2026-12-29/exact-state.patch",
+      "patchSha256": "04b24ee188740fe3186675af1ce1553a04142e2fab1a0a39b8329dfebfe56bae",
+      "command": [
+        "node",
+        "--test",
+        "--test-concurrency=1",
+        "--test-reporter=./scripts/crash-test-reporter.mts",
+        "--test-name-pattern=exact state oracle kills all|live exact oracle kills",
+        "scripts/crash-oracle.test.mts"
+      ],
+      "negativeExit": 1,
+      "restoredExit": 0,
+      "negative": {
+        "command": [
+          "node",
+          "--test",
+          "--test-concurrency=1",
+          "--test-reporter=./scripts/crash-test-reporter.mts",
+          "--test-name-pattern=exact state oracle kills all|live exact oracle kills",
+          "scripts/crash-oracle.test.mts"
+        ],
+        "exit": 1,
+        "observed": [
+          {
+            "name": "real exact oracle kills update post delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update post truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update post drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update restart truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update restart drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update return truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update return drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "exact update inventory and acknowledged operations remain distinct",
+            "status": "failed"
+          },
+          {
+            "name": "exact state oracle kills all recovered and returned update data-loss mutations",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment restart truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment restart drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment return truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment return drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "exact comment inventory and acknowledged operations remain distinct",
+            "status": "failed"
+          },
+          {
+            "name": "exact state oracle kills all recovered and returned comment data-loss mutations",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart delete-item despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart truncate-event despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart drop-field despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart reorder-history despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return delete-item despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills return truncate-event despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills return drop-field despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills return reorder-history despite exit zero",
+            "status": "passed"
+          }
+        ],
+        "checks": [
+          {
+            "name": "real exact oracle kills update post delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update post truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update post drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update restart truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update restart drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update return truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update return drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills update return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment restart truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment restart drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return delete-item",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment return truncate-event",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment return drop-field",
+            "status": "failed"
+          },
+          {
+            "name": "real exact oracle kills comment return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart delete-item despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart truncate-event despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart drop-field despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills restart reorder-history despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return delete-item despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills return truncate-event despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills return drop-field despite exit zero",
+            "status": "failed"
+          },
+          {
+            "name": "live exact oracle kills return reorder-history despite exit zero",
+            "status": "passed"
+          }
+        ]
+      },
+      "restored": {
+        "command": [
+          "node",
+          "--test",
+          "--test-concurrency=1",
+          "--test-reporter=./scripts/crash-test-reporter.mts",
+          "--test-name-pattern=exact state oracle kills all|live exact oracle kills",
+          "scripts/crash-oracle.test.mts"
+        ],
+        "exit": 0,
+        "observed": [
+          {
+            "name": "real exact oracle kills update post delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update post truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update post drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "exact update inventory and acknowledged operations remain distinct",
+            "status": "passed"
+          },
+          {
+            "name": "exact state oracle kills all recovered and returned update data-loss mutations",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "exact comment inventory and acknowledged operations remain distinct",
+            "status": "passed"
+          },
+          {
+            "name": "exact state oracle kills all recovered and returned comment data-loss mutations",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart delete-item despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart truncate-event despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart drop-field despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart reorder-history despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return delete-item despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return truncate-event despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return drop-field despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return reorder-history despite exit zero",
+            "status": "passed"
+          }
+        ],
+        "checks": [
+          {
+            "name": "real exact oracle kills update post delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update post truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update post drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills update return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment post reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment restart reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return delete-item",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return truncate-event",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return drop-field",
+            "status": "passed"
+          },
+          {
+            "name": "real exact oracle kills comment return reorder-history",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart delete-item despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart truncate-event despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart drop-field despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills restart reorder-history despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return delete-item despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return truncate-event despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return drop-field despite exit zero",
+            "status": "passed"
+          },
+          {
+            "name": "live exact oracle kills return reorder-history despite exit zero",
+            "status": "passed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "phase-pairing",
+      "file": "scripts/crash-oracle.mts",
+      "sourceSha256": "5c2a0f3890cf435f5cf30ccbf1668318fee05294e5e9dda94c883f82865e341e",
+      "patch": "docs/controls/crash-oracle-2026-12-29/phase-pairing.patch",
+      "patchSha256": "3c9bd984e2d3b2162ce380d922b7f3a90d29a8ab565aa0d8f5ab431203b8259c",
+      "command": [
+        "node",
+        "--test",
+        "--test-concurrency=1",
+        "--test-reporter=./scripts/crash-test-reporter.mts",
+        "--test-name-pattern=phase parity",
+        "scripts/crash-oracle.test.mts"
+      ],
+      "negativeExit": 1,
+      "restoredExit": 0,
+      "negative": {
+        "command": [
+          "node",
+          "--test",
+          "--test-concurrency=1",
+          "--test-reporter=./scripts/crash-test-reporter.mts",
+          "--test-name-pattern=phase parity",
+          "scripts/crash-oracle.test.mts"
+        ],
+        "exit": 1,
+        "observed": [
+          {
+            "name": "phase parity pairs equivalent cuts with different ordinals and rejects ordinal aliases",
+            "status": "failed"
+          }
+        ],
+        "checks": [
+          {
+            "name": "phase parity pairs equivalent cuts with different ordinals and rejects ordinal aliases",
+            "status": "failed"
+          }
+        ]
+      },
+      "restored": {
+        "command": [
+          "node",
+          "--test",
+          "--test-concurrency=1",
+          "--test-reporter=./scripts/crash-test-reporter.mts",
+          "--test-name-pattern=phase parity",
+          "scripts/crash-oracle.test.mts"
+        ],
+        "exit": 0,
+        "observed": [
+          {
+            "name": "phase parity pairs equivalent cuts with different ordinals and rejects ordinal aliases",
+            "status": "passed"
+          }
+        ],
+        "checks": [
+          {
+            "name": "phase parity pairs equivalent cuts with different ordinals and rejects ordinal aliases",
+            "status": "passed"
+          }
+        ]
+      }
+    }
+  ],
+  "publicCopy": {
+    "schema": "pm-rust/crash-v1",
+    "ok": false,
+    "oracleVersion": "2026.12.27",
+    "nativeSha256": "433e3e49ff8a0fcd36d4aeee193e33da8cd475186d0944fb5cc100f55b4bc424",
+    "sourceFiles": 375,
+    "sourceItems": 184,
+    "sourceSha256": "41174085625f88614d24e9773507a08530a4652d137030b84853e4c3e93efc52",
+    "sourceUnchanged": true,
+    "acknowledgedComparisons": 2,
+    "killed": 24,
+    "boundaries": [
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "rename",
+        "count": 1
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "count": 8
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "openat",
+        "count": 1
+      },
+      {
+        "scenario": "update",
+        "implementation": "published",
+        "syscall": "rename",
+        "count": 1
+      },
+      {
+        "scenario": "update",
+        "implementation": "published",
+        "syscall": "fsync",
+        "count": 0
+      },
+      {
+        "scenario": "update",
+        "implementation": "published",
+        "syscall": "openat",
+        "count": 1
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "rename",
+        "count": 1
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "count": 8
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "openat",
+        "count": 1
+      },
+      {
+        "scenario": "comment",
+        "implementation": "published",
+        "syscall": "rename",
+        "count": 1
+      },
+      {
+        "scenario": "comment",
+        "implementation": "published",
+        "syscall": "fsync",
+        "count": 0
+      },
+      {
+        "scenario": "comment",
+        "implementation": "published",
+        "syscall": "openat",
+        "count": 1
+      }
+    ],
+    "cases": [
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "rename",
+        "boundary": 1,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 1,
+        "phase": "before-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "before",
+        "durableSha256": "bbfa1f48b522b71d7232fc1cbf4ea8d65e0a4a7acc05bfc8265e9c41832a3859",
+        "receiptSha256": "7f2473562f0b6d01eaec9ab5c7758852652c7b79a5a70244a48b0faa39a7c95c",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 2,
+        "phase": "before-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "before",
+        "durableSha256": "bbfa1f48b522b71d7232fc1cbf4ea8d65e0a4a7acc05bfc8265e9c41832a3859",
+        "receiptSha256": "7f2473562f0b6d01eaec9ab5c7758852652c7b79a5a70244a48b0faa39a7c95c",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 3,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 4,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 5,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 6,
+        "phase": "during-cleanup",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 7,
+        "phase": "during-cleanup",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 8,
+        "phase": "during-cleanup",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "native",
+        "syscall": "openat",
+        "boundary": 1,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "55d919ebc98001f13fa61559649010d78c62282f3a4f6d61b9a7b8ee440e2418",
+        "receiptSha256": "a69f4bd2337350b54abdf8400b81460bd59c84a7e207f48ce16830917606062f",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "published",
+        "syscall": "rename",
+        "boundary": 1,
+        "phase": "before-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "before",
+        "durableSha256": "bbfa1f48b522b71d7232fc1cbf4ea8d65e0a4a7acc05bfc8265e9c41832a3859",
+        "receiptSha256": "7521dc71018c463af29f099a7d81dd588a4cb3dbb513cf67e22ff4949ade4d28",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "implementation": "published",
+        "syscall": "openat",
+        "boundary": 1,
+        "phase": "after-commit",
+        "restartExact": false,
+        "returnExact": false,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "diverged",
+        "durableSha256": "2b2fcad3b3dfdbf4c91eb54a50eeff5c0a98c200c9a0d56bdbc0522324ab7cdd",
+        "receiptSha256": "7521dc71018c463af29f099a7d81dd588a4cb3dbb513cf67e22ff4949ade4d28",
+        "receiptMatches": false,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": false,
+        "failure": {
+          "code": "durable_divergence",
+          "remedy": "Replay the retained synthetic case and inspect its lock, journal, bytes and receipt; preserve all original history. Runtime repairs need separate implementation work."
+        }
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "rename",
+        "boundary": 1,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 1,
+        "phase": "before-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "before",
+        "durableSha256": "6612f75d37328944dec0e55af965c79e9c503dd0c999dd7f46e5f60951771e02",
+        "receiptSha256": "453857b3b6d80eca9ab7cceda848c5f592c3da596e7d93bb16b478386148781c",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 2,
+        "phase": "before-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "before",
+        "durableSha256": "6612f75d37328944dec0e55af965c79e9c503dd0c999dd7f46e5f60951771e02",
+        "receiptSha256": "453857b3b6d80eca9ab7cceda848c5f592c3da596e7d93bb16b478386148781c",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 3,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 4,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 5,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 6,
+        "phase": "during-cleanup",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 7,
+        "phase": "during-cleanup",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "fsync",
+        "boundary": 8,
+        "phase": "during-cleanup",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "native",
+        "syscall": "openat",
+        "boundary": 1,
+        "phase": "after-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "committed",
+        "durableSha256": "c78269b633bd06e0a2526106a0ff9bc7bf038aa7b22226b223452d0598bfd251",
+        "receiptSha256": "10a5b9ea5359aeb73f74225860d23aeb73a4b3347603bedabfad7cc1176b6299",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 1,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "published",
+        "syscall": "rename",
+        "boundary": 1,
+        "phase": "before-commit",
+        "restartExact": true,
+        "returnExact": true,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "before",
+        "durableSha256": "6612f75d37328944dec0e55af965c79e9c503dd0c999dd7f46e5f60951771e02",
+        "receiptSha256": "7d05462db0414128a712202ce356260d614b8684ef9df6026a5ec8da275347c5",
+        "receiptMatches": true,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "implementation": "published",
+        "syscall": "openat",
+        "boundary": 1,
+        "phase": "after-commit",
+        "restartExact": false,
+        "returnExact": false,
+        "killed": true,
+        "acknowledged": true,
+        "historyPreserved": true,
+        "restartStatus": 0,
+        "state": "diverged",
+        "durableSha256": "cef5854a65ccc484905fe47fad5002b06d0a322178f0fc7f998fd724ee62dc90",
+        "receiptSha256": "7d05462db0414128a712202ce356260d614b8684ef9df6026a5ec8da275347c5",
+        "receiptMatches": false,
+        "returnStatus": 0,
+        "journalsAtKill": 0,
+        "journalsAfterRestart": 0,
+        "journalsAfterReturn": 0,
+        "journalSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ok": false,
+        "failure": {
+          "code": "durable_divergence",
+          "remedy": "Replay the retained synthetic case and inspect its lock, journal, bytes and receipt; preserve all original history. Runtime repairs need separate implementation work."
+        }
+      }
+    ],
+    "failuresRetained": 2,
+    "parity": [
+      {
+        "scenario": "update",
+        "bytes": true,
+        "acknowledgement": true
+      },
+      {
+        "scenario": "comment",
+        "bytes": true,
+        "acknowledgement": true
+      }
+    ],
+    "recoveryParity": [
+      {
+        "scenario": "update",
+        "syscall": "rename",
+        "boundary": 1,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "update",
+        "syscall": "fsync",
+        "boundary": 1,
+        "phase": "before-commit",
+        "publishedSyscall": "rename",
+        "publishedBoundary": 1,
+        "bytes": true,
+        "receipt": true,
+        "state": true,
+        "journals": true,
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "syscall": "fsync",
+        "boundary": 2,
+        "phase": "before-commit",
+        "publishedSyscall": "rename",
+        "publishedBoundary": 1,
+        "bytes": true,
+        "receipt": true,
+        "state": true,
+        "journals": true,
+        "ok": true
+      },
+      {
+        "scenario": "update",
+        "syscall": "fsync",
+        "boundary": 3,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "update",
+        "syscall": "fsync",
+        "boundary": 4,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "update",
+        "syscall": "fsync",
+        "boundary": 5,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "update",
+        "syscall": "openat",
+        "boundary": 1,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "comment",
+        "syscall": "rename",
+        "boundary": 1,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "comment",
+        "syscall": "fsync",
+        "boundary": 1,
+        "phase": "before-commit",
+        "publishedSyscall": "rename",
+        "publishedBoundary": 1,
+        "bytes": true,
+        "receipt": true,
+        "state": true,
+        "journals": true,
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "syscall": "fsync",
+        "boundary": 2,
+        "phase": "before-commit",
+        "publishedSyscall": "rename",
+        "publishedBoundary": 1,
+        "bytes": true,
+        "receipt": true,
+        "state": true,
+        "journals": true,
+        "ok": true
+      },
+      {
+        "scenario": "comment",
+        "syscall": "fsync",
+        "boundary": 3,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "comment",
+        "syscall": "fsync",
+        "boundary": 4,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "comment",
+        "syscall": "fsync",
+        "boundary": 5,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      },
+      {
+        "scenario": "comment",
+        "syscall": "openat",
+        "boundary": 1,
+        "phase": "after-commit",
+        "publishedSyscall": "openat",
+        "publishedBoundary": 1,
+        "bytes": false,
+        "receipt": true,
+        "state": false,
+        "journals": true,
+        "ok": false
+      }
+    ],
+    "phaseCoverage": [
+      {
+        "scenario": "update",
+        "phase": "before-commit",
+        "native": 2,
+        "published": 1,
+        "paired": true
+      },
+      {
+        "scenario": "update",
+        "phase": "after-commit",
+        "native": 5,
+        "published": 1,
+        "paired": true
+      },
+      {
+        "scenario": "update",
+        "phase": "during-cleanup",
+        "native": 3,
+        "published": 0,
+        "paired": false
+      },
+      {
+        "scenario": "comment",
+        "phase": "before-commit",
+        "native": 2,
+        "published": 1,
+        "paired": true
+      },
+      {
+        "scenario": "comment",
+        "phase": "after-commit",
+        "native": 5,
+        "published": 1,
+        "paired": true
+      },
+      {
+        "scenario": "comment",
+        "phase": "during-cleanup",
+        "native": 3,
+        "published": 0,
+        "paired": false
+      }
+    ],
+    "clock": {
+      "metadata": "2026-10-21T12:00:00.000Z",
+      "dateNow": "fixed",
+      "performanceNow": "real",
+      "limitation": "Published Date.now lock TTL/wait ages are frozen; only the real external timeout bounds those waits. This corpus does not certify elapsed-time or stale-gate parity."
+    },
+    "reduction": {
+      "status": "completed"
+    }
+  }
+}

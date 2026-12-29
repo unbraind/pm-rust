@@ -756,6 +756,55 @@ fn round7_parent_index_encoding_modes() -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+/// Settings of another tool stand for the tracker below them, also with a comment
+/// between a key and its colon, as editors allow it.
+#[test]
+fn commented_foreign_settings_select_the_tracker_below() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let project = std::fs::canonicalize(directory.path())?;
+    let root = project.join(".agents/pm");
+    std::fs::create_dir_all(&root)?;
+    std::fs::write(root.join("settings.json"), "{}")?;
+    for (settings, foreign) in [
+        (r#"{ "editor" /* comment */: true }"#, true),
+        ("{ \"editor\" // comment\n : true }", true),
+        (r#"{ "id_prefix" /* comment */: "own-" }"#, false),
+        // Text with comments is read without a parser: escapes, damage and stray signs.
+        (r#"{ /**/ "a \"quoted\" name\\": 1 }"#, true),
+        ("{ /**/ \"broken\n: 1 }", false),
+        ("{ /**/ \"open", false),
+        ("{ /**/ : 1, \"list\": [1] }", true),
+        (r#"{ /**/ é, "outer": {"id_prefix": "x"} }"#, true),
+        // Every element of a text or a list counts as a key, a number has none.
+        (r#""editor""#, true),
+        (r#"["editor"]"#, true),
+        ("5", false),
+        (r#"{ /* "editor": true */ }"#, false),
+    ] {
+        std::fs::write(project.join("settings.json"), settings)?;
+        assert_eq!(
+            super::Workspace::select(&project)?.pm_root(),
+            if foreign { &root } else { &project },
+            "{settings}"
+        );
+    }
+    std::fs::remove_file(project.join("settings.json"))?;
+    assert!(!super::foreign_settings(&project), "nothing to read");
+    // Without a tracker below, foreign settings make no tracker, unless the folder keeps
+    // the data of one.
+    let other = project.join("other");
+    std::fs::create_dir_all(other.join("history"))?;
+    std::fs::write(other.join("settings.json"), r#"{"editor":true}"#)?;
+    assert!(super::Workspace::select(&other).is_err());
+    std::fs::write(other.join("history/own-1.jsonl"), "")?;
+    assert_eq!(super::Workspace::select(&other)?.pm_root(), other);
+    // A folder named like a tracker holds none without settings.
+    let bare = project.join("bare/.agents/pm");
+    std::fs::create_dir_all(&bare)?;
+    assert!(super::Workspace::select(&bare).is_err());
+    Ok(())
+}
+
 /// An explicit path selects itself or the tracker directly below it, never one above.
 #[test]
 fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error::Error>> {
@@ -766,14 +815,18 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
     std::fs::create_dir_all(&root)?;
     std::fs::create_dir_all(&nested)?;
     std::fs::write(root.join("settings.json"), "{}")?;
-    // An unrelated settings file beside the tracker does not hide it.
+    // Without a settings file of its own, the project selects the tracker below it;
+    // with one (GH-1902: a settings.json that names no key is not another tool's,
+    // so it does not stand for the tracker below), the project is the tracker itself.
     for unrelated in [false, true] {
         if unrelated {
             std::fs::write(project.join("settings.json"), "{}")?;
         }
-        for path in [&project, &root] {
-            assert_eq!(super::Workspace::select(path)?.pm_root(), root);
-        }
+        assert_eq!(
+            super::Workspace::select(&project)?.pm_root(),
+            if unrelated { &project } else { &root }
+        );
+        assert_eq!(super::Workspace::select(&root)?.pm_root(), root);
     }
     let file = root.join("settings.json");
     for (path, code, exit) in [
@@ -787,15 +840,16 @@ fn explicit_selection_stays_at_the_named_path() -> Result<(), Box<dyn std::error
                 if context["code"] == code && exit_code == exit
         ));
     }
-    // A folder with its own settings file is no reason to use the tracker above it.
+    // A folder with its own settings file is the tracker itself and never selects the
+    // tracker above it; its settings fall back to the defaults when read (GH-1902).
     let plain = tempfile::tempdir()?;
     for folder in [nested.as_path(), plain.path()] {
         std::fs::write(folder.join("settings.json"), "{}")?;
-        assert!(matches!(
-            super::Workspace::select(folder),
-            Err(PmRustError::CommandRefusal { context, .. })
-                if context["code"] == "tracker_not_initialized"
-        ));
+        assert_eq!(
+            super::Workspace::select(folder)?.pm_root(),
+            // A temporary folder of macOS lies behind a link.
+            std::fs::canonicalize(folder)?
+        );
     }
     assert_eq!(super::Workspace::discover(&nested)?.pm_root(), root);
     // A folder named `pm` needs `.agents` above it to be a tracker without a prefix.

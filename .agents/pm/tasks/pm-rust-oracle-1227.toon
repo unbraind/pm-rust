@@ -1,0 +1,56 @@
+id: pm-rust-oracle-1227
+title: Refresh the published-CLI parity oracle to pm-cli 2026.12.27
+description: "Re-pin both locked oracle packages, COMPATIBLE_PM_VERSION, the crash harness, README and docs to the published @unbrained/pm-cli 2026.12.27, and align native behaviour with every published change the parity tests expose."
+type: Task
+pm_format_version: 4
+status: closed
+priority: 1
+tags[1]: oracle
+created_at: "2026-12-28T04:32:09.602Z"
+updated_at: "2026-12-29T08:13:05.329Z"
+closed_at: "2026-12-29T06:50:54.259Z"
+completed_at: "2026-12-29T06:50:54.259Z"
+author: pi-agent
+estimated_minutes: 180
+acceptance_criteria: "Every oracle pin names the same published version and cargo fmt, clippy, the parity test files and the tests of every changed module pass locally with CARGO_BUILD_JOBS=2."
+deferred_fields[1]{field,reason}:
+  deadline,single-agent oracle refresh without an owner or dated deadline
+resolution: "Every pin names 2026.12.27 and native code follows the published changes: closure rules and the terminal_state_conflict refusal, close status from the settings when the workflows file is missing, status roles from the registry, semicolons in tag lists, trackers next to settings of another tool, and calendar series."
+expected_result: Every parity file passes against pm 2026.12.27
+actual_result: "Full local run: 1,313 tests pass. Its four findings are corrected and their files pass again (lint, unit tests, cli_dispatch, admission). The commit identity test fails only on this machine, because it also reads unreachable objects of a local tool; CI checks a clean clone. Two differences remain as items of their own."
+comments[5]{created_at,author,text}:
+  "2026-12-28T04:33:54.805Z",pi-glm,"Read the 2026.12.20 refresh (pm-rust-oracle-1220, e2d3ac2) and the published changelog 2026.12.23 through 2026.12.27 (the package tarball ships no CHANGELOG.md). npm view reports 2026.12.27 published 2026-12-27T05:34Z. Re-pinned both package manifests and lockfiles (npm install --package-lock-only, zero vulnerabilities; bundled sentry/node 10.78.1 and tar 8.1.9 moved with it), COMPATIBLE_PM_VERSION, the extension_health doc comment, the crash harness, the lock-reclaim oracle assertion, README, COMPATIBILITY.md and NATIVE_HOT_PATHS.md. docs/NATIVE_ORIENTATION.md and docs/native-history-output.md keep the version whose command inventory they captured, as in the previous refresh. Candidates for the native slice: GH-1902 --pm-path settings.json admission, GH-1882 semicolon tag CSV, GH-1904 canceled-to-closed transition and terminal_state_conflict, close_reason_not_stored on active create, lock_storage_failed, tracker scope in remediation and recovery commands (pm-fnj5ah, pm-5fb5jz), invalid_query_cursor for calendar cursors. Running the differential suites with the required pinned oracle."
+  "2026-12-28T06:05:28.075Z",pi-glm,"Continuation after the provider stopped; nothing was committed. State found: every pin re-pinned (both manifests and lockfiles, COMPATIBLE_PM_VERSION, crash harness, README, COMPATIBILITY.md, NATIVE_HOT_PATHS.md, lock-reclaim oracle assertion), and uncommitted native work for GH-1902 (explicit --pm-path with another tool's settings.json) and GH-1904 (canceled to closed) that did not compile. The earlier orientation run used a binary older than those edits, so its 34 failures are stale. Fixed the build and corrected the GH-1902 port against the published CLI: a folder with a foreign settings.json stands for .agents/pm below it only when that tracker exists or the folder keeps no history/*.jsonl, schema/statuses.json or schema/workflows.json; otherwise it stays the tracker itself, as does any folder whose settings name id_prefix or item_format, no key at all (empty object, number, boolean, null, unparseable) or a folder named .agents/pm. A string or non-empty array value counts as foreign, as the published key listing does. Committing the pin move first, then behaviour alignment."
+  "2026-12-28T16:02:07.298Z",pi-glm,"Second continuation after a provider stop. Found the pin move committed (8d8184c) and the uncommitted behaviour alignment for GH-1882 semicolon tag CSV, GH-1902 foreign settings.json on an explicit --pm-path, GH-1904 canceled-to-closed closure with terminal_state_conflict, and the context signal set version 3. The last recorded differential run used a binary older than the signal set edit, so its 35 orientation failures are stale. Rebuilding every test target and rerunning the differential suites before deciding what remains."
+  "2026-12-28T16:17:18.976Z",pi-glm,"Status: close_differential passes 15/15 against 2026.12.27 after correcting the GH-1904 port: only a closure of an item in a terminal status other than the close status drops the earlier close_reason and completed_at; an item already in the close status keeps them under --force, as the published close does. list_differential passes 11/11 after porting the published registry change of 2026.12.23 (start-task-status.js): the configured in_progress_status resolves through the alias table, and an unknown, blank, terminal or open-named value falls back to the canonical in_progress status (else the first active status, else open). The in-progress bucket holds that started status plus the configured name unless the open status stands in; the open bucket holds the other active statuses. Verified each case against the pinned CLI and the 2026.12.20 CLI on a scratch fixture. Unit test schema_files_extend_and_override kept an expectation (in_progress_status=open puts open items in the in-progress bucket) that the pinned CLI no longer shows; it now asserts the published buckets. Found a pre-existing gap outside this refresh: list shows an item stored with an alias status under its canonical id while native shows the alias; get refuses such an item on the published side. Recording it as a follow-up item. Orientation differential rerunning."
+  "2026-12-29T03:00:58.729Z",pi-glm,"Behaviour alignment against 2026.12.27, committed before the full verification run. GH-1882: tag CSV splits at semicolons as well as commas on create and update. GH-1902: an explicit path whose settings.json belongs to another tool stands for .agents/pm below it, unless the folder keeps item history or a schema; the published nearby-tracker refusal rewrite and the compact human refusal were ported with it. GH-1904: a canceled item closes under the ordinary rules and a second closure is refused as terminal_state_conflict; the earlier close_reason and completed_at are dropped only for a terminal status other than the close status. The configured in_progress_status resolves through the alias table and falls back to the canonical in_progress status (start-task-status.js, 2026.12.23), which also fixes the list progress buckets and context summary counts. Recurring series expand from the window's index (2026.12.26) and exdates compare by instant. The context signal set version moved to 3. Two pre-existing gaps are tracked as follow-up items: pm-rust-alias-status-projection (a stored alias status is listed under its canonical id by the published CLI) and pm-rust-settings-fallback-parity (legacy partial settings documents warn settings_read_invalid_schema and fall back to defaults on the published side). The GH-1902 differential asserts that known settings difference explicitly."
+files[21]{path,scope}:
+  scripts/crash-harness.mts,project
+  src/admission.rs,project
+  src/collation.rs,project
+  src/lib.rs,project
+  src/list_registry.rs,project
+  src/list.rs,project
+  src/main.rs,project
+  src/mutation.rs,project
+  src/orientation_context.rs,project
+  src/orientation_context/extension_health.rs,project
+  src/workspace.rs,project
+  tests/bench-oracle/package.json,project
+  tests/cli_dispatch.rs,project
+  tests/close_differential.rs,project
+  tests/lock_reclaim_differential.rs,project
+  tests/oracle/package.json,project
+  tests/orientation_differential.rs,project
+  tests/support/list_registry_unit.rs,project
+  tests/support/mutation_unit.rs,project
+  tests/support/orientation_context_unit.rs,project
+  tests/support/workspace_unit.rs,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  cargo test --locked --all-features --no-fail-fast --test close_differential --test list_differential --test conformance_differential --test lock_reclaim_differential --test output_parity_differential --test pagination_differential --test search_collections_differential --test claim_release_differential,project,pi-glm,"2026-12-29T03:01:08.231Z",local_mutation,chore/oracle-2026-12-27
+docs[3]{path,scope}:
+  docs/COMPATIBILITY.md,project
+  docs/NATIVE_HOT_PATHS.md,project
+  README.md,project
+close_reason: The parity oracle is pm 2026.12.27 and native behaviour follows it
+body: Dependabot PR #325 bumped only the parity oracle lock to 2026.12.24; every job is red. Follows the 2026.12.20 refresh in pm-rust-oracle-1220 (#301).

@@ -80,8 +80,9 @@ just crash --native target/debug/pm-rust --artifacts .crash-failures \
 Root caches (`locks`, `transactions`, `checkpoints`, `search`) are
 excluded from the authoritative copy. The complete `runtime/` tree is captured,
 including native `runtime/transactions/` recovery intent. The exact state oracle
-excludes only the derived `runtime/context-usage.jsonl` access log,
-`runtime/metadata-cache-delta.json` metadata cache and private
+excludes only the derived `runtime/context-usage.jsonl` access log, the
+`runtime/metadata-cache-delta.json` and `runtime/metadata-cache-manifest.json`
+of the metadata cache and private
 atomic-write staging names (`.*.tmp`), in addition to the root caches above.
 Other runtime files, all config/schema files, all items, every complete history
 stream and canonical pending journals remain in the exact inventory. Pending
@@ -160,7 +161,7 @@ regressions accept equivalent cuts with different ordinals and exclude identical
 ordinals from different phases. `node scripts/crash-oracle-proof.mts` records
 independent seed-prefix and ordinal-pairing behavioral reverts, a mutation table,
 a phase-equivalence table, and a fresh public-copy report in
-[the phase-oracle receipt](CRASH_ORACLE_2026_10_25.json). Counts in the corrected
+[the phase-oracle receipt](CRASH_ORACLE_2026_12_29.json). Counts in the corrected
 v2 receipt come from Node terminal test events: 24 named real-state mutation
 checks, eight live mutations and one phase check. Missing, skipped or todo checks
 are `not_run` and refuse certification. The [evidence guide](EVIDENCE.md) describes
