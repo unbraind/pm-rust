@@ -2032,6 +2032,38 @@ fn context_matches_oracle() -> TestResult {
     }
     Ok(())
 }
+/// A scratch tracker and its fixed-clock published CLI driver.
+struct RankingCacheTracker {
+    root: tempfile::TempDir,
+    driver: PathBuf,
+    pm_root: PathBuf,
+}
+
+/// Initializes a scratch tracker with the pinned CLI's default settings.
+fn ranking_cache_tracker() -> Result<Option<RankingCacheTracker>, Box<dyn std::error::Error>> {
+    let Some(published) = published_cli::published_cli_or_skip("context ranking cache") else {
+        return Ok(None);
+    };
+    let root = tempfile::tempdir()?;
+    let driver = orientation_driver(root.path(), &published)?;
+    let pm_root = root.path().join(".agents/pm");
+    let pm_path = pm_root.to_str().ok_or("fixture tracker path")?;
+    assert!(
+        oracle(
+            &driver,
+            root.path(),
+            &["--pm-path", pm_path, "init", "sample-", "--defaults"],
+        )?
+        .status
+        .success()
+    );
+    Ok(Some(RankingCacheTracker {
+        root,
+        driver,
+        pm_root,
+    }))
+}
+
 /// Seeds candidates whose graph, priority and recency signals vary.
 fn ranking_cache_fixture(root: &Path) -> TestResult {
     let mut parent = item("sample-parent", "Feature", "open", 2);
@@ -2058,22 +2090,15 @@ fn ranking_cache_fixture(root: &Path) -> TestResult {
 /// Ranking cache rebuilds preserve full context output and leave native storage untouched.
 #[test]
 fn context_ranking_cache_matches_oracle() -> TestResult {
-    let Some(published) = published_cli::published_cli_or_skip("context ranking cache") else {
+    let Some(RankingCacheTracker {
+        root,
+        driver,
+        pm_root,
+    }) = ranking_cache_tracker()?
+    else {
         return Ok(());
     };
-    let root = tempfile::tempdir()?;
-    let driver = orientation_driver(root.path(), &published)?;
-    let pm_root = root.path().join(".agents/pm");
     let pm_path = pm_root.to_str().ok_or("fixture tracker path")?;
-    assert!(
-        oracle(
-            &driver,
-            root.path(),
-            &["--pm-path", pm_path, "init", "sample-", "--defaults"],
-        )?
-        .status
-        .success()
-    );
     let args = ["--pm-path", pm_path, "context", "--json"];
     let cache = pm_root.join("runtime/context-signals-context.json");
     assert!(oracle(&driver, root.path(), &args)?.status.success());
@@ -2144,6 +2169,97 @@ fn context_ranking_cache_matches_oracle() -> TestResult {
         args.push(name);
         compare(&expected, &actual, &args);
     }
+    Ok(())
+}
+
+/// A published metadata edit invalidates cached scores even when recency coordinates match.
+#[test]
+fn context_derived_index_delta_matches_oracle() -> TestResult {
+    let Some(RankingCacheTracker {
+        root,
+        driver,
+        pm_root,
+    }) = ranking_cache_tracker()?
+    else {
+        return Ok(());
+    };
+    let pm_path = pm_root.to_str().ok_or("fixture tracker path")?;
+    fixture(
+        root.path(),
+        &[
+            item("sample-one", "Task", "open", 3),
+            item("sample-two", "Task", "open", 2),
+        ],
+    )?;
+    let args = ["--pm-path", pm_path, "context", "--json"];
+    let before = oracle(&driver, root.path(), &args)?;
+    assert!(before.status.success());
+    let before: Value = serde_json::from_slice(&before.stdout)?;
+    assert_eq!(before["low_level"][0]["id"], "sample-two");
+
+    let runtime = pm_root.join("runtime");
+    let cache = runtime.join("context-signals-context.json");
+    let cached = fs::read(&cache)?;
+    let snapshot: Value = serde_json::from_slice(&cached)?;
+    assert_eq!(snapshot["source"], "derived_index");
+    let updated = oracle(
+        &driver,
+        root.path(),
+        &[
+            "--pm-path",
+            pm_path,
+            "update",
+            "sample-one",
+            "--priority",
+            "0",
+        ],
+    )?;
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    let delta: Value =
+        serde_json::from_slice(&fs::read(runtime.join("metadata-cache-delta.json"))?)?;
+    assert_eq!(delta["base_source_cursor"], snapshot["source_cursor"]);
+    assert_ne!(delta["source_cursor"], snapshot["source_cursor"]);
+    assert_eq!(fs::read(&cache)?, cached);
+
+    let actual = native(root.path(), &args)?;
+    assert_eq!(fs::read(&cache)?, cached);
+    let expected = oracle(&driver, root.path(), &args)?;
+    assert!(expected.status.success());
+    let after: Value = serde_json::from_slice(&expected.stdout)?;
+    assert_eq!(after["low_level"][0]["id"], "sample-one");
+    assert!(after.get("warnings").is_none());
+    compare(&expected, &actual, &args);
+
+    fs::write(pm_root.join("tasks/sample-damaged.toon"), "damaged item\n")?;
+    fs::write(&cache, b"{damaged")?;
+    let args = [
+        "--pm-path",
+        pm_path,
+        "context",
+        "--for",
+        "orient",
+        "--limit",
+        "99",
+        "--json",
+    ];
+    let actual = native(root.path(), &args)?;
+    assert_eq!(fs::read(&cache)?, b"{damaged");
+    let expected = oracle(&driver, root.path(), &args)?;
+    assert!(expected.status.success());
+    let result: Value = serde_json::from_slice(&expected.stdout)?;
+    assert_eq!(
+        result["warnings"],
+        json!([
+            "context_signal_store_invalid",
+            "item_list_item_read_failed:tasks/sample-damaged.toon",
+            "limit_overridden_by_intent:--limit 99->3"
+        ])
+    );
+    compare(&expected, &actual, &args);
     Ok(())
 }
 

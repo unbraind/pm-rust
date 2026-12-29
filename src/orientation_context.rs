@@ -341,7 +341,7 @@ fn ranked(
     lifecycle: &Lifecycle,
     author: &str,
     affinity: &Affinity,
-    cache: Option<&signal_cache::Rows>,
+    mut cache: Option<&signal_cache::Cache>,
 ) -> Result<Vec<(Value, f64)>, PmRustError> {
     let mut degrees: BTreeMap<String, usize> = BTreeMap::new();
     for item in items {
@@ -450,15 +450,20 @@ fn ranked(
             ),
             (if assigned { 1.0 } else { 0.0 }, 0.2),
         ];
-        if cache
-            .and_then(|rows| rows.get(text(item, "id")))
-            .is_some_and(|cached| cached.changes_score(&signals))
+        if let Some(snapshot) = cache
+            && snapshot
+                .rows
+                .get(text(item, "id"))
+                .is_some_and(|cached| cached.changes_score(&signals))
         {
-            return Err(crate::collections::refusal(
-                "Native context cannot certify the freshness of cached signals that differ from rebuilt signals; use the published pm CLI.",
-                2,
-                json!({"code":"unsupported_native_context"}),
-            ));
+            if !snapshot.derived_cursor_is_stale() {
+                return Err(crate::collections::refusal(
+                    "Native context cannot certify the freshness of cached signals that differ from rebuilt signals; use the published pm CLI.",
+                    2,
+                    json!({"code":"unsupported_native_context"}),
+                ));
+            }
+            cache = None;
         }
         let total = signals.iter().map(|(_, weight)| weight).sum::<f64>();
         let mut weighted = signals
@@ -1658,7 +1663,7 @@ impl Workspace {
             crate::AuthorIdentity::resolve(None, settings["author_default"].as_str(), &env);
         context_extension_boundary(self, global.clone())?;
         let cache = signal_cache::read(&self.pm_root().join("runtime"), &items);
-        let cached_rows = cache.as_ref().ok().and_then(Option::as_ref);
+        let cached = cache.as_ref().ok().and_then(Option::as_ref);
         let affinity = affinity(self, &identity, now);
         let history = context_history(
             self,
@@ -1666,7 +1671,7 @@ impl Workspace {
             &lifecycle,
             &settings,
             now_instant,
-            cached_rows,
+            cached.map(|snapshot| &snapshot.rows),
         )?;
         let ranking = ranked(
             &history.ranks,
@@ -1675,7 +1680,7 @@ impl Workspace {
             &lifecycle,
             &identity.author,
             &affinity,
-            cached_rows.filter(|_| !history.cache_stale),
+            cached.filter(|_| !history.cache_stale),
         )?;
         let active: Vec<_> = ranking
             .iter()

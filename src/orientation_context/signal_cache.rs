@@ -3,8 +3,13 @@
 use super::{calendar_instant, calendar_timestamp, rankable_timestamp};
 use crate::history::{sha256_digest, trim_evidence_line};
 use serde::Deserialize;
-use serde_json::{Value, json, value::RawValue};
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
+use serde_json::{Map, Value, json, value::RawValue};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 /// Persisted signal names and their positions in the native scoring model.
 const SIGNALS: [(&str, usize); 6] = [
@@ -27,6 +32,24 @@ pub(super) struct CachedItem {
 /// Validated cached rows keyed by item ID.
 pub(super) type Rows = BTreeMap<String, CachedItem>;
 
+/// Candidate signals and the cursor of a derived-index snapshot, when present.
+pub(super) struct Cache {
+    /// Validated rows for the current candidate IDs.
+    pub(super) rows: Rows,
+    derived_snapshot: Option<(PathBuf, String)>,
+}
+
+impl Cache {
+    /// Checks the metadata cursor only when stored signals could change scores.
+    pub(super) fn derived_cursor_is_stale(&self) -> bool {
+        self.derived_snapshot
+            .as_ref()
+            .is_some_and(|(runtime, cached)| {
+                effective_metadata_cursor(runtime).is_some_and(|current| &current != cached)
+            })
+    }
+}
+
 /// The published warning for a snapshot that could not be admitted.
 pub(super) const INVALID: &str = "context_signal_store_invalid";
 
@@ -42,7 +65,7 @@ struct Snapshot {
     items: Vec<Row>,
 }
 
-/// An item row with raw numbers so the signals round as JavaScript numbers do.
+/// An item row with raw numbers and the last value for each signal key.
 #[derive(Deserialize)]
 struct Row {
     id: String,
@@ -159,8 +182,64 @@ fn scan_cursor(items: &[Value]) -> String {
     format!("scan:{}", sha256_digest(evidence.as_bytes()))
 }
 
+/// Cursor fields common to the published metadata manifest and delta.
+#[derive(Deserialize)]
+struct MetadataCursor {
+    version: u8,
+    context_fingerprint: String,
+    source_cursor: String,
+    #[serde(rename = "directory_signatures")]
+    _directory_signatures: Map<String, Value>,
+}
+
+/// The metadata index's full publication.
+#[derive(Deserialize)]
+struct MetadataManifest {
+    #[serde(flatten)]
+    cursor: MetadataCursor,
+    #[serde(rename = "entry_count")]
+    _entry_count: u64,
+}
+
+/// Metadata changes published on top of a matching manifest.
+#[derive(Deserialize)]
+struct MetadataDelta {
+    #[serde(flatten)]
+    cursor: MetadataCursor,
+    base_source_cursor: String,
+    #[serde(rename = "changes")]
+    _changes: Map<String, Value>,
+}
+
+/// Selects the manifest cursor or its applicable delta exactly as the index does.
+fn effective_metadata_cursor(runtime: &Path) -> Option<String> {
+    let bytes = fs::read(runtime.join("metadata-cache-manifest.json")).ok()?;
+    let manifest = serde_json::from_slice::<MetadataManifest>(&bytes)
+        .ok()?
+        .cursor;
+    if manifest.version != 9 {
+        return None;
+    }
+    let bytes = match fs::read(runtime.join("metadata-cache-delta.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Some(manifest.source_cursor),
+        Err(_) => return None,
+    };
+    let delta: MetadataDelta = serde_json::from_slice(&bytes).ok()?;
+    if delta.cursor.version != 9 {
+        return None;
+    }
+    if delta.cursor.context_fingerprint == manifest.context_fingerprint
+        && delta.base_source_cursor == manifest.source_cursor
+    {
+        Some(delta.cursor.source_cursor)
+    } else {
+        Some(manifest.source_cursor)
+    }
+}
+
 /// Ignores missing or provably stale caches and flags unreadable or invalid data.
-pub(super) fn read(runtime: &Path, items: &[Value]) -> Result<Option<Rows>, ()> {
+pub(super) fn read(runtime: &Path, items: &[Value]) -> Result<Option<Cache>, ()> {
     let bytes = match fs::read(runtime.join("context-signals-context.json")) {
         Ok(bytes) => bytes,
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
@@ -183,7 +262,11 @@ pub(super) fn read(runtime: &Path, items: &[Value]) -> Result<Option<Rows>, ()> 
     {
         return Ok(None);
     }
-    Ok(Some(rows))
+    Ok(Some(Cache {
+        rows,
+        derived_snapshot: (snapshot.source == "derived_index")
+            .then(|| (runtime.to_owned(), snapshot.source_cursor)),
+    }))
 }
 
 impl CachedItem {

@@ -2045,6 +2045,90 @@ fn context_snapshot_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+/// A derived-index cursor can prove that a score-changing snapshot is stale.
+#[test]
+fn context_derived_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace, _) = workspace()?;
+    let runtime = workspace.pm_root().join("runtime");
+    fs::create_dir_all(&runtime)?;
+    fs::write(
+        workspace.pm_root().join("tasks/sample-one.toon"),
+        toon_format::encode_default(&item("sample-one", "open"))?,
+    )?;
+    let hash = crate::history::sha256_digest(
+        format!(r#"["sample-one","created_at","{NOW}",null,null]"#).as_bytes(),
+    );
+    let snapshot = json!({"format_version":3,"signal_set_version":3,"source":"derived_index",
+    "source_cursor":"one","generated_at":NOW,"recency_evidence_fingerprint":format!("sha256:{hash}"),
+    "items":[{"id":"sample-one","signals":{"recency":0},"signal_provenance":{"recency":{
+        "source":"created_at","coordinate":NOW
+    }}}]});
+    let cache = runtime.join("context-signals-context.json");
+    let cache_bytes = serde_json::to_vec(&snapshot)?;
+    fs::write(&cache, &cache_bytes)?;
+    let manifest = runtime.join("metadata-cache-manifest.json");
+    let delta = runtime.join("metadata-cache-delta.json");
+    let manifest_row = |version, cursor| {
+        json!({"version":version,"source_cursor":cursor,"context_fingerprint":"schema",
+            "entry_count":1,"directory_signatures":{}})
+    };
+    let delta_row = |version, schema, base| {
+        json!({"version":version,"source_cursor":"two","base_source_cursor":base,
+            "context_fingerprint":schema,"directory_signatures":{},"changes":{}})
+    };
+    for (manifest_row, delta_row, refuses) in [
+        (Value::Null, None, true),
+        (manifest_row(8, "one"), None, true),
+        (manifest_row(9, "one"), None, true),
+        (manifest_row(9, "two"), None, false),
+        (manifest_row(9, "one"), Some(Value::Null), true),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(8, "schema", "one")),
+            true,
+        ),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(9, "other", "one")),
+            true,
+        ),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(9, "schema", "old")),
+            true,
+        ),
+        (
+            manifest_row(9, "one"),
+            Some(delta_row(9, "schema", "one")),
+            false,
+        ),
+    ] {
+        fs::write(&manifest, serde_json::to_vec(&manifest_row)?)?;
+        if let Some(delta_row) = delta_row {
+            fs::write(&delta, serde_json::to_vec(&delta_row)?)?;
+        }
+        let context = workspace.context_with_global(&ContextOptions::default(), NOW, None);
+        if refuses {
+            assert!(
+                matches!(context, Err(PmRustError::CommandRefusal { context, .. })
+                if context["code"] == "unsupported_native_context")
+            );
+        } else {
+            assert!(context?.get("warnings").is_none());
+        }
+        if delta.is_file() {
+            fs::remove_file(&delta)?;
+        }
+        assert_eq!(fs::read(&cache)?, cache_bytes);
+    }
+    fs::create_dir(&delta)?;
+    assert!(matches!(
+        workspace.context_with_global(&ContextOptions::default(), NOW, None),
+        Err(PmRustError::CommandRefusal { context, .. }) if context["code"] == "unsupported_native_context"
+    ));
+    Ok(())
+}
+
 /// Agenda ties preserve distinct reminder text and all-day focus references.
 #[test]
 fn agenda_same_instant_and_all_day() -> Result<(), Box<dyn std::error::Error>> {
