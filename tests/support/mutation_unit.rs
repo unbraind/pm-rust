@@ -3081,12 +3081,11 @@ fn close_refuses_canceled_and_honors_configured_close_statuses()
     let closed = fs::read_to_string(pm_root.join("tasks/sample-unit.toon"))?;
     assert!(closed.contains("status: closed\n"), "{closed}");
     assert!(closed.contains("close_reason: reason\n"), "{closed}");
-    match close_item(&pm_root, &pm_root, close) {
-        Err(PmRustError::CommandRefusal { context, .. }) => {
-            assert_eq!(context["code"], "terminal_state_conflict");
-        }
-        other => panic!("a second closure is refused: {other:?}"),
-    }
+    let Err(PmRustError::CommandRefusal { context, .. }) = close_item(&pm_root, &pm_root, close)
+    else {
+        return Err("a second closure must be refused".into());
+    };
+    assert_eq!(context["code"], "terminal_state_conflict");
 
     // A configured workflow close status replaces the default and gates
     // repeated closes through the same refusal path.

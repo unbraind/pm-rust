@@ -5080,7 +5080,10 @@ fn scope_loss_recovery_resolves_same_tracker() -> Result<(), Box<dyn std::error:
 
     let attempts = [
         (&files[..], "linked_artifact_note_conflict"),
-        (&["close", "sample-cli", "Again"][..], "command_failed"),
+        (
+            &["close", "sample-cli", "Again"][..],
+            "terminal_state_conflict",
+        ),
     ];
     let mut before = Vec::new();
     for (args, code) in attempts {
@@ -5260,7 +5263,7 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
     },
     WithheldRecoveryCase {
         name: "repeat close",
-        code: "command_failed",
+        code: "terminal_state_conflict",
         exit: 4,
         args: &["close", "sample-cli", "Again"],
         manual: &[
@@ -5396,7 +5399,7 @@ const WITHHELD_RECOVERY_CASES: &[WithheldRecoveryCase] = &[
     },
     WithheldRecoveryCase {
         name: "repeat close with full evidence",
-        code: "command_failed",
+        code: "terminal_state_conflict",
         exit: 4,
         args: &["close", "sample-cli", "Again"],
         manual: &[],
