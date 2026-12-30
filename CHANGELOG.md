@@ -34,6 +34,7 @@
 
 ### Bug Fixes
 
+- Native context refuses while the ranking cache comes from an earlier pm ([pm-rust-context-snapshot-rebuild](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-snapshot-rebuild.toon)) _type:Issue; status:closed; P2_
 - An explicit --pm-path below a tracker uses the tracker above it ([pm-rust-explicit-tracker-path](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-explicit-tracker-path.toon)) _type:Issue; status:closed; P1_
 - Page cursors differ from the published CLI when --pm-path goes through a symlink ([pm-rust-symlinked-root-cursors](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-symlinked-root-cursors.toon)) _type:Issue; status:closed; P3_
 - Cover native recovery refusals on Windows ([pm-rust-windows-recovery-coverage](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-windows-recovery-coverage.toon)) _type:Issue; status:closed; P1_
