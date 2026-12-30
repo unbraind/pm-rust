@@ -84,7 +84,7 @@ jobs:
         with:
           node-version: 26
       - name: Install just
-        uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: just
       - name: Require resource-accounting tools
