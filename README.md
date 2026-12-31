@@ -60,11 +60,11 @@ returns compact TOON (or `--json`) with one verdict per intent. The Rust SDK
 exposes `Workspace::preview_item_mutations` and typed inputs in `admission`,
 using the same strict JSON boundary as the command.
 
+Run this in a tracker with the `demo-` prefix or adjust the IDs in the example file to match your tracker's prefix.
+
 ```sh
 pm-rust preview-item-mutations --json < examples/item-admission.json
 ```
-
-Run this in a tracker with the `demo-` prefix or adjust the IDs to match your tracker's prefix.
 
 ```rust
 use pm_rust::{Workspace, admission::AdmissionBatch};
@@ -182,7 +182,7 @@ is required. The session reuses canonical list pagination, lifecycle registries,
 output budgeting and lossless JSON/TOON codecs. Its receipt certifies the admitted
 snapshot and completion of **brief projected context**, not full-field delivery.
 
-```sh
+```text
 cargo run -- read-session --memory-bytes 536870912 --page-items 20 --output-tokens 4000 --json
 cargo run --example read_session -- path/to/project
 ```
@@ -314,7 +314,7 @@ including zero `fsync` calls in the published implementation.
 
 [Native context intents](docs/NATIVE_CONTEXT_INTENTS.md) describes the intent defaults, receipts and refusal boundaries.
 
-```bash
+```text
 cargo run -- --workspace /path/to/project list --status open
 cargo run -- --workspace /path/to/project list --type Feature
 cargo run -- list --json --limit 20 --output-budget unbounded
@@ -482,7 +482,11 @@ export PM_RUST_REQUIRE_PUBLISHED_CLI=1
 cargo test --locked --test pagination_differential
 
 just release-check
+```
 
+`just release-check` installs the oracle from the lockfile and selects it by default. To run the checks individually, use these commands.
+
+```bash
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS='--document-private-items -D missing-docs' cargo doc --locked --all-features --no-deps
@@ -493,8 +497,6 @@ cargo audit
 node tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js merge install
 node tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js health --check-only --require-merge-drivers --strict-exit
 ```
-
-`just release-check` installs the oracle from the lockfile and selects it by default, and the commands after it run the individual checks.
 
 ## License
 
