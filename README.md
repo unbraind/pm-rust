@@ -475,16 +475,23 @@ Dependabot tracks this manifest; oracle upgrades must also update the native
 compatibility version and tooling contracts. Changelog generation keeps its
 separate exact pm-changelog/CLI pairing.
 
+Set up the locked oracle in the shell you will use for the checks.
+
 ```bash
 npm ci --prefix tests/oracle --ignore-scripts
 export PM_NODE_CLI="$PWD/tests/oracle/node_modules/@unbrained/pm-cli"
 export PM_RUST_REQUIRE_PUBLISHED_CLI=1
+```
+
+After setup, check pagination and then run the aggregate release gate.
+
+```bash
 cargo test --locked --test pagination_differential
 
 just release-check
 ```
 
-`just release-check` installs the oracle from the lockfile and selects it by default. To run the checks individually, use these commands.
+`just release-check` installs the oracle from the lockfile and selects it by default. To run the individual checks, first run the oracle setup block above in the same shell so the comparisons require the locked CLI.
 
 ```bash
 cargo fmt --all -- --check
