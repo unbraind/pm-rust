@@ -61,9 +61,10 @@ exposes `Workspace::preview_item_mutations` and typed inputs in `admission`,
 using the same strict JSON boundary as the command.
 
 ```sh
-# Run in a tracker whose configured prefix is demo-; adjust IDs for another prefix.
 pm-rust preview-item-mutations --json < examples/item-admission.json
 ```
+
+Run this in a tracker with the `demo-` prefix or adjust the IDs to match your tracker's prefix.
 
 ```rust
 use pm_rust::{Workspace, admission::AdmissionBatch};
@@ -429,12 +430,20 @@ The root `package.json` exposes `npm run release:check` and
 release-note targets remain available through the [`justfile`](justfile):
 
 ```bash
-just changelog          # prepend new release section to CHANGELOG.md
-just changelog-full     # rebuild full changelog from all release tags
-just changelog-check    # verify committed changelog matches generated (CI gate)
-just release-notes      # print release notes for the current release window
-just release-check      # aggregate release gate (fmt, clippy, docs, tests, coverage, audit, changelog)
+just changelog
+just changelog-full
+just changelog-check
+just release-notes
+just release-check
 ```
+
+| Command | Behavior |
+| --- | --- |
+| `just changelog` | Prepends a release section to `CHANGELOG.md`. |
+| `just changelog-full` | Rebuilds the changelog from all release tags. |
+| `just changelog-check` | Checks that the committed changelog matches the generated version in CI. |
+| `just release-notes` | Prints notes for the current release window. |
+| `just release-check` | Runs formatting, Clippy, documentation, tests, coverage, audit, and changelog checks. |
 
 The changelog heading date is fixed (not clock-derived) so the gate produces
 identical output across all timezones.
@@ -472,10 +481,8 @@ export PM_NODE_CLI="$PWD/tests/oracle/node_modules/@unbrained/pm-cli"
 export PM_RUST_REQUIRE_PUBLISHED_CLI=1
 cargo test --locked --test pagination_differential
 
-# Run the aggregate release gate (fmt, clippy, docs, tests, coverage, audit, changelog)
-just release-check  # installs the lockfile oracle and selects it by default
+just release-check
 
-# Individual gates
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS='--document-private-items -D missing-docs' cargo doc --locked --all-features --no-deps
@@ -486,6 +493,8 @@ cargo audit
 node tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js merge install
 node tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js health --check-only --require-merge-drivers --strict-exit
 ```
+
+`just release-check` installs the oracle from the lockfile and selects it by default, and the commands after it run the individual checks.
 
 ## License
 
