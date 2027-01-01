@@ -321,6 +321,51 @@ fn verification_failures_and_epochs() -> Result<(), Box<dyn std::error::Error>> 
     );
     Ok(())
 }
+/// Damaged history advice names a command only when that command can name the tracker.
+#[cfg(any(unix, windows))]
+#[test]
+fn history_damage_withholds_commands_for_an_unrepresentable_tracker()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_root, workspace) = workspace()?;
+    let path = workspace.pm_root().join("history/sample-one.jsonl");
+    let unnamed = std::path::PathBuf::from(crate::test_native_path::non_utf8_component());
+    let damage = |raw: &str, tracker: Option<std::path::PathBuf>| {
+        fs::write(&path, raw)?;
+        match crate::refusal::with_cli_tracker(tracker, || records(&workspace, "sample-one")) {
+            Err(PmRustError::CommandRefusal { context, .. }) => Ok(context),
+            _ => Err(std::io::Error::other("expected a history refusal")),
+        }
+    };
+    let invalid = damage("{broken}\n", None)?;
+    assert_eq!(invalid["code"], "history_json_invalid");
+    assert_eq!(
+        invalid["next_steps"],
+        json!([
+            "Run pm history-repair sample-one --salvage-tail --dry-run to check whether only an invalid suffix is damaged."
+        ])
+    );
+    let invalid = damage("{broken}\n", Some(unnamed.clone()))?;
+    assert_eq!(invalid["code"], "history_json_invalid");
+    assert_eq!(
+        invalid["next_steps"],
+        json!([
+            "Check whether only an invalid suffix is damaged, and repair the history in this tracker."
+        ])
+    );
+    let conflict = damage("<<<<<<< conflict\n", None)?;
+    assert_eq!(
+        conflict["examples"],
+        json!([
+            "pm history sample-one",
+            "pm restore sample-one \"<timestamp-or-version>\""
+        ])
+    );
+    let conflict = damage("<<<<<<< conflict\n", Some(unnamed))?;
+    assert_eq!(conflict["code"], "history_merge_conflict_markers_detected");
+    assert_eq!(conflict["examples"], json!([]));
+    Ok(())
+}
+
 /// Missing, malformed, empty, detached and compacted streams are read without writes.
 #[test]
 fn history_storage_boundaries() -> Result<(), Box<dyn std::error::Error>> {
