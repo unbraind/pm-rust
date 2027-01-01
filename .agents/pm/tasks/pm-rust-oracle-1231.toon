@@ -6,17 +6,18 @@ status: in_progress
 priority: 1
 tags[6]: "gh:unbraind/pm-rust#344","gh:unbraind/pm-rust#345","gh:unbraind/pm-rust#346","gh:unbraind/pm-rust#347","gh:unbraind/pm-rust#348",oracle
 created_at: "2027-01-01T05:02:35.283Z"
-updated_at: "2027-01-01T05:16:51.740Z"
+updated_at: "2027-01-01T05:24:08.671Z"
 assignee: codex-agent
 claim_principal: codex-agent
 author: codex-agent
 acceptance_criteria: "All oracle pins resolve to 2026.12.31, bundled tar resolves to 8.2.3, and the differential, unit and crash checks run against the pinned release."
-comments[4]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2027-01-01T05:02:39.325Z",codex-agent,"Started from origin/main. The 2026.12.20 and 2026.12.27 items are closed and cover distinct release windows. Refreshing the parity, benchmark, crash and changelog pins before checking native behavior."
   "2027-01-01T05:04:32.757Z",codex-agent,"Regenerated the three Node lockfiles with npm install --package-lock-only --ignore-scripts. Each resolves @unbrained/pm-cli 2026.12.31 and its bundled tar 8.2.3, and npm reports zero vulnerabilities in each folder. The independent pm-changelog pin also resolves to 2026.12.31."
   "2027-01-01T05:08:32.843Z",codex-agent,"cargo build --locked passed. Installed oracle and benchmark metadata both confirm 2026.12.31; the tar package is 8.2.3 in all three installs. The npm package omits CHANGELOG.md, so the v2026.12.31 tagged changelog supplies the release window and installed CLI probes decide behavior. Changelog regeneration combines two same-title entries while retaining both links, and just changelog-check passes."
   "2027-01-01T05:16:47.890Z",codex-agent,"The published bundle removed runtime access to internal dist modules. The benchmark and TypeScript validators now resolve the public SDK from their locked installs. The history verifier uses the pinned bundle for the two private replay functions. Its 39 tests passed. The history append on the published CLI is openat ordinal 3 after two reads; the focused crash replay confirmed the same post-publication durable divergence previously tracked by pm-rust-published-history-open, with restart exit zero. The crash selector now verifies the append in both traces and the retained update replay passed. Plain-directory crash initialization now explicitly selects the scratch tracker after the worktree-local temp probe reached the enclosing tracker. Restored that probe’s generated changes."
-files[25]{path,scope}:
+  "2027-01-01T05:24:07.680Z",codex-agent,"The first Rust library run passed 693 of 702 tests. Its nine failures came from retired internal JavaScript module paths in delivery, claim activity and ranked claim fixtures. Switched direct imports to the installed SDK bundle. For the pre-ranked claim test, a test-local module hook exposes the same candidate walk from the installed bundle without changing its body. The baseline Rust binary unit suite passed 99 tests. Published probes also confirmed the strict close guidance, the history-tail refusal and separator behavior, and fresh or unreadable lock retention."
+files[32]{path,scope}:
   scripts/context-table-decode.mts,project
   scripts/crash-evidence-commits.test.mts,project
   scripts/crash-harness.mts,project
@@ -34,12 +35,19 @@ files[25]{path,scope}:
   tests/bench-oracle/package-lock.json,project
   tests/bench-oracle/package.json,project
   tests/bench-oracle/sdk.mts,project
+  tests/claim_release_differential.rs,project
+  tests/create_contract.rs,project
   tests/fixtures/crash-review/published-history.json,project
   tests/lock_reclaim_differential.rs,project
+  tests/oracle/extension-discovery.mts,project
   tests/oracle/package-lock.json,project
   tests/oracle/package.json,project
   tests/oracle/private-bundle.mts,project
   tests/oracle/sdk.mts,project
+  tests/parity_1021_contract.rs,project
+  tests/support/claim_activity_differential.rs,project
+  tests/support/list_intent_delivery_differential.rs,project
+  tests/support/oracle_driver.rs,project
   tools/changelog/package-lock.json,project
   tools/changelog/package.json,project
 docs[5]{path,scope}:

@@ -103,7 +103,7 @@ process.stdout.write(JSON.stringify(results));
     let output = command
         .env("DO_NOT_TRACK", "1")
         .arg(driver)
-        .arg(published.package_root.join("dist/sdk/ownership-source.js"))
+        .arg(published.package_root.join("dist/cli-bundle/sdk.js"))
         .arg(input)
         .output()?;
     assert!(
@@ -1017,7 +1017,7 @@ process.stdout.write(JSON.stringify(entries.map(entry => latestHistoryTimestamp(
         .arg(
             published
                 .package_root
-                .join("dist/sdk/governance/stale-work.js"),
+                .join("dist/cli-bundle/sdk.js"),
         )
         .arg(serde_json::to_string(
             &cases.iter().map(|(entry, _)| entry).collect::<Vec<_>>(),

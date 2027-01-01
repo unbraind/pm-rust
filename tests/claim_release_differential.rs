@@ -2508,7 +2508,7 @@ process.stdout.write(JSON.stringify(results));
     mutation_differential::isolate_environment(&mut command);
     let output = command
         .arg(driver)
-        .arg(published.package_root.join("dist/core/store/settings.js"))
+        .arg(published.package_root.join("dist/cli-bundle/sdk.js"))
         .arg(input)
         .arg(root.path())
         .output()?;
