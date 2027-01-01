@@ -106,7 +106,8 @@ in a receipt includes a time namespace other than the initial one, and a
 procfs that numbers the processes of an outer PID namespace gives no identity.
 An incomplete final history record refuses a write with
 `history_tail_incomplete`. A complete final JSON object without its newline
-gets a separator before the next record is appended.
+gets a separator before the next record is appended. Recovery completes its own
+record when a crash cut it off.
 
 A strict close over open children reports `close_validation_active_children`
 and gives a scoped command to inspect them. When the tracker records linked
@@ -126,13 +127,26 @@ including the duplicate mark, and bring back the expected and actual result and
 the plan mode that the history records from the last active state. The receipt
 names both. Taking an item that is in the start status already judges its open
 blockers, and a row of the older kind `depends_on` gets the command that
-removes it. Every keyword search names its `total`.
+removes it. A keyword search names its `total` unless its limit is 0.
 
-Two known differences remain. Recovery commands of the published CLI name an
+`update --status` returns an ended item to active work in the same way, and a
+value of the same update wins over the one that comes back. Between two end
+statuses the evidence stays. Only the completion time follows the work: an item
+that is done receives it, and one that is canceled loses it. Canceling also
+releases the claim. An update to the close status is a closure. It needs a
+message as its reason, obeys the close policy and stores its other fields in
+the same record; naming the close status of a closed item again reports
+`terminal_state_unchanged`. Each spelling of a status is stored as its id, and a
+name that no status has is refused. Every command refuses an id that names no
+item with `item_not_found` and exit code 3.
+
+Three known differences remain. Recovery commands of the published CLI name an
 explicit tracker by its path relative to the current directory, and by nothing
 where that directory selects it; native ones repeat the path as the caller
 typed it. Native `create`, `update`, `comment`, `close` and the status step of
-`start-task` and `pause-task` report a held lock without its owner.
+`start-task` and `pause-task` report a held lock without its owner. Native
+`update --status in_progress` starts an item although a blocker is open, which
+the published one refuses without `--force`; native `start-task` refuses it.
 
 Resumed list, context and keyword search pages retain `has_more` alongside
 the continuation contract. The flag is true when the producer reports more

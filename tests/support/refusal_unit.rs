@@ -303,30 +303,33 @@ fn stale_lock_cleanup_withholds_unrepresentable_scope_in_memory() {
     );
 }
 
-/// Commands of a history refusal name the selected tracker, unless no command can carry it.
+/// Commands of a history refusal name the selected tracker. There is none where a command
+/// cannot carry it, because without the scope it could restore an item of another tracker.
 #[cfg(any(unix, windows))]
 #[test]
 fn history_commands_name_the_selected_tracker() {
     let ordinary = std::path::Path::new("ordinary");
     let args = ["restore", "sample-one", "<timestamp-or-version>"];
     let scoped = crate::render_pm_command(["--pm-path", "ordinary"].iter().chain(&args));
-    let plain = crate::render_pm_command(args);
-    assert_eq!(super::tracker_command(ordinary, &args), scoped);
+    assert_eq!(
+        super::tracker_command(ordinary, &args),
+        Some(scoped.clone())
+    );
     assert_eq!(
         super::with_cli_tracker(None, || super::tracker_command(ordinary, &args)),
-        plain
+        Some(crate::render_pm_command(args))
     );
     // The CLI repeats the path its caller typed.
     assert_eq!(
         super::with_cli_tracker(Some(ordinary.to_path_buf()), || {
             super::tracker_command(std::path::Path::new("resolved"), &args)
         }),
-        scoped
+        Some(scoped)
     );
     for unnamed in [
         std::path::PathBuf::from(crate::test_native_path::non_utf8_component()),
         std::path::PathBuf::from("selected\ntracker"),
     ] {
-        assert_eq!(super::tracker_command(&unnamed, &args), plain);
+        assert_eq!(super::tracker_command(&unnamed, &args), None);
     }
 }

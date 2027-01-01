@@ -194,6 +194,9 @@ pub struct UpdateOptions {
     pub expected_result: Option<String>,
     /// Replacement observed outcome.
     pub actual_result: Option<String>,
+    /// The author comes from the environment or the settings and not from the
+    /// caller, so the recovery commands of a refusal leave it out.
+    pub author_resolved: bool,
 }
 
 /// Request accepted by the native comment-append mutation surface.
@@ -284,6 +287,12 @@ pub struct MutationResult {
     /// Published close field names, retained for composition counts.
     #[serde(skip)]
     pub close_changed_fields: Vec<String>,
+    /// What an update reports beside its item, such as the closure evidence it cleared.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// The claim of another principal that an update cleared with the end of the item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub released_claim: Option<Value>,
     /// Post-mutation canonical item.
     pub item: ItemDocument,
     /// Item path relative to the tracker root.
@@ -1012,11 +1021,13 @@ fn sync_replacement(path: &Path) -> Result<(), PmRustError> {
     }
 }
 
-/// Checks an unterminated history tail before the caller publishes any changes.
+/// Checks an unterminated history tail before the caller publishes any changes. `pending`
+/// tells that a journal still holds a change of the item, which the repeated command records.
 fn history_append_separator(
     pm_root: &Path,
     path: &Path,
     id: &str,
+    pending: bool,
 ) -> Result<&'static str, PmRustError> {
     let tail = match read_unterminated_history_tail(path) {
         Ok(Some(tail)) => tail,
@@ -1062,19 +1073,37 @@ fn history_append_separator(
     );
     let next_steps = if let Some([preview, salvage, repair]) = repairs.as_deref() {
         use std::fmt::Write as _;
+        let preview = format!(
+            "Run {preview} to see what is removed: the incomplete line, and no complete record. When it refuses, restore the history from version control or a backup instead."
+        );
+        // Another record of the pending change would make the repeated command store it twice.
+        let (with, steps) = if pending {
+            (
+                salvage.clone(),
+                vec![
+                    preview,
+                    format!(
+                        "Run {salvage} to remove it, then repeat the command. It records the change that is still pending."
+                    ),
+                ],
+            )
+        } else {
+            (
+                format!("{salvage} and {repair}"),
+                vec![
+                    preview,
+                    format!("Run {salvage} to remove it."),
+                    format!(
+                        "Run {repair}, then repeat the command. It records a change the item already holds and its history does not, and changes nothing when there is none."
+                    ),
+                ],
+            )
+        };
         let _ = write!(
             detail,
-            " Repair the history with {salvage} and {repair}, or restore it when the salvage refuses, then repeat the command."
+            " Repair the history with {with}, or restore it when the salvage refuses, then repeat the command."
         );
-        vec![
-            format!(
-                "Run {preview} to see what is removed: the incomplete line, and no complete record. When it refuses, restore the history from version control or a backup instead."
-            ),
-            format!("Run {salvage} to remove it."),
-            format!(
-                "Run {repair}, then repeat the command. It records a change the item already holds and its history does not, and changes nothing when there is none."
-            ),
-        ]
+        steps
     } else {
         vec!["Restore the history from version control or a backup before retrying.".to_owned()]
     };
@@ -1111,8 +1140,44 @@ fn read_unterminated_history_tail(path: &Path) -> std::io::Result<Option<Vec<u8>
     }
 }
 
+/// Reads a history as it is stored, also when its last line was cut off inside a character.
+fn read_history_bytes(path: &Path) -> Result<Vec<u8>, PmRustError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(source) if source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(source) => Err(PmRustError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// What a history still lacks of the record of a pending transaction. A record that was cut
+/// off while it was written is continued, so the change is recorded once.
+fn missing_history(
+    pm_root: &Path,
+    path: &Path,
+    id: &str,
+    stored: &[u8],
+    record: &str,
+) -> Result<Vec<u8>, PmRustError> {
+    let record = record.as_bytes();
+    if stored.ends_with(record) {
+        return Ok(Vec::new());
+    }
+    let last = stored
+        .rsplit(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    if !last.is_empty() && record.starts_with(last) {
+        return Ok(record[last.len()..].to_vec());
+    }
+    history_append_separator(pm_root, path, id, true)
+        .map(|separator| [separator.as_bytes(), record].concat())
+}
+
 /// Durably appends one history record, creating the stream when absent.
-fn append_history_line(path: &Path, separator: &str, line: &str) -> Result<(), PmRustError> {
+fn append_history_line(path: &Path, separator: &str, line: &[u8]) -> Result<(), PmRustError> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -1126,12 +1191,9 @@ fn append_history_line(path: &Path, separator: &str, line: &str) -> Result<(), P
     let bytes = if separator.is_empty() {
         std::borrow::Cow::Borrowed(line)
     } else {
-        std::borrow::Cow::Owned(format!("{separator}{line}"))
+        std::borrow::Cow::Owned([separator.as_bytes(), line].concat())
     };
-    let written = match file
-        .write_all(bytes.as_bytes())
-        .and_then(|()| file.sync_all())
-    {
+    let written = match file.write_all(&bytes).and_then(|()| file.sync_all()) {
         Ok(()) => Ok(()),
         Err(source) => Err(PmRustError::Io {
             path: path.to_path_buf(),
@@ -2165,7 +2227,7 @@ fn recover_mutation(
     let item_path = pm_root.join(&item_relative);
     let history_path = pm_root.join(&history_relative);
     let item = read_optional(&item_path)?;
-    let history = read_optional(&history_path)?;
+    let history = read_history_bytes(&history_path)?;
     validate_recovery_item(&item_path, &journal.item_bytes, id)?;
     // The journal records both the pre-mutation item hash and the post-mutation
     // item bytes, so recovery can tell three crash states apart:
@@ -2195,36 +2257,22 @@ fn recover_mutation(
         },
         None => false,
     };
-    // `history_needs_replay` is computed with `match` rather than
-    // `is_none_or(..)` for the same closure-free reason.
-    let history_needs_replay = match &history {
-        None => true,
-        Some(value) => !value.ends_with(&journal.history_bytes),
-    };
-    if item_is_after {
-        // The item half committed. Complete the history half if it has not.
-        if history_needs_replay {
-            let separator = history_append_separator(pm_root, &history_path, id)?;
-            append_history_line(&history_path, separator, &journal.history_bytes)?;
-        }
-    } else if item_is_before || item.is_none() {
-        // The crash happened before the item replace, or the item half was
-        // lost. Roll the whole transaction forward. `history_needs_replay` is
-        // always true here: when the item still holds the before-image (or is
-        // absent), `commit_mutation`'s write order (journal → item replace →
-        // history append → journal remove) guarantees the history append has
-        // not happened either, so the durable stream cannot already end with
-        // the journalled line. The check is therefore unnecessary in this arm
-        // and is omitted to avoid an unreachable false branch.
-        let separator = history_append_separator(pm_root, &history_path, id)?;
-        atomic_replace(&item_path, &journal.item_bytes)?;
-        append_history_line(&history_path, separator, &journal.history_bytes)?;
-    } else {
+    if !item_is_after && !item_is_before && item.is_some() {
         return Err(PmRustError::RecoveryConflict {
             id: id.to_owned(),
             reason: "durable item bytes match neither the pre-mutation nor post-mutation image"
                 .to_owned(),
         });
+    }
+    // Judge the history before the item changes, so a refusal leaves both halves as they are.
+    let missing = missing_history(pm_root, &history_path, id, &history, &journal.history_bytes)?;
+    if !item_is_after {
+        // The crash happened before the item replace, or the item half was
+        // lost. Roll the whole transaction forward.
+        atomic_replace(&item_path, &journal.item_bytes)?;
+    }
+    if !missing.is_empty() {
+        append_history_line(&history_path, "", &missing)?;
     }
     remove_file(&journal_path)?;
     // Both exits must agree on shape. The no-journal exit above returns paths
@@ -2630,83 +2678,199 @@ pub(crate) fn create_item(
     })
 }
 
-/// Prepares exactly apply's field replacement, retaining all foreign metadata.
-fn prepare_update_document(
-    before_document: &ItemDocument,
+/// An update as it will be stored, with what its receipt reports beside it.
+struct PreparedUpdate {
+    document: ItemDocument,
+    /// Evidence options that named no text where the item had none. The published receipt counts them.
+    blanks: usize,
+    warnings: Vec<String>,
+    released_claim: Option<Value>,
+}
+
+/// Whether an update names a field to store, apart from the status.
+fn names_fields(request: &UpdateItem, options: &UpdateOptions) -> bool {
+    options.resolution.is_some()
+        || options.expected_result.is_some()
+        || options.actual_result.is_some()
+        || request.title.is_some()
+        || request.description.is_some()
+        || request.priority.is_some()
+        || request.tags.is_some()
+        || request.body.is_some()
+}
+
+/// Gives a status the id that is stored for it, and refuses a name that no status has.
+fn resolve_status(
     request: &mut UpdateItem,
-    options: &UpdateOptions,
-    caller_principal: &str,
-    timestamp: &String,
-    settings: &MutationSettings,
     lifecycle: &crate::list_registry::Lifecycle,
-) -> Result<ItemDocument, PmRustError> {
-    validate_scalar_owner(settings, before_document, caller_principal)?;
-    if let Some(status) = &request.status {
-        validate_scalar_closure(settings, lifecycle, status, request.message.as_deref())?;
+) -> Result<(), PmRustError> {
+    let Some(status) = &mut request.status else {
+        return Ok(());
+    };
+    if lifecycle.known(status) {
+        *status = lifecycle.canonical(status);
+        return Ok(());
     }
+    let allowed = lifecycle.statuses();
+    Err(crate::collections::refusal(
+        format!(
+            "Invalid status value \"{status}\". Allowed: {}",
+            allowed.join(", ")
+        ),
+        2,
+        serde_json::json!({
+            "code": "invalid_argument_value",
+            "title": "Invalid argument value",
+            "required": "Use values that match documented command constraints.",
+            "flag": "--status",
+            "value": status,
+            "recovery": {"allowed_values": allowed},
+            "next_steps": [
+                format!("Allowed values: {}", allowed.join("|")),
+                "Run \"pm update --help\" to confirm command-specific constraints.",
+            ],
+            "examples": ["pm update --help"],
+        }),
+    ))
+}
+
+/// Refuses values that no stored item may hold, and an update without any value.
+fn validate_update(request: &mut UpdateItem, options: &UpdateOptions) -> Result<(), PmRustError> {
     if let Some(tags) = &mut request.tags {
         crate::collation::normalize_tags(tags);
     }
-    let mut document = before_document.clone();
-    if request
-        .title
-        .as_ref()
-        .is_some_and(|value| value.trim().is_empty())
-        || request
-            .status
-            .as_ref()
-            .is_some_and(|value| value.trim().is_empty())
+    if [&request.title, &request.status]
+        .into_iter()
+        .flatten()
+        .any(|value| value.trim().is_empty())
     {
         return Err(invalid_mutation("title and status must not be empty"));
     }
     if request.priority.is_some_and(|value| value > 4) {
         return Err(invalid_mutation("priority must be between 0 and 4"));
     }
-    let evidence = [
-        ("resolution", &options.resolution),
-        ("expected_result", &options.expected_result),
-        ("actual_result", &options.actual_result),
-    ];
-    let changed = evidence.iter().any(|(_, value)| value.is_some())
-        || request.title.is_some()
-        || request.description.is_some()
-        || request.status.is_some()
-        || request.priority.is_some()
-        || request.tags.is_some()
-        || request.body.is_some();
-    if !changed {
+    if request.status.is_none() && !names_fields(request, options) {
         return Err(invalid_mutation(
             "an update must provide at least one field to change",
         ));
     }
-    for (field, value) in evidence {
-        if let Some(value) = value {
-            document.metadata.extra.insert(
-                field.to_owned(),
-                crate::orientation::trim_control(value).into(),
-            );
+    Ok(())
+}
+
+/// Stores the named fields except the status and names those that differ from `before`. An
+/// evidence option without text removes the field; the published receipt counts it also
+/// where the item had none.
+fn apply_update_fields(
+    document: &mut ItemDocument,
+    before: &ItemDocument,
+    request: &UpdateItem,
+    options: &UpdateOptions,
+) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    for (field, value) in [
+        ("resolution", &options.resolution),
+        ("expected_result", &options.expected_result),
+        ("actual_result", &options.actual_result),
+    ] {
+        let Some(value) = value.as_deref().map(crate::orientation::trim_control) else {
+            continue;
+        };
+        if value.is_empty() {
+            document.metadata.extra.remove(field);
+        } else {
+            document
+                .metadata
+                .extra
+                .insert(field.to_owned(), value.into());
+        }
+        if before.metadata.extra.get(field).and_then(Value::as_str) != Some(value) {
+            changed.push(field);
         }
     }
+    let (stored, held) = (&mut document.metadata, &before.metadata);
     if let Some(title) = request.title.clone() {
-        document.metadata.title = title;
+        stored.title = title;
     }
     if let Some(description) = request.description.clone() {
-        document.metadata.description = description;
-    }
-    if let Some(status) = request.status.clone() {
-        document.metadata.status = status;
+        stored.description = description;
     }
     if let Some(priority) = request.priority {
-        document.metadata.priority = priority;
+        stored.priority = priority;
     }
     if let Some(tags) = request.tags.clone() {
-        document.metadata.tags = tags;
+        stored.tags = tags;
     }
     if let Some(body) = request.body.clone() {
         document.body = body;
     }
-    document.metadata.updated_at.clone_from(timestamp);
-    Ok(document)
+    let stored = &document.metadata;
+    changed.extend(
+        [
+            ("title", stored.title != held.title),
+            ("description", stored.description != held.description),
+            ("priority", stored.priority != held.priority),
+            ("tags", stored.tags != held.tags),
+            ("body", document.body != before.body),
+        ]
+        .into_iter()
+        .filter(|(_, differs)| *differs)
+        .map(|(field, _)| field),
+    );
+    changed
+}
+
+/// Applies an update that does not close the item. `earlier` is what an ended item held in
+/// its last active state, for an update that returns it to active work.
+#[allow(clippy::too_many_arguments)]
+fn prepare_update_document(
+    before_document: &ItemDocument,
+    request: &UpdateItem,
+    options: &UpdateOptions,
+    caller_principal: &str,
+    timestamp: &str,
+    lifecycle: &crate::list_registry::Lifecycle,
+    earlier: Option<ended_state::StateBeforeEnd>,
+) -> PreparedUpdate {
+    let mut document = before_document.clone();
+    let from = before_document.metadata.status.as_str();
+    let mut returned = None;
+    if let Some(status) = &request.status {
+        document.metadata.status.clone_from(status);
+        if lifecycle.terminal(from) && !lifecycle.terminal(status) {
+            returned = Some(ended_state::return_to_work(&mut document, earlier));
+        }
+        ended_state::settle_completion(&mut document, from, lifecycle, timestamp);
+    }
+    // A value the same update names wins over what the history brings back.
+    let blanks = apply_update_fields(&mut document, before_document, request, options)
+        .into_iter()
+        .filter(|field| ["resolution", "expected_result", "actual_result"].contains(field))
+        .filter(|field| {
+            !before_document.metadata.extra.contains_key(*field)
+                && !document.metadata.extra.contains_key(*field)
+        })
+        .count();
+    let mut warnings = Vec::new();
+    let mut released_claim = None;
+    if lifecycle.cancels(&document.metadata.status) {
+        released_claim = released_claim_by_other(before_document, caller_principal);
+        if let Some(released) = &released_claim {
+            warnings.push(claim_released_warning(&document.metadata.id, released));
+        }
+        for field in ["claim_principal", "assignee"] {
+            document.metadata.extra.remove(field);
+        }
+    }
+    if let Some(returned) = returned {
+        warnings.extend(returned.report(&document).warnings);
+    }
+    timestamp.clone_into(&mut document.metadata.updated_at);
+    PreparedUpdate {
+        document,
+        blanks,
+        warnings,
+        released_claim,
+    }
 }
 
 /// Uses apply's author, clock, normalization and document encoder without writes.
@@ -2720,30 +2884,25 @@ pub(crate) fn prepare_update_preview(
     let settings = decode_mutation_settings(settings_bytes)?;
     // Previews never inherit an ambient session: the batch author is the caller.
     let principal = request.author.trim().to_owned();
+    let options = UpdateOptions::default();
+    validate_scalar_owner(&settings, before, &principal)?;
+    if let Some(status) = &request.status {
+        validate_scalar_closure(&settings, lifecycle, status, request.message.as_deref())?;
+    }
+    validate_update(&mut request, &options)?;
+    // Admission refuses a status change of an ended item, so no earlier state comes back here.
     let document = prepare_update_document(
-        before,
-        &mut request,
-        &UpdateOptions::default(),
-        &principal,
-        &timestamp,
-        &settings,
-        lifecycle,
-    )?;
+        before, &request, &options, &principal, &timestamp, lifecycle, None,
+    )
+    .document;
     canonical_item_bytes(&document).map(|_| document)
-}
-
-/// Applies one validated field update to an existing item in place.
-pub(crate) fn update_item(
-    pm_root: &Path,
-    request: UpdateItem,
-) -> Result<MutationResult, PmRustError> {
-    update_item_with_options(pm_root, request, &UpdateOptions::default())
 }
 
 /// Applies evidence and ordinary fields in the same locked update.
 pub(crate) fn update_item_with_options(
     pm_root: &Path,
-    mut request: UpdateItem,
+    display_root: &Path,
+    request: UpdateItem,
     options: &UpdateOptions,
 ) -> Result<MutationResult, PmRustError> {
     let settings = read_settings(pm_root)?;
@@ -2793,29 +2952,183 @@ pub(crate) fn update_item_with_options(
     }
     // The stored document must be read under the lock so no writer ever
     // applies changes to stale bytes.
+    let locked = LockedItem {
+        lock: &lock,
+        item_path: &item_path,
+        history_path: &history_path,
+        before: &before_document,
+    };
+    update_locked(
+        pm_root,
+        display_root,
+        request,
+        options,
+        &settings,
+        timestamp,
+        &locked,
+    )
+}
+
+/// Applies an update to the item that its lock protects, or closes the item with it.
+fn update_locked(
+    pm_root: &Path,
+    display_root: &Path,
+    mut request: UpdateItem,
+    options: &UpdateOptions,
+    settings: &MutationSettings,
+    timestamp: String,
+    locked: &LockedItem<'_>,
+) -> Result<MutationResult, PmRustError> {
+    let before = locked.before;
     let lifecycle = crate::list_registry::Lifecycle::load(pm_root)?;
     let principal = crate::ownership::caller_principal(&request.author);
-    let document = prepare_update_document(
-        &before_document,
-        &mut request,
-        options,
-        &principal,
-        &timestamp,
-        &settings,
-        &lifecycle,
+    let from = before.metadata.status.as_str();
+    // GH-1628: naming the close status of a closed item again is no second closure.
+    let repeats = request
+        .status
+        .take_if(|status| lifecycle.closes(status) && lifecycle.closes(from))
+        .is_some();
+    if repeats && !names_fields(&request, options) {
+        return Ok(unchanged_result(pm_root, locked));
+    }
+    validate_scalar_owner(settings, before, &principal)?;
+    resolve_status(&mut request, &lifecycle)?;
+    validate_update(&mut request, options)?;
+    if request
+        .status
+        .as_deref()
+        .is_some_and(|status| lifecycle.closes(status))
+    {
+        let closing = closing_request(&request, options);
+        let plan = plan_close(pm_root, display_root, &closing, timestamp, true)?;
+        let edits = Some((&request, options));
+        return close_locked(
+            pm_root,
+            display_root,
+            &closing,
+            settings,
+            plan,
+            edits,
+            locked,
+        );
+    }
+    let returns = lifecycle.terminal(from)
+        && request
+            .status
+            .as_deref()
+            .is_some_and(|status| !lifecycle.terminal(status));
+    let earlier = if returns {
+        let history = crate::orientation::records_at(pm_root, &request.id)?;
+        ended_state::before_end(&history, &lifecycle)
+    } else {
+        None
+    };
+    let mut prepared = prepare_update_document(
+        before, &request, options, &principal, &timestamp, &lifecycle, earlier,
+    );
+    if repeats {
+        prepared.warnings.push(TERMINAL_STATE_UNCHANGED.to_owned());
+    }
+    let _gate = fence_item(
+        pm_root,
+        &request.id,
+        locked.lock,
+        settings.locks.ttl_seconds,
     )?;
-    let _gate = fence_item(pm_root, &request.id, &lock, settings.locks.ttl_seconds)?;
-    commit_mutation(
+    let mut result = commit_mutation(
         pm_root,
         "update",
-        &before_document,
-        document,
+        before,
+        prepared.document,
         &timestamp,
         &request.author,
         request.provenance_role.as_deref(),
         request.message.as_deref(),
-        &item_path,
-        &history_path,
+        locked.item_path,
+        locked.history_path,
+    )?;
+    result.update_changed_field_count += prepared.blanks;
+    result.warnings = ownership_warning(settings, before, &principal)
+        .into_iter()
+        .chain(prepared.warnings)
+        .collect();
+    result.released_claim = prepared.released_claim;
+    Ok(result)
+}
+
+/// Reports an update that repeats the closed state an item already has.
+const TERMINAL_STATE_UNCHANGED: &str = "terminal_state_unchanged";
+
+/// The locked item a writer judges, with the files it is stored in.
+struct LockedItem<'a> {
+    lock: &'a ItemLock,
+    item_path: &'a Path,
+    history_path: &'a Path,
+    before: &'a ItemDocument,
+}
+
+/// The receipt of an update that found nothing to write.
+fn unchanged_result(pm_root: &Path, locked: &LockedItem<'_>) -> MutationResult {
+    MutationResult {
+        update_changed_field_count: 0,
+        close_receipt: None,
+        close_changed_fields: Vec::new(),
+        warnings: vec![TERMINAL_STATE_UNCHANGED.to_owned()],
+        released_claim: None,
+        item: locked.before.clone(),
+        item_path: relative_to_tracker(pm_root, locked.item_path),
+        history_path: relative_to_tracker(pm_root, locked.history_path),
+        after_hash: history::document_hash(&OrderedDocument::from_document(locked.before)),
+    }
+}
+
+/// The closure that an update to the close status asks for. Its message is the reason.
+fn closing_request(request: &UpdateItem, options: &UpdateOptions) -> CloseItem {
+    CloseItem {
+        id: request.id.clone(),
+        reason: request.message.clone().unwrap_or_default(),
+        author: request.author.clone(),
+        timestamp: request.timestamp.clone(),
+        provenance_role: request.provenance_role.clone(),
+        force_stale_lock: request.force_stale_lock,
+        fields: CloseFields {
+            message: request.message.clone(),
+            author_resolved: options.author_resolved,
+            ..CloseFields::default()
+        },
+    }
+}
+
+/// Warns about a write to the item of another holder where the tracker only warns.
+fn ownership_warning(
+    settings: &MutationSettings,
+    before: &ItemDocument,
+    caller_principal: &str,
+) -> Option<String> {
+    let owner = ownership_text(before, "assignee");
+    let held = ownership_text(before, "claim_principal");
+    let principal = if held.trim().is_empty() {
+        owner.trim()
+    } else {
+        held.trim()
+    };
+    (!owner.trim().is_empty()
+        && principal != caller_principal
+        && settings.governance.policy() == "warn")
+        .then(|| {
+            format!(
+                "ownership_warning:assignee_conflict:{}:{}",
+                before.metadata.id,
+                crate::AuthorIdentity::redact_credentials(owner.trim())
+            )
+        })
+}
+
+/// Names the claim of another principal that the end of an item clears.
+fn claim_released_warning(id: &str, released: &Value) -> String {
+    format!(
+        "claim_released:{id}:{}",
+        released["previous_assignee"].as_str().unwrap_or_default()
     )
 }
 
@@ -2949,6 +3262,7 @@ fn active_children_refusal(
     request: &CloseItem,
     children: &[String],
     failed_tests: bool,
+    routed: bool,
 ) -> PmRustError {
     let id = &request.id;
     let mut next_steps = vec![
@@ -2976,8 +3290,11 @@ fn active_children_refusal(
         }
         if failed_tests {
             next_steps.push("Where they may stay open, settle the linked tests first: they failed when they last ran, and --validate-close warn would pass over that as well.".to_owned());
+        } else if routed {
+            // No single command stores the other edits of an update and closes over open children.
+            next_steps.push("Where they may stay open, store the other fields with an update of their own, then close with pm close, --validate-close warn and the reason why.".to_owned());
         } else if let Some(retry) =
-            warn_close_command(scope, request, "<why the children may stay open>")
+            warn_close_command(scope, request, "<why the children may stay open>", None)
         {
             next_steps.push(format!(
                 "Where they may stay open, close with the reason why: {retry}"
@@ -2992,10 +3309,35 @@ fn active_children_refusal(
         2,
         serde_json::json!({
             "code": "close_validation_active_children",
-            "required": format!("Close, cancel or move the open children of {id}, then repeat the same close."),
+            "required": format!("Close, cancel or move the open children of {id}, then repeat the same {}.", if routed { "update" } else { "close" }),
             "why": "The item would say that its work is done while a part of it is still open.",
             "recovery": recovery,
             "next_steps": next_steps,
+        }),
+    )
+}
+
+/// Refuses a closing update without the evidence that the tracker requires.
+fn routed_evidence_refusal(id: &str, missing: &[&str], labels: &[String]) -> PmRustError {
+    let flags: Vec<String> = missing
+        .iter()
+        .map(|key| format!("--{}", key.replace('_', "-")))
+        .collect();
+    let required = format!(
+        "No changes were made. Repeat the same update so that it stores a value for {}, and drop any unset or schema field input that clears one.",
+        flags.join(", ")
+    );
+    close_refusal(
+        format!(
+            "Cannot close item {id}: missing {}. {required}",
+            labels.join(", ")
+        ),
+        2,
+        serde_json::json!({
+            "code": "close_validation_missing_fields",
+            "required": required,
+            "recovery": {"missing": flags},
+            "next_steps": [required],
         }),
     )
 }
@@ -3013,7 +3355,12 @@ fn caller_identity_args(request: &CloseItem) -> Vec<String> {
 }
 
 /// Replays supplied close options with a caller-provided exception reason.
-fn warn_close_command(mut args: Vec<String>, request: &CloseItem, reason: &str) -> Option<String> {
+fn warn_close_command(
+    mut args: Vec<String>,
+    request: &CloseItem,
+    reason: &str,
+    revision: Option<&str>,
+) -> Option<String> {
     let fields = &request.fields;
     args.extend(["close", &request.id, reason].map(str::to_owned));
     for (flag, value) in [
@@ -3029,6 +3376,7 @@ fn warn_close_command(mut args: Vec<String>, request: &CloseItem, reason: &str) 
         }
     }
     args.extend(caller_identity_args(request));
+    args.extend(revision.map(|hash| format!("--expect-hash={}={hash}", request.id)));
     args.extend(["--validate-close", "warn"].map(str::to_owned));
     crate::replay_command("pm", &args)
 }
@@ -3132,12 +3480,15 @@ fn close_failed_tests(document: &ItemDocument, settings: &Value, mode: &str) -> 
         .join(", ")
 }
 
-/// Applies the close validation policy to the latest failing linked-test receipts.
+/// Applies the close validation policy to the latest failing linked-test receipts. `routed`
+/// tells that an update closes the item, and `revision` which one that update expected.
 fn close_test_warning(
     display_root: &Path,
     request: &CloseItem,
     mode: &str,
     failures: &str,
+    routed: bool,
+    revision: Option<&str>,
 ) -> Result<String, PmRustError> {
     let id = &request.id;
     let scope = crate::refusal::mutation_recovery_scope(display_root);
@@ -3156,15 +3507,36 @@ fn close_test_warning(
         || "pm test --run on the same tracker".to_owned(),
         Clone::clone,
     );
+    // The recorded run changes the item, so a guard on the revision before it refuses the repeated write.
+    let guard = revision.map_or(
+        "",
+        |_| " with the item_hash that pm get reports after the run",
+    );
+    let (repeat, exception) = if routed {
+        (
+            "update",
+            "only pm close takes the reason why. It stores the closure and none of the other fields of this update",
+        )
+    } else {
+        ("close", "close with the reason why")
+    };
     let required = format!(
-        "Record a passing run of all linked tests with {action}, then repeat the same close."
+        "Record a passing run of all linked tests with {action}, then repeat the same {repeat}{guard}."
     );
     let mut next_steps = vec![required.clone()];
-    if let Some(retry) = scope
-        .and_then(|scope| warn_close_command(scope, request, "<why the failed run does not count>"))
-    {
+    // The closing summary of an update is its message, which the reason replaces.
+    let mut retried = request.clone();
+    retried.fields.message.take_if(|_| routed);
+    if let Some(retry) = scope.and_then(|scope| {
+        warn_close_command(
+            scope,
+            &retried,
+            "<why the failed run does not count>",
+            revision,
+        )
+    }) {
         next_steps.push(format!(
-            "Where the failure does not count, close with the reason why: {retry}"
+            "Where the failure does not count, {exception}: {retry}"
         ));
     }
     Err(close_refusal(
@@ -3508,20 +3880,34 @@ fn close_duplicate(
     Ok(Some(target_doc.metadata.id))
 }
 
-/// Closes one item with published metadata, validation, ownership and history semantics.
-#[allow(clippy::too_many_lines, clippy::needless_pass_by_value)]
-pub(crate) fn close_item(
+/// What a closure is decided on before its item is locked.
+struct ClosePlan {
+    timestamp: String,
+    /// Runtime settings with the schema files applied.
+    settings: Value,
+    lifecycle: crate::list_registry::Lifecycle,
+    mark: duplicate_mark::MarkSchema,
+    duplicate: Option<String>,
+    reason: Option<String>,
+    /// Closure validation: off, warn or strict.
+    mode: String,
+    completed: String,
+}
+
+/// Resolves the target, the reason and the clocks of a closure. `routed` tells that an
+/// update names the close status.
+fn plan_close(
     pm_root: &Path,
     display_root: &Path,
-    request: CloseItem,
-) -> Result<MutationResult, PmRustError> {
-    let settings = read_settings(pm_root)?;
-    let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
-    let (value, lifecycle) = crate::ownership::runtime_settings(pm_root).and_then(|value| {
+    request: &CloseItem,
+    timestamp: String,
+    routed: bool,
+) -> Result<ClosePlan, PmRustError> {
+    let (settings, lifecycle) = crate::ownership::runtime_settings(pm_root).and_then(|value| {
         crate::list_registry::Lifecycle::load(pm_root).map(|lifecycle| (value, lifecycle))
     })?;
-    let mark = duplicate_mark::schema(pm_root, &value)?;
-    let duplicate = close_duplicate(pm_root, display_root, &request, mark.clearable)?;
+    let mark = duplicate_mark::schema(pm_root, &settings)?;
+    let duplicate = close_duplicate(pm_root, display_root, request, mark.clearable)?;
     let duplicate_reason = duplicate.as_ref().map(|id| format!("Duplicate of {id}"));
     let reason = [
         Some(request.reason.as_str()),
@@ -3532,9 +3918,10 @@ pub(crate) fn close_item(
     .into_iter()
     .flatten()
     .map(str::trim)
-    .find(|text| !text.is_empty());
+    .find(|text| !text.is_empty())
+    .map(str::to_owned);
     if reason.is_none()
-        && value["governance"]["require_close_reason"]
+        && settings["governance"]["require_close_reason"]
             .as_bool()
             .unwrap_or(true)
     {
@@ -3542,14 +3929,72 @@ pub(crate) fn close_item(
             "Close reason text is required because governance.require_close_reason is enabled"
                 .to_owned(),
             2,
-            serde_json::json!({"code":"close_reason_required","required":"Provide an author-controlled closing summary as the reason, message, resolution, or duplicate target.","why":"governance.require_close_reason is enabled, so tools must not invent immutable closure evidence.","examples":["pm close <id> \"Done: <what changed and why>\"","pm close <id> --reason \"<closing summary>\"","pm close <id> -m \"<closing summary>\"","pm close <id> --duplicate-of <canonical-id>"],"next_steps":["Re-run the close operation with a closing summary.","To stop requiring reasons, run: pm config set governance-require-close-reason --policy disabled"]}),
+            close_reason_guidance(routed, &lifecycle.close_status()),
         ));
     }
-    let mode = close_mode(request.fields.validate_close.as_deref(), &value)?;
+    let mode = close_mode(request.fields.validate_close.as_deref(), &settings)?;
     let completed = match &request.fields.completed_at {
         Some(raw) => close_completion(raw, &timestamp)?,
         None => timestamp.clone(),
     };
+    Ok(ClosePlan {
+        timestamp,
+        settings,
+        lifecycle,
+        mark,
+        duplicate,
+        reason,
+        mode,
+        completed,
+    })
+}
+
+/// Says how to give the reason that the tracker requires, for a close or a closing update.
+fn close_reason_guidance(routed: bool, status: &str) -> Value {
+    let (operation, required, examples) = if routed {
+        (
+            "update",
+            "Provide an author-controlled closing summary as the close reason. A message counts as one unless the update unsets the reason.",
+            vec![
+                format!("pm update <id> --status {status} --close-reason \"<closing summary>\""),
+                format!("pm update <id> --status {status} --message \"<closing summary>\""),
+            ],
+        )
+    } else {
+        (
+            "close",
+            "Provide an author-controlled closing summary as the reason, message, resolution, or duplicate target.",
+            [
+                "pm close <id> \"Done: <what changed and why>\"",
+                "pm close <id> --reason \"<closing summary>\"",
+                "pm close <id> -m \"<closing summary>\"",
+                "pm close <id> --duplicate-of <canonical-id>",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )
+    };
+    serde_json::json!({
+        "code": "close_reason_required",
+        "required": required,
+        "why": "governance.require_close_reason is enabled, so tools must not invent immutable closure evidence.",
+        "examples": examples,
+        "next_steps": [
+            format!("Re-run the {operation} operation with a closing summary."),
+            "To stop requiring reasons, run: pm config set governance-require-close-reason --policy disabled",
+        ],
+    })
+}
+
+/// Closes an item, returning durable state and the published compact receipt.
+pub(crate) fn close_item(
+    pm_root: &Path,
+    display_root: &Path,
+    request: &CloseItem,
+) -> Result<MutationResult, PmRustError> {
+    let settings = read_settings(pm_root)?;
+    let timestamp = validate_mutation_request(&request.author, request.timestamp.as_deref())?;
+    let plan = plan_close(pm_root, display_root, request, timestamp, false)?;
     let lock = acquire_lock(
         pm_root,
         &request.id,
@@ -3570,12 +4015,56 @@ pub(crate) fn close_item(
     )?;
     #[cfg(test)]
     tests::after_item_read();
+    let locked = LockedItem {
+        lock: &lock,
+        item_path: &item_path,
+        history_path: &history_path,
+        before: &before,
+    };
+    close_locked(
+        pm_root,
+        display_root,
+        request,
+        &settings,
+        plan,
+        None,
+        &locked,
+    )
+}
+
+/// Writes one closure of a locked item. The other fields of a closing update are its
+/// `edits`, so a refusal of either leaves the item as it was.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Keep closure validation and receipt assembly in published commit order"
+)]
+fn close_locked(
+    pm_root: &Path,
+    display_root: &Path,
+    request: &CloseItem,
+    settings: &MutationSettings,
+    plan: ClosePlan,
+    edits: Option<(&UpdateItem, &UpdateOptions)>,
+    locked: &LockedItem<'_>,
+) -> Result<MutationResult, PmRustError> {
+    let ClosePlan {
+        timestamp,
+        settings: value,
+        lifecycle,
+        mark,
+        duplicate,
+        reason,
+        mode,
+        completed,
+    } = plan;
+    let before = locked.before;
     // GH-1904: a canceled item closes under the ordinary rules; only a second closure of an
     // item already in the close status is a repeat closure (terminal_state_conflict).
     if lifecycle.closes(&before.metadata.status) && !request.fields.force {
         let mut context = serde_json::json!({"code":"terminal_state_conflict"});
         if let Some(recovery) =
-            close_evidence_guidance(display_root, &before, Some(&request.fields), false)
+            close_evidence_guidance(display_root, before, Some(&request.fields), false)
         {
             context["recovery"] = recovery;
         }
@@ -3588,8 +4077,9 @@ pub(crate) fn close_item(
             context,
         ));
     }
-    let owner = ownership_text(&before, "assignee");
-    let principal = ownership_text(&before, "claim_principal");
+    let routed = edits.is_some();
+    let owner = ownership_text(before, "assignee");
+    let principal = ownership_text(before, "claim_principal");
     let principal = if principal.is_empty() {
         owner.as_str()
     } else {
@@ -3619,10 +4109,8 @@ pub(crate) fn close_item(
             ));
         }
     }
-    let released_claim = released_claim_by_other(
-        &before,
-        &crate::ownership::caller_principal(&request.author),
-    );
+    let released_claim =
+        released_claim_by_other(before, &crate::ownership::caller_principal(&request.author));
     let mut document = before.clone();
     // GH-1936: the mark of an earlier closure leaves with that closure. Only a schema field
     // that stores the mark puts one on active work on purpose.
@@ -3631,6 +4119,9 @@ pub(crate) fn close_item(
     } else {
         duplicate_mark::drop_earlier(&mut document)
     };
+    let edited = edits.map_or_else(Vec::new, |(update, options)| {
+        apply_update_fields(&mut document, before, update, options)
+    });
     let mut inline = Vec::new();
     for (key, option) in [
         ("resolution", &request.fields.resolution),
@@ -3671,6 +4162,9 @@ pub(crate) fn close_item(
             .iter()
             .map(|key| format!("{key} (--{})", key.replace('_', "-")))
             .collect();
+        if mode == "strict" && routed {
+            return Err(routed_evidence_refusal(&request.id, &missing, &labels));
+        }
         if mode == "strict" {
             let recovery =
                 close_evidence_guidance(display_root, &document, None, false).unwrap_or_default();
@@ -3706,9 +4200,10 @@ pub(crate) fn close_item(
         if mode == "strict" {
             return Err(active_children_refusal(
                 display_root,
-                &request,
+                request,
                 &children,
                 !failed_tests.is_empty(),
+                routed,
             ));
         }
         warnings.push(format!(
@@ -3723,11 +4218,14 @@ pub(crate) fn close_item(
         ));
     }
     if !failed_tests.is_empty() {
+        let revision = history::document_hash(&OrderedDocument::from_document(before));
         warnings.push(close_test_warning(
             display_root,
-            &request,
+            request,
             &mode,
             &failed_tests,
+            routed,
+            edits.and_then(|(_, options)| options.expect_hash.as_ref().map(|_| revision.as_str())),
         )?);
     }
     // GH-1904: a closure stores its own reason and completion time, so the ones that
@@ -3761,7 +4259,7 @@ pub(crate) fn close_item(
         document
             .metadata
             .extra
-            .insert("close_reason".to_owned(), Value::String(reason.to_owned()));
+            .insert("close_reason".to_owned(), Value::String(reason));
         changed.push("close_reason");
     }
     changed.extend(inline);
@@ -3775,11 +4273,7 @@ pub(crate) fn close_item(
         }
     }
     if let Some(released) = &released_claim {
-        warnings.push(format!(
-            "claim_released:{}:{}",
-            request.id,
-            released["previous_assignee"].as_str().unwrap_or_default()
-        ));
+        warnings.push(claim_released_warning(&request.id, released));
     }
     let previous_blocker = ownership_text(&document, "blocked_by");
     let mut blockers = Vec::new();
@@ -3813,13 +4307,14 @@ pub(crate) fn close_item(
             blockers.join(",")
         ));
     }
-    // The receipt also names evidence that was dropped and not written again.
+    // The receipt also names evidence that was dropped and not written again, and other edits.
     dropped.extend(
         unmarked
             .into_iter()
             .filter(|(key, value)| document.metadata.extra.get(*key) != Some(value))
             .map(|(key, _)| key),
     );
+    dropped.extend(edited);
     for key in dropped {
         if !changed.contains(&key) {
             changed.push(key);
@@ -3870,22 +4365,34 @@ pub(crate) fn close_item(
     if let Some(released) = released_claim {
         receipt["released_claim"] = released;
     }
-    let _gate = fence_item(pm_root, &request.id, &lock, settings.locks.ttl_seconds)?;
+    let _gate = fence_item(
+        pm_root,
+        &request.id,
+        locked.lock,
+        settings.locks.ttl_seconds,
+    )?;
     let mut result = commit_mutation_with_context(
         pm_root,
         "close",
-        &before,
+        before,
         document,
         &timestamp,
         &request.author,
         request.provenance_role.as_deref(),
         request.fields.message.as_deref(),
-        &item_path,
-        &history_path,
+        locked.item_path,
+        locked.history_path,
         Some(
             serde_json::json!({"completion":{"timestamp":completion["timestamp"],"source":completion["source"]}}),
         ),
     )?;
+    if routed {
+        warnings.push("auto_routed_from_update_to_close".to_owned());
+        result.update_changed_field_count = changed.len();
+        result.warnings = warnings;
+        result.released_claim = receipt.get("released_claim").cloned();
+        return Ok(result);
+    }
     result.close_changed_fields = changed.into_iter().map(str::to_owned).collect();
     result.close_receipt = Some(receipt);
     Ok(result)
@@ -4803,7 +5310,7 @@ pub(crate) fn lifecycle_status(
     let mut document = before.clone();
     let mut changed = usize::from(document.metadata.status != status);
     if let Some(earlier) = ended {
-        let returned = ended_state::return_to_work(&mut document, earlier);
+        let returned = ended_state::return_to_work(&mut document, earlier).report(&document);
         changed += returned.changed;
         admission.warnings.extend(returned.warnings);
     }
@@ -4924,7 +5431,8 @@ fn acquire_session_lock(
             "session-state",
             "session-state",
             ttl_seconds,
-            LockReclaim::Forced,
+            // No caller asks for force here, so an unreadable receipt stays held.
+            LockReclaim::Automatic,
             &now(),
         )
     })
@@ -5092,7 +5600,7 @@ fn commit_mutation_with_context(
     history_path: &Path,
     context: Option<Value>,
 ) -> Result<MutationResult, PmRustError> {
-    let separator = history_append_separator(pm_root, history_path, &document.metadata.id)?;
+    let separator = history_append_separator(pm_root, history_path, &document.metadata.id, false)?;
     canonical_item_bytes(&document).and_then(|item_bytes| {
         let before_ordered = OrderedDocument::from_document(before_document);
         let after_ordered = OrderedDocument::from_document(&document);
@@ -5163,6 +5671,8 @@ fn commit_mutation_with_context(
             },
             close_receipt: None,
             close_changed_fields: Vec::new(),
+            warnings: Vec::new(),
+            released_claim: None,
             item: document,
             item_path: relative_to_tracker(pm_root, item_path),
             history_path: relative_to_tracker(pm_root, history_path),
@@ -5170,7 +5680,7 @@ fn commit_mutation_with_context(
         };
         atomic_write(&journal_path, &journal_bytes)
             .and_then(|()| atomic_replace(item_path, &item_bytes))
-            .and_then(|()| append_history_line(history_path, separator, &history_bytes))
+            .and_then(|()| append_history_line(history_path, separator, history_bytes.as_bytes()))
             .and_then(|()| remove_file(&journal_path))
             .map(|()| result)
     })

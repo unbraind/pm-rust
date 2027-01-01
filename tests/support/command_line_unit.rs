@@ -309,5 +309,20 @@ fn paths_lead_from_the_current_directory() -> Result<(), Box<dyn std::error::Err
         Path::new("locks").display().to_string()
     );
     assert_eq!(path_from_current_directory(Path::new("")), "");
+    // A canonical path leads from here as well, and another volume is named as Node does.
+    let canonical = std::fs::canonicalize(&root)?.join("locks");
+    assert_eq!(path_from_current_directory(&canonical), "locks");
+    for (canonical, ordinary) in [
+        (r"\\?\Q:\tracker\locks", r"Q:\tracker\locks"),
+        (r"\\?\UNC\host\share\locks", r"\\host\share\locks"),
+        ("/tracker/locks", "/tracker/locks"),
+    ] {
+        assert_eq!(
+            without_namespace(Path::new(canonical)),
+            PathBuf::from(ordinary)
+        );
+    }
+    let unnamed = PathBuf::from(crate::test_native_path::non_utf8_component());
+    assert_eq!(without_namespace(&unnamed), unnamed);
     Ok(())
 }

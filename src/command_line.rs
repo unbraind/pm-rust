@@ -159,14 +159,27 @@ pub(crate) fn exact_tracker_args(root: &std::path::Path) -> Option<Vec<String>> 
 /// Names a path the way a command in the current directory takes it, or as it is
 /// where no relative path leads to it.
 pub(crate) fn path_from_current_directory(target: &std::path::Path) -> String {
+    // A tracker is known by its canonical path. Windows spells that one with a namespace
+    // prefix and long names, so the directory is compared in the same spelling.
     let absolute = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
         .and_then(|from| std::path::absolute(target).map(|target| (from, target)));
     absolute
         .ok()
-        .and_then(|(from, target)| relative_path(&from, &target))
-        .unwrap_or_else(|| target.to_path_buf())
+        .and_then(|(from, target)| {
+            relative_path(&without_namespace(&from), &without_namespace(&target))
+        })
+        .unwrap_or_else(|| without_namespace(target))
         .display()
         .to_string()
+}
+
+/// Spells a path as Node does, without the namespace prefix of a canonical Windows path.
+fn without_namespace(path: &std::path::Path) -> std::path::PathBuf {
+    path.to_str().map_or_else(
+        || path.to_path_buf(),
+        |text| crate::pagination::query_root(text).into(),
+    )
 }
 
 /// Leads from one absolute directory to another path on the same volume.

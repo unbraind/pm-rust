@@ -2179,23 +2179,63 @@ fn incomplete_session_receipt_is_contention_like_the_oracle()
                 .open(path)?
                 .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(600))?;
         }
-        let expected = published_run(&fixture.driver, fixture.node.path(), &args)?;
-        let actual = native_command(fixture.rust.path(), &args).output()?;
-        for output in [&expected, &actual] {
-            assert_eq!(output.status.code(), Some(0));
-            let receipt: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-            assert_eq!(
-                receipt["warnings"],
-                serde_json::json!(["claim_semantic_attribution_unrecorded"])
-            );
-            assert!(
-                receipt["suggestions"][0]
-                    .as_str()
-                    .is_some_and(|text| text.contains("was not updated (lock_conflict)")),
-                "{receipt}"
-            );
+        assert_session_contention(&fixture, &args)?;
+    }
+    Ok(())
+}
+
+/// Both CLIs save the claim and report that the held session lock delays its attribution.
+fn assert_session_contention(
+    fixture: &Fixture,
+    args: &[&str],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let expected = published_run(&fixture.driver, fixture.node.path(), args)?;
+    let actual = native_command(fixture.rust.path(), args).output()?;
+    for output in [&expected, &actual] {
+        assert_eq!(output.status.code(), Some(0));
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(
+            receipt["warnings"],
+            serde_json::json!(["claim_semantic_attribution_unrecorded"])
+        );
+        assert!(
+            receipt["suggestions"][0]
+                .as_str()
+                .is_some_and(|text| text.contains("was not updated (lock_conflict)")),
+            "{receipt}"
+        );
+    }
+    fixture.compare_bytes()
+}
+
+/// A session receipt that cannot be read stays held at any age, because no option forces it.
+#[cfg(unix)]
+#[test]
+fn unreadable_session_receipt_stays_held_like_the_oracle() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    let claim = ["claim", "sample-own", "--author", "alpha", "--json"];
+    for args in [claim.to_vec(), [&claim[..], &["--force"]].concat()] {
+        let Some(fixture) = Fixture::new("none")? else {
+            return Ok(());
+        };
+        let receipt = ".agents/pm/locks/session-state.lock";
+        for root in [fixture.node.path(), fixture.rust.path()] {
+            let path = root.join(receipt);
+            fs::write(&path, "{}")?;
+            fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
         }
-        fixture.compare_bytes()?;
+        assert_session_contention(&fixture, &args)?;
+        for root in [fixture.node.path(), fixture.rust.path()] {
+            assert!(root.join(receipt).exists(), "{args:?}");
+        }
     }
     Ok(())
 }

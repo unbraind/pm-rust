@@ -594,9 +594,11 @@ fn mutation_guards_reject_invalid_requests() -> Result<(), Box<dyn std::error::E
         provenance_role: None,
         force_stale_lock: false,
     });
+    // The published CLI refuses a blank status like any other name that no status has.
     assert!(matches!(
         blank_status,
-        Err(PmRustError::InvalidMutationRequest { .. })
+        Err(PmRustError::CommandRefusal { exit_code: 2, context, .. })
+            if context["code"] == "invalid_argument_value" && context["value"] == ""
     ));
 
     // A blank author is refused before any durable state moves.

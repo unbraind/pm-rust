@@ -51,6 +51,45 @@ fn configured_roles_and_defaults() -> Result<(), Box<dyn std::error::Error>> {
     assert!(registry.terminal("abandoned"));
     assert!(registry.terminal("archived"));
 
+    // The configured canceling status wins over the role, and its aliases name it as well.
+    for (schema, canceling, other) in [
+        (Value::Null, "cancelled", "closed"),
+        (
+            json!({"statuses":[
+                {"id":"stopped","roles":["terminal"]},
+                {"id":"dropped","roles":["terminal_canceled","default_cancel"]}
+            ]}),
+            "dropped",
+            "stopped",
+        ),
+        (
+            json!({"statuses":[
+                {"id":"stopped","roles":["terminal"],"aliases":["halted"]},
+                {"id":"dropped","roles":["terminal_canceled","default_cancel"]}
+            ],"workflow":{"canceled_status":"Halted"}}),
+            "stopped",
+            "dropped",
+        ),
+        (
+            json!({"workflow":{"canceled_status":" "}}),
+            "canceled",
+            "closed",
+        ),
+    ] {
+        let registry = Lifecycle::load(fixture(&json!({"schema":schema}))?.path())?;
+        assert!(registry.cancels(canceling), "{canceling}");
+        assert!(!registry.cancels(other), "{other}");
+    }
+    // A status may declare the second spelling of the built-in name for itself.
+    let declared = json!({"statuses":[
+        {"id":"canceled","roles":["terminal_canceled"],"order":2},
+        {"id":"left","roles":["terminal"],"aliases":["cancelled"],"order":1},
+        {"id":"also","roles":["active"],"order":1}
+    ]});
+    let registry = Lifecycle::load(fixture(&json!({"schema":declared}))?.path())?;
+    assert_eq!(registry.canonical("Cancelled"), "left");
+    assert_eq!(registry.statuses(), ["also", "left", "canceled"]);
+
     let directory = fixture(&json!({"schema":{"workflow":{"in_progress_status":" "}}}))?;
     assert_eq!(
         Lifecycle::load(directory.path())?.activity_progress_status(),

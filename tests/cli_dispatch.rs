@@ -66,7 +66,7 @@ fn ownership_dispatch_preserves_configuration_and_alias_failures()
         expect_err(
             &workspace,
             &[command, "sample-missing", "--author", "cli-agent", "--json"],
-            "pm item not found",
+            "Item sample-missing not found",
         )?;
     }
     Ok(())
@@ -428,7 +428,11 @@ fn list_and_get_dispatch_over_real_processes() -> Result<(), Box<dyn std::error:
         assert!(!output.stdout.is_empty());
         assert!(output.stderr.is_empty());
     }
-    expect_err(&workspace, &["get", "sample-missing"], "pm item not found")?;
+    expect_err(
+        &workspace,
+        &["get", "sample-missing"],
+        "Item sample-missing not found",
+    )?;
     Ok(())
 }
 
@@ -1235,7 +1239,11 @@ fn parser_refusals_exit_with_diagnostics() -> Result<(), Box<dyn std::error::Err
     // A tracked workspace whose requested item is absent fails with
     // item-not-found. The no-tracker case is covered by the absolute
     // `--workspace` invocation above.
-    expect_err(&workspace, &["get", "sample-missing"], "pm item not found")?;
+    expect_err(
+        &workspace,
+        &["get", "sample-missing"],
+        "Item sample-missing not found",
+    )?;
     for controls in [
         vec!["--status", "open,closed"],
         vec!["--type", "Task,Issue"],

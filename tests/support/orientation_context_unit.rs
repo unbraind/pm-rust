@@ -2078,14 +2078,15 @@ fn context_derived_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> {
     };
     for (manifest_row, delta_row, refuses) in [
         (Value::Null, None, true),
-        (manifest_row(9, "one"), None, true),
+        // An index in another format is rebuilt, so the snapshot is not current to it.
+        (manifest_row(9, "one"), None, false),
         (manifest_row(10, "one"), None, true),
         (manifest_row(10, "two"), None, false),
         (manifest_row(10, "one"), Some(Value::Null), true),
         (
             manifest_row(10, "one"),
             Some(delta_row(9, "schema", "one")),
-            true,
+            false,
         ),
         (
             manifest_row(10, "one"),

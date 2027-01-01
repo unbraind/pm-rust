@@ -41,6 +41,12 @@ pub(super) struct StateBeforeEnd {
     plan_mode: Option<String>,
 }
 
+/// An item as it was before its return to active work, and what the history gave back.
+pub(super) struct Return {
+    before: serde_json::Map<String, Value>,
+    results: Vec<(&'static str, Value)>,
+}
+
 /// The effects of a return to active work.
 pub(super) struct Returned {
     /// How many metadata fields changed.
@@ -135,9 +141,8 @@ fn holds(value: Option<&Value>) -> bool {
 pub(super) fn return_to_work(
     document: &mut ItemDocument,
     earlier: Option<StateBeforeEnd>,
-) -> Returned {
+) -> Return {
     let StateBeforeEnd { results, plan_mode } = earlier.unwrap_or_default();
-    let id = document.metadata.id.clone();
     let plan = document
         .metadata
         .item_type
@@ -152,25 +157,9 @@ pub(super) fn return_to_work(
             metadata.remove(key);
         }
     }
-    for (key, value) in results {
-        metadata.insert(key.to_owned(), value);
+    for (key, value) in &results {
+        metadata.insert((*key).to_owned(), value.clone());
     }
-    let restored = RESULTS
-        .into_iter()
-        .filter(|key| metadata.contains_key(*key) && metadata.get(*key) != before.get(*key))
-        .collect::<Vec<_>>();
-    let cleared = EVIDENCE
-        .into_iter()
-        .filter(|key| {
-            holds(before.get(*key)) && (!holds(metadata.get(*key)) || restored.contains(key))
-        })
-        .collect::<Vec<_>>();
-    let mut changed = EVIDENCE
-        .into_iter()
-        .filter(|key| {
-            before.contains_key(*key) && !metadata.contains_key(*key) || restored.contains(key)
-        })
-        .count();
     if plan
         && metadata
             .get("plan_mode")
@@ -181,22 +170,73 @@ pub(super) fn return_to_work(
             .filter(|mode| OPEN_PLAN_MODES.contains(&mode.as_str()))
             .unwrap_or_else(|| "draft".to_owned());
         metadata.insert("plan_mode".to_owned(), Value::String(mode));
-        changed += 1;
     }
-    let mut warnings = Vec::new();
-    if !cleared.is_empty() {
-        warnings.push(format!(
-            "terminal_evidence_cleared:{id}:{}:pm item reopen {id} \"<reason>\" keeps the closure as recurrence evidence",
-            cleared.join(",")
-        ));
+    Return { before, results }
+}
+
+impl Return {
+    /// Compares the item as it will be stored with the one that had ended. A result that the
+    /// same write names is an edit of its own and was not brought back.
+    pub(super) fn report(&self, document: &ItemDocument) -> Returned {
+        let id = &document.metadata.id;
+        let after = &document.metadata.extra;
+        let restored = self
+            .results
+            .iter()
+            .filter(|(key, value)| {
+                after.get(*key) == Some(value) && self.before.get(*key) != Some(value)
+            })
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>();
+        let cleared = EVIDENCE
+            .into_iter()
+            .filter(|key| {
+                holds(self.before.get(*key)) && (!holds(after.get(*key)) || restored.contains(key))
+            })
+            .collect::<Vec<_>>();
+        let changed = EVIDENCE
+            .into_iter()
+            .chain(["plan_mode"])
+            .filter(|key| self.before.get(*key) != after.get(*key))
+            .count();
+        let mut warnings = Vec::new();
+        if !cleared.is_empty() {
+            warnings.push(format!(
+                "terminal_evidence_cleared:{id}:{}:pm item reopen {id} \"<reason>\" keeps the closure as recurrence evidence",
+                cleared.join(",")
+            ));
+        }
+        if !restored.is_empty() {
+            warnings.push(format!(
+                "earlier_results_restored:{id}:{}:the item holds again what its history records before it ended",
+                restored.join(",")
+            ));
+        }
+        Returned { changed, warnings }
     }
-    if !restored.is_empty() {
-        warnings.push(format!(
-            "earlier_results_restored:{id}:{}:the item holds again what its history records before it ended",
-            restored.join(",")
-        ));
+}
+
+/// Keeps the completion time in step with a move between statuses (GH-1931). Work that gets
+/// done has the time of the move, and work that turns out not to be done loses its time. A
+/// repeated status, or a move from done to done, changes nothing.
+pub(super) fn settle_completion(
+    document: &mut ItemDocument,
+    from: &str,
+    lifecycle: &Lifecycle,
+    timestamp: &str,
+) {
+    let status = document.metadata.status.as_str();
+    let done = |status| lifecycle.closes(status) || lifecycle.role(status, "terminal_done");
+    if done(status) {
+        if !done(from) {
+            document
+                .metadata
+                .extra
+                .insert("completed_at".to_owned(), timestamp.into());
+        }
+    } else if lifecycle.canonical(status) != lifecycle.canonical(from) {
+        document.metadata.extra.remove("completed_at");
     }
-    Returned { changed, warnings }
 }
 
 #[cfg(test)]

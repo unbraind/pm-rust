@@ -1,12 +1,12 @@
 id: pm-rust-node-tooling-audit
-title: Review the pinned Node test-tool minimatch advisory
-description: "The unchanged crash-harness installation reports ten moderate npm audit package findings, all rooted in minimatch potential denial of service via globparts amplification (GHSA-g3hv-75wg-m249, affected range below 11.0.1). npm audit --prefix tests/harness --json reproduces exit 1 with 10 moderate, 0 high and 0 critical. These are locked Node lint/test-tool dependencies, separate from Rust runtime cargo audit. Review applicability and coordinate the dependency update through the existing dependency maintenance workflow; this admission review does not change pins. Advisory: https://github.com/advisories/GHSA-g3hv-75wg-m249"
+title: Review the pinned Node test-tool semver advisory
+description: "The locked crash-harness installation has one moderate npm audit finding: semver 7.0.0 to 7.8.5 can spend very long on a crafted version range (GHSA-rfgr-cjwv-66j6), and 7.8.6 fixes it. npm audit --prefix tests/harness --json reproduces it with exit 1. The package is a transitive dependency of the Node lint and test tools, separate from the Rust runtime that cargo audit checks. Review where it applies and raise the lock through the existing dependency maintenance. The ten minimatch findings that this item named first (GHSA-g3hv-75wg-m249) are gone. Advisory: https://github.com/advisories/GHSA-rfgr-cjwv-66j6"
 type: Task
 status: open
 priority: 3
 tags[3]: dependencies,security,test-tooling
 created_at: "2026-10-31T04:45:43.007Z"
-updated_at: "2027-01-01T05:28:52.571Z"
+updated_at: "2027-01-01T10:06:05.523Z"
 author: codex-agent
 comments[1]{created_at,author,text}:
   "2027-01-01T05:28:52.555Z",codex-agent,"The 2026.12.31 oracle refresh ran npm audit --json in tests/harness. It returned exit 1 with one current moderate finding, GHSA-rfgr-cjwv-66j6 in transitive semver. The existing harness lock still needs a dependency review. All three oracle and changelog lockfiles reported zero vulnerabilities. See pm-rust-oracle-1231."

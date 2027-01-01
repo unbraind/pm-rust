@@ -4774,3 +4774,41 @@ fn history_recovery_tracks_present_scalar_operands() {
         assert_eq!(payload["refusal"], expected);
     }
 }
+
+/// The readable refusals of an update name what to repeat: the whole update that would close
+/// the item, an allowed status, or an id that exists.
+#[test]
+fn update_refusals_are_readable_and_keep_their_recovery() -> Result<(), Box<dyn std::error::Error>>
+{
+    let args = ["update", "sample-one", "--status", "closed"].map(str::to_owned);
+    for (detail, context, expected) in [
+        (
+            "Cannot close item sample-one: missing resolution (--resolution).",
+            serde_json::json!({"code":"close_validation_missing_fields","recovery":{"missing":["--resolution"]}}),
+            "missing: --resolution",
+        ),
+        (
+            "Cannot close item sample-one: active child items remain open (sample-two).",
+            serde_json::json!({"code":"close_validation_active_children","recovery":{"next_best_command":"pm list --parent sample-one"}}),
+            "next_best_command: pm list --parent sample-one",
+        ),
+        (
+            "Invalid status value \"closd\". Allowed: open, closed",
+            serde_json::json!({"code":"invalid_argument_value","flag":"--status","value":"closd","title":"Invalid argument value","examples":["pm update --help"],"next_steps":["Allowed values: open|closed"],"recovery":{"allowed_values":["open","closed"]}}),
+            "allowed_values: open, closed",
+        ),
+        (
+            "Item sample-one not found",
+            serde_json::json!({}),
+            "Item ID not found",
+        ),
+    ] {
+        let payload = super::command_error_json(detail, &context, &args, 2);
+        let mut output = Vec::new();
+        super::write_command_refusal_to(&mut output, detail, &context, &args, &payload, None)?;
+        let output = String::from_utf8(output)?;
+        assert!(output.starts_with("Error: "), "{output}");
+        assert!(output.contains(expected), "{output}");
+    }
+    Ok(())
+}

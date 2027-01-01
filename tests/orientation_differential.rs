@@ -2172,6 +2172,38 @@ fn context_ranking_cache_matches_oracle() -> TestResult {
     Ok(())
 }
 
+/// An index that another release left in its own format does not keep the earlier scores.
+fn other_index_formats_match_oracle(
+    driver: &Path,
+    root: &Path,
+    runtime: &Path,
+    args: &[&str],
+) -> TestResult {
+    let mut index = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(runtime)? {
+        let path = entry?.path();
+        if path.is_file() {
+            index.insert(path.clone(), fs::read(&path)?);
+        }
+    }
+    for stale in ["metadata-cache-manifest.json", "metadata-cache-delta.json"] {
+        let stale = runtime.join(stale);
+        let mut other: Value = serde_json::from_slice(&index[&stale])?;
+        assert_eq!(other["version"], 10);
+        other["version"] = json!(9);
+        fs::write(&stale, serde_json::to_vec(&other)?)?;
+        let actual = native(root, args)?;
+        let expected = oracle(driver, root, args)?;
+        let ranked: Value = serde_json::from_slice(&expected.stdout)?;
+        assert_eq!(ranked["low_level"][0]["id"], "sample-one");
+        compare(&expected, &actual, args);
+        for (path, bytes) in &index {
+            fs::write(path, bytes)?;
+        }
+    }
+    Ok(())
+}
+
 /// A published metadata edit invalidates cached scores even when recency coordinates match.
 #[test]
 fn context_derived_index_delta_matches_oracle() -> TestResult {
@@ -2224,6 +2256,8 @@ fn context_derived_index_delta_matches_oracle() -> TestResult {
     assert_eq!(delta["base_source_cursor"], snapshot["source_cursor"]);
     assert_ne!(delta["source_cursor"], snapshot["source_cursor"]);
     assert_eq!(fs::read(&cache)?, cached);
+
+    other_index_formats_match_oracle(&driver, root.path(), &runtime, &args)?;
 
     let actual = native(root.path(), &args)?;
     assert_eq!(fs::read(&cache)?, cached);

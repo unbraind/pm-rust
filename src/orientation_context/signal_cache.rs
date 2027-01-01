@@ -182,8 +182,8 @@ fn scan_cursor(items: &[Value]) -> String {
     format!("scan:{}", sha256_digest(evidence.as_bytes()))
 }
 
-/// The metadata index the published release writes. One of another release vouches for
-/// nothing, because its items may have been read by other rules.
+/// Format of the metadata index that the published release writes. An index in another
+/// format cannot show that a snapshot is fresh, because other rules read its items.
 const METADATA_INDEX_VERSION: u8 = 10;
 
 /// Cursor fields common to the published metadata manifest and delta.
@@ -215,14 +215,16 @@ struct MetadataDelta {
     _changes: Map<String, Value>,
 }
 
-/// Selects the manifest cursor or its applicable delta exactly as the index does.
+/// Selects the manifest cursor or its applicable delta exactly as the index does. The cursor
+/// is empty for an index in another format, which the published release replaces, so that no
+/// snapshot counts as current to it.
 fn effective_metadata_cursor(runtime: &Path) -> Option<String> {
     let bytes = fs::read(runtime.join("metadata-cache-manifest.json")).ok()?;
     let manifest = serde_json::from_slice::<MetadataManifest>(&bytes)
         .ok()?
         .cursor;
     if manifest.version != METADATA_INDEX_VERSION {
-        return None;
+        return Some(String::new());
     }
     let bytes = match fs::read(runtime.join("metadata-cache-delta.json")) {
         Ok(bytes) => bytes,
@@ -231,7 +233,7 @@ fn effective_metadata_cursor(runtime: &Path) -> Option<String> {
     };
     let delta: MetadataDelta = serde_json::from_slice(&bytes).ok()?;
     if delta.cursor.version != METADATA_INDEX_VERSION {
-        return None;
+        return Some(String::new());
     }
     if delta.cursor.context_fingerprint == manifest.context_fingerprint
         && delta.base_source_cursor == manifest.source_cursor

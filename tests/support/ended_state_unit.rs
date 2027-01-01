@@ -123,7 +123,7 @@ fn return_names_what_it_cleared_and_restored() -> Result<(), Box<dyn std::error:
         ],
         plan_mode: Some("review".to_owned()),
     };
-    let returned = return_to_work(&mut item, Some(earlier.clone()));
+    let returned = return_to_work(&mut item, Some(earlier)).report(&item);
     assert_eq!(returned.changed, 5);
     assert_eq!(
         returned.warnings,
@@ -136,10 +136,12 @@ fn return_names_what_it_cleared_and_restored() -> Result<(), Box<dyn std::error:
         Value::Object(item.metadata.extra.clone()),
         json!({"duplicate_of":["sample-two"],"expected_result":"Plan","actual_result":"Broken"})
     );
-    let returned = return_to_work(&mut document("Task", &json!({}))?, None);
+    let mut bare = document("Task", &json!({}))?;
+    let returned = return_to_work(&mut bare, None).report(&bare);
     assert_eq!((returned.changed, returned.warnings.len()), (0, 0));
     let mut marked = document("Task", &json!({"duplicate_of":"sample-two"}))?;
-    assert_eq!(return_to_work(&mut marked, None).changed, 1);
+    let returned = return_to_work(&mut marked, None);
+    assert_eq!(returned.report(&marked).changed, 1);
     assert!(marked.metadata.extra.is_empty());
     // A plan gets a mode in which it can be changed again.
     for (kind, stored, before, expected, changed) in [
@@ -154,10 +156,82 @@ fn return_names_what_it_cleared_and_restored() -> Result<(), Box<dyn std::error:
             results: Vec::new(),
             plan_mode: before.map(str::to_owned),
         };
-        assert_eq!(return_to_work(&mut item, Some(state)).changed, changed);
+        let returned = return_to_work(&mut item, Some(state));
+        assert_eq!(returned.report(&item).changed, changed);
         assert_eq!(
             item.metadata.extra["plan_mode"], expected,
             "{kind} {stored}"
+        );
+    }
+    Ok(())
+}
+
+/// A result that the same write names is an edit of its own and not a restored one.
+#[test]
+fn report_follows_the_stored_item() -> Result<(), Box<dyn std::error::Error>> {
+    let mut item = document(
+        "Task",
+        &json!({"resolution":"Done","expected_result":"Fixed","actual_result":"Same"}),
+    )?;
+    let earlier = StateBeforeEnd {
+        results: vec![
+            ("resolution", json!("Plan")),
+            ("expected_result", json!("Wanted")),
+            ("actual_result", json!("Same")),
+        ],
+        plan_mode: None,
+    };
+    let returned = return_to_work(&mut item, Some(earlier));
+    item.metadata
+        .extra
+        .insert("resolution".to_owned(), json!("Given"));
+    assert_eq!(
+        returned.report(&item).warnings,
+        [
+            "terminal_evidence_cleared:sample-one:expected_result:pm item reopen sample-one \"<reason>\" keeps the closure as recurrence evidence",
+            "earlier_results_restored:sample-one:expected_result:the item holds again what its history records before it ended",
+        ]
+    );
+    Ok(())
+}
+
+/// The completion time follows a move between done and not done, and nothing else.
+#[test]
+fn completion_time_follows_the_status() -> Result<(), Box<dyn std::error::Error>> {
+    let (now, earlier) = ("2026-08-22T11:00:00.000Z", "2026-08-22T10:00:00.000Z");
+    let statuses = json!({"statuses":[
+        {"id":"open","roles":["draft"]},
+        {"id":"closed","roles":["terminal","terminal_done","default_close"]},
+        {"id":"verified","roles":["terminal","terminal_done"]},
+        {"id":"canceled","roles":["terminal","terminal_canceled"],"aliases":["dropped"]}
+    ]});
+    let lifecycle = Lifecycle::from_values(
+        &json!({}),
+        &statuses,
+        &crate::list_registry::default_schema("workflows"),
+    );
+    for (from, to, held, expected) in [
+        ("open", "closed", None, Some(now)),
+        ("canceled", "verified", Some(earlier), Some(now)),
+        ("closed", "verified", Some(earlier), Some(earlier)),
+        ("closed", "verified", None, None),
+        ("closed", "canceled", Some(earlier), None),
+        ("canceled", "dropped", Some(earlier), Some(earlier)),
+        ("open", "open", Some(earlier), Some(earlier)),
+    ] {
+        let mut item = document(
+            "Task",
+            &held.map_or(json!({}), |at| json!({"completed_at":at})),
+        )?;
+        item.metadata.status = to.to_owned();
+        settle_completion(&mut item, from, &lifecycle, now);
+        assert_eq!(
+            item.metadata
+                .extra
+                .get("completed_at")
+                .and_then(Value::as_str),
+            expected,
+            "{from} -> {to}"
         );
     }
     Ok(())

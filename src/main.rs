@@ -598,13 +598,17 @@ fn run_with_io(
         } => {
             let workspace = discover()?;
             let identity = scalar_identity(&workspace, author.as_deref())?;
+            let author_resolved = author.is_none();
             let author = author.unwrap_or_else(|| identity.author.clone());
-            let options = pm_rust::UpdateOptions {
+            let mut options = pm_rust::UpdateOptions {
                 expect_hash: (!expect_hash.is_empty()).then(|| expect_hash.join(",")),
                 resolution,
                 expected_result,
                 actual_result,
+                author_resolved: false,
             };
+            let plain = options == pm_rust::UpdateOptions::default();
+            options.author_resolved = author_resolved;
             let result = update_payload(
                 &workspace,
                 &identity,
@@ -630,13 +634,19 @@ fn run_with_io(
                     force_stale_lock,
                 },
             )?;
-            if !json && options == pm_rust::UpdateOptions::default() {
+            if !json && plain {
                 return write_json(&result);
             }
             let metadata = &result.item.metadata;
             let mut receipt = serde_json::json!({"id":metadata.id,"status":metadata.status,"changed_field_count":result.update_changed_field_count});
             if let Some(reason) = metadata.extra.get("close_reason") {
                 receipt["close_reason"] = reason.clone();
+            }
+            if !result.warnings.is_empty() {
+                receipt["warnings"] = serde_json::json!(result.warnings);
+            }
+            if let Some(released) = result.released_claim {
+                receipt["released_claim"] = released;
             }
             write_close_receipt(&receipt, json)?;
         }
@@ -1507,6 +1517,7 @@ fn run_cli() -> ExitCode {
     match refusal::with_cli_tracker(explicit.then(|| tracker_scope.clone()), || run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            let error = missing_item_refusal(error, &tracker_scope, explicit);
             let tracker_scope = refusal_tracker_scope(tracker_scope, &raw);
             // The budget receipt's writer already delivered its diagnostics.
             if matches!(
@@ -1896,7 +1907,7 @@ fn complete_withheld_recovery(
     let has_update = recovery["next_best_command"].is_string();
     let retry_withheld = !has_retry && source["recovery"]["suggested_retry_args"].is_array();
     let code = payload["code"].as_str().unwrap_or_default();
-    let strict_close = code == "close_validation_missing_fields";
+    let strict_close = code == "close_validation_missing_fields" && command != Some("update");
     let repeat_close = terminal_close_refusal(payload, command);
     let close_fallback = strict_close && (!has_update || retry_withheld);
     let mut steps = payload["next_steps"]
@@ -2088,6 +2099,26 @@ fn terminal_close_refusal(payload: &serde_json::Value, command: Option<&str>) ->
         )
 }
 
+/// Whether a refusal says that an id names no item.
+fn missing_item(detail: &str) -> bool {
+    detail.starts_with("Item ") && detail.ends_with(" not found")
+}
+
+/// Gives an unknown id the published refusal with the ids close to it.
+fn missing_item_refusal(
+    error: Box<dyn std::error::Error>,
+    tracker: &Path,
+    explicit: bool,
+) -> Box<dyn std::error::Error> {
+    let Some(pm_rust::PmRustError::ItemNotFound { id }) =
+        error.downcast_ref::<pm_rust::PmRustError>()
+    else {
+        return error;
+    };
+    let refusal = open_workspace(tracker, explicit).map(|workspace| workspace.missing_item(id));
+    refusal.map_or(error, Into::into)
+}
+
 /// A strict close over work that its own record says is not done yet.
 fn unfinished_close_refusal(payload: &serde_json::Value) -> bool {
     matches!(
@@ -2166,6 +2197,8 @@ fn write_command_refusal_to(
             && !unusable_tracker(context)
             && !terminal_close
             && !unfinished_close
+            && !missing_item(detail)
+            && context["flag"] != "--status"
             && !matches!(
                 context["code"].as_str(),
                 Some(
@@ -2396,8 +2429,11 @@ fn command_error_json(
     if args.first().is_some_and(|arg| arg == "search") {
         return search_error_json(detail, context, args, exit_code);
     }
-    if args.first().is_some_and(|arg| arg == "item") {
+    if args.first().is_some_and(|arg| arg == "item") || missing_item(detail) {
         return collection_error_json(detail, context, args, exit_code);
+    }
+    if context["flag"] == "--status" {
+        return status_error_json(detail, context, args, exit_code);
     }
     let mut payload = ownership_error_json(detail, context, args);
     payload["exit_code"] = serde_json::json!(exit_code);
@@ -2408,7 +2444,9 @@ fn command_error_json(
         Some("item_revision_conflict" | "expected_revision_duplicate")
     ) {
         serde_json::json!({"surface":"update","exit_code":exit_code})
-    } else if args.first().is_some_and(|command| command == "close") {
+    } else if args.first().is_some_and(|command| command == "close")
+        || context["code"] == "close_validation_missing_fields"
+    {
         close_error_refusal(detail, &payload, exit_code)
     } else {
         command_refusal_detail(detail, args, exit_code)
@@ -2691,6 +2729,41 @@ fn search_error_json(
     result
 }
 
+/// Projects the refusal of a status that the tracker does not have. Its first example is the
+/// same command with an allowed status.
+fn status_error_json(
+    detail: &str,
+    context: &serde_json::Value,
+    args: &[String],
+    exit_code: u8,
+) -> serde_json::Value {
+    let domain = &context["recovery"]["allowed_values"];
+    let allowed = domain[0].as_str().unwrap_or_default();
+    let mut corrected = args.to_vec();
+    let value = args
+        .iter()
+        .position(|arg| arg == "--status")
+        .map(|at| at + 1);
+    for (index, arg) in corrected.iter_mut().enumerate() {
+        if Some(index) == value {
+            allowed.clone_into(arg);
+        } else if arg.starts_with("--status=") {
+            *arg = format!("--status={allowed}");
+        }
+    }
+    let mut payload = ownership_error_json(detail, context, args);
+    payload["recovery"]["allowed_values"] = domain.clone();
+    payload["next_steps"] = context["next_steps"].clone();
+    payload["examples"] =
+        serde_json::json!([pm_rust::render_pm_command(&corrected), "pm update --help"]);
+    payload["exit_code"] = serde_json::json!(exit_code);
+    payload["refusal"] = serde_json::json!({"surface":context["flag"],"rejected_value":context["value"],"legal_domain":domain,"exit_code":exit_code});
+    for key in ["flag", "value"] {
+        payload[key] = context[key].clone();
+    }
+    payload
+}
+
 /// Instantiates only the fixed SDK template token, never text inside rendered user arguments.
 fn instantiate_search_examples(result: &mut serde_json::Value, args: &[String]) {
     let Ok(Cli {
@@ -2789,7 +2862,7 @@ fn collection_error_json(
     {
         context = serde_json::json!({"code":"invalid_argument_value","required":"Use values that match documented command constraints.","next_steps":["Check allowed values in command help, then rerun with corrected input."],"title":"Invalid argument value","examples":["pm item --help","pm contracts --command <command> --flags-only --json"]});
     }
-    let missing = detail.starts_with("Item ") && detail.ends_with(" not found");
+    let missing = missing_item(detail);
     if missing {
         let steps = context.get("next_steps").cloned().unwrap_or_else(|| {
             serde_json::json!([
@@ -3092,7 +3165,10 @@ fn ownership_error_json(
     args: &[String],
 ) -> serde_json::Value {
     let mut recovery_args = args.to_vec();
-    if (context["code"] == "lock_conflict" || unusable_tracker(context))
+    if (matches!(
+        context["code"].as_str(),
+        Some("lock_conflict" | "item_not_found")
+    ) || unusable_tracker(context))
         && args.first().is_some_and(|arg| arg == "comment")
     {
         "comments".clone_into(&mut recovery_args[0]);
@@ -3263,12 +3339,19 @@ fn apply_close_error_recovery(
     if uninitialized_tracker(context) {
         return;
     }
-    if args.first().is_some_and(|command| command == "close")
+    // An update to the close status is refused like a closure, and repeats as the whole update.
+    let closing_update = args.first().is_some_and(|command| command == "update")
+        && (unfinished_close_refusal(context)
+            || context["code"] == "close_validation_missing_fields");
+    if (closing_update || args.first().is_some_and(|command| command == "close"))
         && let Some(recovery) = context["recovery"].as_object()
     {
         for (key, value) in recovery {
             payload["recovery"][key] = value.clone();
         }
+    }
+    if context["code"] == "close_validation_missing_fields" {
+        payload["title"] = serde_json::json!("Close is missing required evidence");
     }
     if args.first().is_some_and(|command| command == "close") {
         if let Some(values) = payload["recovery"]["suggested_retry_args"].as_array() {
@@ -3332,7 +3415,6 @@ fn apply_close_error_recovery(
             }
             set_recovery_command(&mut recovery, "next_best_command", &update);
             payload["recovery"] = recovery;
-            payload["title"] = serde_json::json!("Close is missing required evidence");
             payload["required"] = serde_json::json!(format!(
                 "Supply {}: pm close accepts them and records them in the same write as the closure.",
                 missing.join(", ")

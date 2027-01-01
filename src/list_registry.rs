@@ -26,6 +26,8 @@ pub(crate) struct Lifecycle {
     in_progress_work: BTreeSet<String>,
     /// Configured close target, independent of the roles assigned to it.
     close: String,
+    /// The status that cancels an item: the configured one, or the first with that role.
+    cancel: String,
     /// Configured fallback active status when no definition carries an active role.
     open: String,
     /// Type transition rules captured through the same workflow-file discovery as statuses.
@@ -109,8 +111,21 @@ impl Lifecycle {
         } else {
             resolve(&aliases, &open)
         };
+        let cancel = workflow
+            .get("canceled_status")
+            .unwrap_or(&schema["workflow"]["canceled_status"])
+            .as_str()
+            .map(|name| token(crate::history::trim_evidence_line(name)))
+            .filter(|name| !name.is_empty())
+            .or_else(|| {
+                ordered_status(definitions.iter(), "default_cancel")
+                    .filter(|(_, (definition, _))| has_role(definition, "default_cancel"))
+                    .map(|(id, _)| id.clone())
+            })
+            .unwrap_or_else(|| "canceled".to_owned());
         let lifecycle = Self {
             type_workflows,
+            cancel,
             hierarchy: Hierarchy::new(&settings["schema"]["relationship_kinds"]),
             definitions,
             aliases,
@@ -190,8 +205,7 @@ impl Lifecycle {
 
     /// Resolves a status token or alias to its canonical registry identity.
     pub(crate) fn canonical(&self, status: &str) -> String {
-        let normalized = token(status);
-        self.aliases.get(&normalized).cloned().unwrap_or(normalized)
+        resolve(&self.aliases, &token(status))
     }
 
     /// Resolves the published start status for a claimed item: the status a started
@@ -223,6 +237,18 @@ impl Lifecycle {
     /// Tests the configured close identity even when its roles are customized.
     pub(crate) fn closes(&self, status: &str) -> bool {
         self.canonical(status) == self.canonical(&self.close)
+    }
+
+    /// Whether a status is the one that cancels an item.
+    pub(crate) fn cancels(&self, status: &str) -> bool {
+        self.canonical(status) == self.canonical(&self.cancel)
+    }
+
+    /// The ids of all statuses in registry order.
+    pub(crate) fn statuses(&self) -> Vec<&str> {
+        let mut statuses: Vec<_> = self.definitions.iter().collect();
+        statuses.sort_by(registry_order);
+        statuses.into_iter().map(|(id, _)| id.as_str()).collect()
     }
 
     /// Recognizes a configured status token or alias for strict search filters.
@@ -300,40 +326,50 @@ fn has_role(definition: &Value, role: &str) -> bool {
     })
 }
 
-/// Resolves a configured workflow name through the alias table, keeping an unknown token.
+/// Resolves a status token through the alias table, keeping an unknown one. The second
+/// spelling of the built-in `canceled` names it, unless a status declares that spelling.
 fn resolve(aliases: &BTreeMap<String, String>, name: &str) -> String {
     aliases
         .get(name)
+        .or_else(|| {
+            (name == "cancelled")
+                .then(|| aliases.get("canceled"))
+                .flatten()
+        })
         .cloned()
         .unwrap_or_else(|| name.to_owned())
 }
 
 /// Selects the first definition with the requested role, or the first definition overall.
-#[allow(
-    clippy::float_cmp,
-    reason = "the published registry compares order numbers with JavaScript equality"
-)]
 fn ordered_status<'a>(
     definitions: impl Iterator<Item = (&'a String, &'a (Value, f64))>,
     role: &str,
 ) -> Option<(&'a String, &'a (Value, f64))> {
-    definitions.min_by(
-        |(left_id, (left, left_order)), (right_id, (right, right_order))| {
-            has_role(right, role)
-                .cmp(&has_role(left, role))
-                .then_with(|| {
-                    // The published registry compares orders numerically, where
-                    // `-0.0` and `0` are equal, so numerically equal orders reach
-                    // the ID tie-breaker instead of `total_cmp`'s zero ordering.
-                    if left_order == right_order {
-                        std::cmp::Ordering::Equal
-                    } else {
-                        left_order.total_cmp(right_order)
-                    }
-                })
-                .then_with(|| crate::collation::compare(left_id, right_id))
-        },
-    )
+    definitions.min_by(|left, right| {
+        has_role(&right.1.0, role)
+            .cmp(&has_role(&left.1.0, role))
+            .then_with(|| registry_order(left, right))
+    })
+}
+
+/// Compares two statuses by their configured order, and by their id where that is equal.
+#[allow(
+    clippy::float_cmp,
+    reason = "the published registry compares order numbers with JavaScript equality"
+)]
+fn registry_order(
+    left: &(&String, &(Value, f64)),
+    right: &(&String, &(Value, f64)),
+) -> std::cmp::Ordering {
+    let (left_order, right_order) = (left.1.1, right.1.1);
+    // `-0.0` and `0` are equal there, so numerically equal orders reach the ID tie-breaker
+    // instead of `total_cmp`'s zero ordering.
+    let order = if left_order == right_order {
+        std::cmp::Ordering::Equal
+    } else {
+        left_order.total_cmp(&right_order)
+    };
+    order.then_with(|| crate::collation::compare(left.0, right.0))
 }
 
 #[cfg(test)]

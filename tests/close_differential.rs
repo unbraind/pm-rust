@@ -84,6 +84,18 @@ fn edited_by_hand(root: &Path, step: &[&str]) -> Result<bool, Box<dyn std::error
             let item = fs::read_to_string(&path)?;
             fs::write(path, format!("{item}duplicate_of: sample-canonical\n"))?;
         }
+        "__governance" => {
+            let path = root.join("settings.json");
+            let mut settings: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+            settings["governance"]["preset"] = serde_json::json!("custom");
+            settings["governance"][step[1]] = serde_json::json!(step[2]);
+            fs::write(path, serde_json::to_vec_pretty(&settings)?)?;
+        }
+        "__plan_mode" => {
+            let path = root.join("plans/sample-plan.toon");
+            let item = fs::read_to_string(&path)?;
+            fs::write(path, item.replace(step[1], step[2]))?;
+        }
         "__field" => fs::write(
             root.join("schema/fields.json"),
             format!(r#"{{"fields":[{}]}}"#, step[1]),
@@ -128,16 +140,23 @@ fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -
 }
 
 /// Closes as the named author, or as the one the environment resolves when none is named.
-#[allow(
-    clippy::too_many_lines,
-    reason = "Keep setup, snapshot restore and exact output comparisons together"
-)]
 fn compare_close_as(
     author: &[&str],
     setup: &[Vec<&str>],
     fields: &[&str],
     scoped: bool,
 ) -> TestResult {
+    let command = [&["close", "sample-close"], author, fields].concat();
+    compare_command(setup, &command, scoped)
+}
+
+/// Runs one command on identical trackers in both CLIs and compares the receipt, the stored
+/// items and their histories byte by byte.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keep setup, snapshot restore and exact output comparisons together"
+)]
+fn compare_command(setup: &[Vec<&str>], command: &[&str], scoped: bool) -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("Close differential") else {
         return Ok(());
     };
@@ -192,9 +211,7 @@ fn compare_close_as(
     } else {
         vec![]
     };
-    args.extend(["close", "sample-close"]);
-    args.extend(author);
-    args.extend(fields);
+    args.extend(command);
     let expected = oracle(&driver, tracker.path(), &args)?;
     let artifacts = tempfile::tempdir()?;
     copy_directory(
@@ -206,15 +223,18 @@ fn compare_close_as(
         &snapshot.path().join(".agents"),
         &tracker.path().join(".agents"),
     )?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
-    mutation_differential::isolate_environment(&mut command);
+    let mut process = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+    mutation_differential::isolate_environment(&mut process);
     let mut native_args = args.clone();
     let delimiter = native_args
         .iter()
         .position(|arg| *arg == "--")
         .unwrap_or(native_args.len());
-    native_args.splice(delimiter..delimiter, ["--timestamp", CLOCK]);
-    let actual = command
+    // Reads have no clock of their own.
+    if args.iter().all(|arg| *arg != "get") {
+        native_args.splice(delimiter..delimiter, ["--timestamp", CLOCK]);
+    }
+    let actual = process
         .current_dir(tracker.path())
         .env_remove("PM_PATH")
         .env("DO_NOT_TRACK", "1")
@@ -223,7 +243,7 @@ fn compare_close_as(
     assert_eq!(
         actual.status.code(),
         expected.status.code(),
-        "{fields:?}: {}",
+        "{command:?}: {}",
         String::from_utf8_lossy(&actual.stderr)
     );
     compare_artifacts(
@@ -233,12 +253,12 @@ fn compare_close_as(
     assert_eq!(
         String::from_utf8_lossy(&actual.stdout),
         String::from_utf8_lossy(&expected.stdout),
-        "{fields:?} stdout"
+        "{command:?} stdout"
     );
     assert_eq!(
         String::from_utf8_lossy(&actual.stderr),
         String::from_utf8_lossy(&expected.stderr),
-        "{fields:?} stderr"
+        "{command:?} stderr"
     );
     Ok(())
 }
@@ -1241,5 +1261,331 @@ fn nearby_tracker_advice_quotes_its_path_like_the_oracle() -> TestResult {
     assert!(actual["examples"][0].as_str().is_some_and(|example| {
         example.contains("team tracker\" <command>") || example.contains("team tracker' <command>")
     }));
+    Ok(())
+}
+
+/// An update of the item as the author of the fixture.
+fn update<'a>(fields: &[&'a str]) -> Vec<&'a str> {
+    [&["update", "sample-close", "--author", "alpha"], fields].concat()
+}
+
+/// Results from before the closure, and a closure with results of its own.
+fn closed_over_earlier_results() -> Vec<Vec<&'static str>> {
+    vec![
+        update(&["--expected-result", "Plan", "--actual-result", "Broken"]),
+        vec![
+            "close",
+            "sample-close",
+            "Done",
+            "--expected-result",
+            "Fixed",
+            "--actual-result",
+            "Works",
+            "--author",
+            "alpha",
+        ],
+    ]
+}
+
+/// An update that returns an ended item to active work removes the evidence of its end and
+/// brings back what the item held before. A value of the same update wins.
+#[test]
+fn update_returns_ended_work_like_the_oracle() -> TestResult {
+    let duplicate = vec![
+        canonical_item("sample-canonical"),
+        vec![
+            "close",
+            "sample-close",
+            "--reason",
+            "Same as one",
+            "--duplicate-of",
+            "sample-canonical",
+            "--author",
+            "alpha",
+        ],
+    ];
+    let restored = closed_over_earlier_results();
+    let mut canceled = vec![restored[0].clone()];
+    canceled.push(update(&["--status", "canceled"]));
+    let mut held = restored.clone();
+    held.push(vec!["claim", "sample-close", "--force", "--author", "beta"]);
+    held.push(vec!["__governance", "ownership_enforcement", "warn"]);
+    for (setup, fields) in [
+        (&duplicate, vec!["--status", "open", "--json"]),
+        (&restored, vec!["--status", "open", "--json"]),
+        (&restored, vec!["--status", "in_progress", "--json"]),
+        (&restored, vec!["--status", "draft", "--json"]),
+        (
+            &restored,
+            vec![
+                "--status",
+                "open",
+                "--expected-result",
+                "Mine",
+                "--resolution",
+                "Kept",
+                "--json",
+            ],
+        ),
+        (
+            &restored,
+            vec!["--status", "open", "--expected-result", "Fixed", "--json"],
+        ),
+        (
+            &restored,
+            vec![
+                "--status",
+                "open",
+                "--expected-result",
+                "",
+                "--resolution",
+                " ",
+                "--json",
+            ],
+        ),
+        (
+            &restored,
+            vec![
+                "--status",
+                "open",
+                "--title",
+                "Again",
+                "--priority",
+                "1",
+                "--message",
+                "Not done",
+                "--json",
+            ],
+        ),
+        (&canceled, vec!["--status", "open", "--json"]),
+        (&held, vec!["--status", "open", "--json"]),
+    ] {
+        compare_command(setup, &update(&fields), false)?;
+    }
+    Ok(())
+}
+
+/// A plan that had ended gets back the mode in which it can be changed.
+#[test]
+fn update_returns_a_plan_to_its_earlier_mode() -> TestResult {
+    let plan = [
+        vec![
+            "create",
+            "--id",
+            "sample-plan",
+            "--title",
+            "Plan",
+            "--type",
+            "Plan",
+            "--author",
+            "alpha",
+        ],
+        vec!["plan", "approve", "sample-plan", "--author", "alpha"],
+        vec!["close", "sample-plan", "Done", "--author", "alpha"],
+        vec!["__plan_mode", "plan_mode: approved", "plan_mode: completed"],
+    ];
+    compare_command(
+        &plan,
+        &[
+            "update",
+            "sample-plan",
+            "--status",
+            "open",
+            "--author",
+            "alpha",
+            "--json",
+        ],
+        false,
+    )
+}
+
+/// Between two end statuses the evidence stays. The completion time follows whether the work
+/// is done, and canceling releases the claim.
+#[test]
+fn update_between_end_statuses_matches_the_oracle() -> TestResult {
+    let verified = vec![
+        "schema",
+        "add-status",
+        "verified",
+        "--role",
+        "terminal_done",
+    ];
+    let mut closed = closed_over_earlier_results();
+    closed.insert(0, verified.clone());
+    let mut foreign = closed.clone();
+    foreign.push(vec!["claim", "sample-close", "--force", "--author", "beta"]);
+    foreign.push(vec!["__governance", "ownership_enforcement", "none"]);
+    let mut reverted = closed.clone();
+    reverted.push(update(&["--status", "verified"]));
+    let canceled = vec![
+        update(&["--status", "canceled"]),
+        vec!["claim", "sample-close", "--force", "--author", "alpha"],
+    ];
+    for (setup, fields) in [
+        (&closed, vec!["--status", "canceled", "--json"]),
+        (&closed, vec!["--status", "verified", "--json"]),
+        (&reverted, vec!["--status", "open", "--json"]),
+        (&vec![verified], vec!["--status", "verified", "--json"]),
+        (&foreign, vec!["--status", "canceled", "--json"]),
+        (&canceled, vec!["--title", "Still canceled", "--json"]),
+    ] {
+        compare_command(setup, &update(&fields), false)?;
+    }
+    Ok(())
+}
+
+/// An update to the close status is a closure: it needs a reason, obeys the close policy and
+/// stores its other fields in the same write. Naming the status again closes nothing.
+#[test]
+fn update_to_the_close_status_is_a_closure() -> TestResult {
+    let closed = vec![vec!["close", "sample-close", "Done", "--author", "alpha"]];
+    let claimed = vec![vec!["claim", "sample-close", "--author", "beta"]];
+    let child = vec![vec![
+        "create",
+        "--id",
+        "sample-child",
+        "--title",
+        "Child",
+        "--type",
+        "Task",
+        "--parent",
+        "sample-close",
+        "--author",
+        "alpha",
+    ]];
+    let failing = failing_linked_test().to_vec();
+    let marked = vec![
+        canonical_item("sample-canonical"),
+        vec![
+            "close",
+            "sample-close",
+            "--duplicate-of",
+            "sample-canonical",
+            "--author",
+            "alpha",
+        ],
+        update(&["--status", "canceled"]),
+    ];
+    let with_policy = |setup: &[Vec<&'static str>], policy: &'static str| {
+        let mut setup = setup.to_vec();
+        setup.push(vec!["__governance", "close_validation_default", policy]);
+        setup
+    };
+    let evidence = [
+        "--resolution",
+        "R",
+        "--expected-result",
+        "E",
+        "--actual-result",
+        "A",
+    ];
+    let close = ["--status", "closed", "--message", "Closed by update"];
+    let evidenced = [&close[..], &evidence, &["--json"]].concat();
+    let readable = [&close[..], &evidence].concat();
+    let plain = [&close[..], &["--json"]].concat();
+    for (setup, fields) in [
+        (vec![], plain.clone()),
+        (
+            vec![],
+            [
+                &evidenced[..],
+                &[
+                    "--title",
+                    "New",
+                    "--priority",
+                    "0",
+                    "--tags",
+                    "b,a",
+                    "--body",
+                    "Text",
+                    "--description",
+                    "More",
+                ],
+            ]
+            .concat(),
+        ),
+        (vec![], vec!["--status", "closed", "--json"]),
+        (
+            vec![],
+            vec!["--status", "closed", "--resolution", "R", "--json"],
+        ),
+        (vec![update(&["--status", "canceled"])], plain.clone()),
+        (marked, evidenced.clone()),
+        (claimed, plain.clone()),
+        (with_policy(&child, "warn"), plain.clone()),
+        (with_policy(&child, "strict"), evidenced.clone()),
+        (with_policy(&failing, "warn"), evidenced.clone()),
+        (with_policy(&failing, "strict"), evidenced.clone()),
+        (with_policy(&failing, "strict"), readable),
+        (with_policy(&[], "strict"), plain.clone()),
+        (
+            with_policy(&[], "strict"),
+            [&close[..], &["--resolution", "R"]].concat(),
+        ),
+        (with_policy(&[], "strict"), evidenced),
+        (closed.clone(), vec!["--status", "closed", "--json"]),
+        (closed.clone(), plain.clone()),
+        (closed, [&plain[..], &["--title", "New"]].concat()),
+    ] {
+        compare_command(&setup, &update(&fields), false)?;
+    }
+    Ok(())
+}
+
+/// An id that names no item is refused alike by every command, with the ids close to it.
+#[test]
+fn unknown_items_are_refused_like_the_oracle() -> TestResult {
+    for command in [
+        &["update", "sample-clos", "--title", "New"][..],
+        &["close", "sample-clos", "Done"],
+        &["claim", "sample-clos"],
+        &["release", "sample-clos"],
+        &["comment", "sample-clos", "Text"],
+    ] {
+        let command = [command, &["--author", "alpha"]].concat();
+        compare_command(&[], &command, false)?;
+        // Native `comment` and `get` have one output format.
+        if command[0] != "comment" {
+            compare_command(&[], &[&command[..], &["--json"]].concat(), false)?;
+        }
+    }
+    for id in ["sample-clos", "sample-entirely-other"] {
+        compare_command(&[], &["get", id], false)?;
+    }
+    for command in ["start-task", "pause-task"] {
+        let command = [command, "sample-clos", "--author", "alpha", "--json"];
+        compare_command(&[], &command, false)?;
+    }
+    Ok(())
+}
+
+/// Every spelling of a status is stored as its id, and a name that no status has is refused.
+#[test]
+fn update_stores_the_id_of_a_status_like_the_oracle() -> TestResult {
+    let mut queued = closed_over_earlier_results();
+    queued.push(vec![
+        "schema",
+        "add-status",
+        "queued",
+        "--role",
+        "active",
+        "--alias",
+        "todo",
+    ]);
+    for (setup, fields) in [
+        (&vec![], vec!["--status", "In-Progress", "--json"]),
+        (&vec![], vec!["--status", "cancelled", "--json"]),
+        (
+            &vec![],
+            vec!["--status", "CLOSED", "--message", "Done", "--json"],
+        ),
+        (&queued, vec!["--status", "ToDo", "--json"]),
+        (&queued, vec!["--status", "nonsense", "--json"]),
+        (&queued, vec!["--status=nonsense", "--json"]),
+        (&queued, vec!["--status", "nonsense", "--priority", "1"]),
+        (&vec![], vec!["--status", "", "--title", "New", "--json"]),
+    ] {
+        compare_command(setup, &update(&fields), false)?;
+    }
     Ok(())
 }
