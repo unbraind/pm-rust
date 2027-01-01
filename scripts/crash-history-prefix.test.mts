@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { sealHistoryRecord } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/core/history/history.js';
+import { sealHistoryRecord } from '../tests/oracle/sdk.mts';
 import { verifyHistoryPrefixes } from './crash-history-prefix.mts';
 
 const oracle = fileURLToPath(new URL('../tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js', import.meta.url));
@@ -27,7 +27,8 @@ function command(root: string, executable: string, args: string[]): void {
 async function temporary(callback: (root: string) => void | Promise<void>, prefix = 'prefix-'): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'pm-history-prefix-'));
   try {
-    command(root, process.execPath, [oracle, 'init', '--defaults', '--prefix', prefix, '--agent-guidance', 'skip', '--no-extensions']);
+    command(root, process.execPath, [oracle, '--pm-path', join(root, '.agents/pm'),
+      'init', '--defaults', '--prefix', prefix, '--agent-guidance', 'skip', '--no-extensions']);
     await callback(root);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }

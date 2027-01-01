@@ -18,6 +18,21 @@ mod windows_acl;
 
 const TS: &str = "2026-08-07T10:06:30.183Z";
 
+/// Applies an update without the options that only the command line offers.
+fn update_item(pm_root: &Path, request: UpdateItem) -> Result<MutationResult, PmRustError> {
+    update_item_with_options(pm_root, pm_root, request, &UpdateOptions::default())
+}
+
+/// Closes an item with a request that the test does not need afterwards.
+#[allow(clippy::needless_pass_by_value)]
+fn close_item(
+    pm_root: &Path,
+    display_root: &Path,
+    request: CloseItem,
+) -> Result<MutationResult, PmRustError> {
+    super::close_item(pm_root, display_root, &request)
+}
+
 thread_local! {
     /// Interposes a successor after acquisition and before fenced journal recovery.
     static BEFORE_FENCED_RECOVERY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
@@ -749,7 +764,14 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
     )?);
     assert!(!gate.exists());
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "invalid\0id", "fixture", 1_800, true, TS),
+        acquire_lock_attempt(
+            &pm_root,
+            "invalid\0id",
+            "fixture",
+            1_800,
+            LockReclaim::Forced,
+            TS
+        ),
         Err(PmRustError::Io { .. })
     ));
     #[cfg(any(unix, windows))]
@@ -762,7 +784,7 @@ fn initialization_gate_protects_a_lock_before_its_payload_is_published()
             .join("locks")
             .join(format!("{long_id}.lock.stale-cleanup"));
         assert!(matches!(
-            acquire_lock_attempt(&long_root, &long_id, "fixture", 1_800, true, TS),
+            acquire_lock_attempt(&long_root, &long_id, "fixture", 1_800, LockReclaim::Forced, TS),
             Err(PmRustError::Io { path, .. }) if path == gate_path
         ));
         assert!(
@@ -801,7 +823,14 @@ fn fresh_initialization_gate_requires_confirmed_death_and_an_empty_unchanged_gat
     ] {
         fs::write(&path, &raw)?;
         assert!(matches!(
-            acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS),
+            acquire_lock_attempt(
+                &pm_root,
+                "sample-crash",
+                "successor",
+                1_800,
+                LockReclaim::Guarded,
+                TS
+            ),
             Err(PmRustError::LockConflict { .. })
         ));
         assert_eq!(fs::read_to_string(&path)?, raw);
@@ -813,7 +842,14 @@ fn fresh_initialization_gate_requires_confirmed_death_and_an_empty_unchanged_gat
     let evidence = gate.join("owner.json");
     fs::write(&evidence, "foreign owner evidence")?;
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS),
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-crash",
+            "successor",
+            1_800,
+            LockReclaim::Guarded,
+            TS
+        ),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(&path)?, raw);
@@ -825,12 +861,26 @@ fn fresh_initialization_gate_requires_confirmed_death_and_an_empty_unchanged_gat
         .open(gate.with_extension("gate-lease"))?;
     lease.try_lock()?;
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS),
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-crash",
+            "successor",
+            1_800,
+            LockReclaim::Guarded,
+            TS
+        ),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(&path)?, raw);
     drop(GateLease(lease));
-    let guard = acquire_lock_attempt(&pm_root, "sample-crash", "successor", 1_800, false, TS)?;
+    let guard = acquire_lock_attempt(
+        &pm_root,
+        "sample-crash",
+        "successor",
+        1_800,
+        LockReclaim::Guarded,
+        TS,
+    )?;
     assert!(!gate.exists());
     let current: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
     assert_eq!(current["owner"], "successor");
@@ -909,7 +959,14 @@ fn stale_gate_reclamation_preserves_a_concurrent_replacement()
         .open(gate.with_extension("gate-lease"))?;
     lease.try_lock()?;
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-race", "contender", 0, true, TS),
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-race",
+            "contender",
+            0,
+            LockReclaim::Forced,
+            TS
+        ),
         Err(PmRustError::LockConflict { .. })
     ));
     assert!(gate.is_dir());
@@ -922,7 +979,7 @@ fn stale_gate_reclamation_preserves_a_concurrent_replacement()
         "sample-race",
         "successor",
         0,
-        true,
+        LockReclaim::Forced,
         TS,
     )?);
     drop(inherited);
@@ -1598,26 +1655,26 @@ fn append_history_line_surfaces_open_and_write_failures() -> Result<(), Box<dyn 
     let occupied = directory.path().join("occupied.jsonl");
     fs::create_dir(&occupied)?;
     assert!(matches!(
-        append_history_line(&occupied, "{\"op\":\"update\"}\n"),
+        append_history_line(&occupied, "", b"{\"op\":\"update\"}\n"),
         Err(PmRustError::Io { .. })
     ));
     // Null devices accept writes but cannot flush durable history. Exercise
     // that error on each OS instead of relying only on Linux's full device.
     #[cfg(unix)]
     assert!(matches!(
-        append_history_line(Path::new("/dev/null"), "line\n"),
+        append_history_line(Path::new("/dev/null"), "", b"line\n"),
         Err(PmRustError::Io { .. })
     ));
     #[cfg(windows)]
     assert!(matches!(
-        append_history_line(Path::new("NUL"), "line\n"),
+        append_history_line(Path::new("NUL"), "", b"line\n"),
         Err(PmRustError::Io { .. })
     ));
     #[cfg(target_os = "linux")]
     {
         // The Linux null-device convention fails every write after opening.
         assert!(matches!(
-            append_history_line(Path::new("/dev/full"), "line\n"),
+            append_history_line(Path::new("/dev/full"), "", b"line\n"),
             Err(PmRustError::Io { .. })
         ));
     }
@@ -1769,9 +1826,9 @@ fn update_refuses_blank_titles_statuses_and_out_of_range_priorities()
     for request in [
         UpdateItem {
             id: "sample-unit".to_owned(),
-            title: Some("Keep".to_owned()),
+            title: Some("  ".to_owned()),
             description: None,
-            status: Some("   ".to_owned()),
+            status: None,
             priority: None,
             tags: None,
             body: None,
@@ -2190,6 +2247,833 @@ fn cross_operation_journal_recovery_waits_for_item_lock() -> Result<(), Box<dyn 
     let result = cross_operation_comment(&pm_root, "After lock release")?;
     assert_eq!(result.item.metadata.title, "Recovered title");
     assert!(!journal.exists());
+    Ok(())
+}
+
+/// The newest judged run of each linked command decides. The expected texts are those the
+/// published close of 2026.12.31 computes for the same records.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One table keeps every recorded shape beside its published result"
+)]
+fn recorded_runs_decide_about_linked_tests() -> Result<(), Box<dyn std::error::Error>> {
+    let rows = |commands: &[&str]| {
+        commands
+            .iter()
+            .map(|command| serde_json::json!({"command":command}))
+            .collect::<Vec<_>>()
+    };
+    let run = |id: &str,
+               status: &str,
+               [passed, failed, skipped]: [u64; 3],
+               commands: Option<&[&str]>| {
+        let mut run = serde_json::json!({"run_id":id,"status":status,"passed":passed,"failed":failed,"skipped":skipped});
+        if let Some(commands) = commands {
+            run["executions"] = rows(commands).into();
+        }
+        run
+    };
+    let with = |mut run: Value, key: &str, value: Value| {
+        run[key] = value;
+        run
+    };
+    let many = (0..32).map(|index| format!("c{index}")).collect::<Vec<_>>();
+    let many = many.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut named = many.clone();
+    named[0] = "one";
+    let failed = run("r1", "failed", [0, 1, 0], Some(&["one"]));
+    let after = |later: Value| vec![failed.clone(), later];
+    let one = rows(&[" one "]);
+    let two = rows(&["one", "two"]);
+    let twice = rows(&["one", "one"]);
+    let mut with_path = one.clone();
+    with_path.extend([
+        serde_json::json!({"path":"x"}),
+        serde_json::json!({"command":" "}),
+    ]);
+    let counted = serde_json::json!(40);
+    for (tests, runs, expected) in [
+        (&one, vec![failed.clone()], "1 of 1 tests in r1"),
+        (&one, vec![], ""),
+        (
+            &one,
+            after(run("r2", "passed", [1, 0, 0], Some(&["one"]))),
+            "",
+        ),
+        (
+            &one,
+            after(run("r2", "stopped", [1, 0, 0], Some(&["one"]))),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &one,
+            vec![with(
+                run("r1", "failed", [1, 0, 2], Some(&["one"])),
+                "fail_on_skipped_triggered",
+                serde_json::json!(true),
+            )],
+            "2 of 3 tests in r1",
+        ),
+        (
+            &two,
+            after(run("r2", "failed", [1, 1, 0], Some(&["two", "other"]))),
+            "1 of 2 tests in r2, 1 of 1 tests in r1",
+        ),
+        (&rows(&["two"]), vec![failed.clone()], ""),
+        // A passed run has to list a command as often as it is linked, and to skip none.
+        (
+            &twice,
+            after(run("r2", "passed", [1, 0, 0], Some(&["one"]))),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &twice,
+            after(run("r2", "passed", [2, 0, 0], Some(&["one", "one"]))),
+            "",
+        ),
+        (
+            &one,
+            after(run("r2", "passed", [1, 0, 1], Some(&["one", "two"]))),
+            "1 of 1 tests in r1",
+        ),
+        // An early release stored the counts alone.
+        (&two, after(run("r2", "passed", [2, 0, 0], None)), ""),
+        (&with_path, after(run("r2", "passed", [1, 0, 2], None)), ""),
+        (
+            &one,
+            after(run("r2", "passed", [1, 0, 1], None)),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &one,
+            after(run("r2", "passed", [0, 0, 1], None)),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &one,
+            vec![run("r1", "failed", [1, 1, 0], None)],
+            "1 of 2 tests in r1",
+        ),
+        // A full list can leave out a command that ran.
+        (
+            &one,
+            after(with(
+                run("r2", "passed", [40, 0, 0], Some(&many)),
+                "linked_tests",
+                counted.clone(),
+            )),
+            "",
+        ),
+        (
+            &one,
+            after(run("r2", "passed", [40, 0, 0], Some(&many))),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &one,
+            after(run("r2", "passed", [40, 0, 0], Some(&named))),
+            "",
+        ),
+        (
+            &one,
+            after(with(
+                run("r2", "passed", [39, 0, 1], Some(&named)),
+                "linked_tests",
+                counted,
+            )),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &one,
+            after(with(
+                run("r2", "passed", [32, 0, 0], Some(&many)),
+                "linked_tests",
+                serde_json::json!(32),
+            )),
+            "1 of 1 tests in r1",
+        ),
+        (
+            &one,
+            vec![run("r1", "failed", [39, 1, 0], Some(&many))],
+            "1 of 40 tests in r1",
+        ),
+    ] {
+        let (_directory, pm_root) = root("{}")?;
+        let mut document = create_item(&pm_root, request())?.item;
+        let extra = &mut document.metadata.extra;
+        extra.insert("tests".to_owned(), tests.clone().into());
+        extra.insert("test_runs".to_owned(), runs.clone().into());
+        let recording = serde_json::json!({"testing":{"record_results_to_items":true}});
+        assert_eq!(
+            close_failed_tests(&document, &recording, "strict"),
+            expected,
+            "{runs:?}"
+        );
+        assert_eq!(close_failed_tests(&document, &recording, "off"), "");
+        assert_eq!(
+            close_failed_tests(&document, &serde_json::json!({}), "strict"),
+            ""
+        );
+        document
+            .metadata
+            .extra
+            .insert("duplicate_of".to_owned(), serde_json::json!("sample-two"));
+        assert_eq!(close_failed_tests(&document, &recording, "strict"), "");
+    }
+    Ok(())
+}
+
+/// Applies an update given as JSON, with the evidence options of the command line.
+fn update_with(
+    pm_root: &Path,
+    fields: &Value,
+    evidence: [Option<&str>; 3],
+) -> Result<MutationResult, Box<dyn std::error::Error>> {
+    let mut request = serde_json::json!({"id":"sample-unit","author":"unit-agent","timestamp":TS});
+    for (key, value) in fields.as_object().into_iter().flatten() {
+        request[key] = value.clone();
+    }
+    let [resolution, expected_result, actual_result] =
+        evidence.map(|value| value.map(str::to_owned));
+    let options = UpdateOptions {
+        resolution,
+        expected_result,
+        actual_result,
+        ..UpdateOptions::default()
+    };
+    let request = serde_json::from_value(request)?;
+    Ok(update_item_with_options(
+        pm_root, pm_root, request, &options,
+    )?)
+}
+
+/// The code of a refused update.
+fn refused_code(result: Result<MutationResult, Box<dyn std::error::Error>>) -> Option<String> {
+    let error = result.err()?.downcast::<PmRustError>().ok()?;
+    match *error {
+        PmRustError::CommandRefusal { context, .. } => {
+            Some(context["code"].as_str().unwrap_or_default().to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// An update to the close status closes the item with its other fields in one record, and
+/// names the status again without a second closure.
+#[test]
+fn update_closes_an_item_once() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root(&mutation_settings(0))?;
+    create_item(&pm_root, request())?;
+    let closing = serde_json::json!({"status":"Closed","message":"Done","title":"New","priority":0,
+        "tags":["a"],"body":"Text","description":"More"});
+    let closed = update_with(&pm_root, &closing, [Some("R"), Some(""), None])?;
+    // The status, three closure fields, the resolution, a blank one and five fields of the item.
+    assert_eq!(closed.update_changed_field_count, 11);
+    assert_eq!(closed.warnings, ["auto_routed_from_update_to_close"]);
+    assert_eq!(closed.close_receipt, None);
+    assert_eq!(closed.item.metadata.status, "closed");
+    assert_eq!(closed.item.metadata.extra["resolution"], "R");
+    assert!(!closed.item.metadata.extra.contains_key("expected_result"));
+    let history_path = pm_root.join("history/sample-unit.jsonl");
+    let history = fs::read_to_string(&history_path)?;
+    assert_eq!(history.lines().count(), 2);
+    let again = serde_json::json!({"status":"closed","message":"Again"});
+    let unchanged = update_with(&pm_root, &again, [None; 3])?;
+    assert_eq!(unchanged.warnings, [TERMINAL_STATE_UNCHANGED]);
+    assert_eq!(unchanged.update_changed_field_count, 0);
+    assert_eq!(unchanged.after_hash, closed.after_hash);
+    assert_eq!(fs::read_to_string(&history_path)?, history);
+    let edited = serde_json::json!({"status":"closed","title":"Newer"});
+    let edited = update_with(&pm_root, &edited, [None; 3])?;
+    assert_eq!(edited.warnings, [TERMINAL_STATE_UNCHANGED]);
+    assert_eq!(edited.item.metadata.extra["close_reason"], "Done");
+    Ok(())
+}
+
+/// The policies of a closure refuse a closing update, and nothing is stored.
+#[test]
+fn update_obeys_the_close_policies() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root(
+        r#"{"id_prefix":"sample-","item_format":"toon","locks":{"ttl_seconds":1800,"wait_ms":0},
+        "governance":{"preset":"custom","require_close_reason":true,"close_validation_default":"strict"}}"#,
+    )?;
+    create_item(&pm_root, request())?;
+    let item_path = pm_root.join("tasks/sample-unit.toon");
+    let stored = fs::read_to_string(&item_path)?;
+    let evidence = [Some("R"), Some("E"), Some("A")];
+    for (fields, evidence, code) in [
+        (
+            serde_json::json!({"status":"nonsense"}),
+            [None; 3],
+            "invalid_argument_value",
+        ),
+        (
+            serde_json::json!({"status":"closed"}),
+            evidence,
+            "close_reason_required",
+        ),
+        (
+            serde_json::json!({"status":"closed","message":"Done"}),
+            [Some("R"), None, None],
+            "close_validation_missing_fields",
+        ),
+    ] {
+        assert_eq!(
+            refused_code(update_with(&pm_root, &fields, evidence)).as_deref(),
+            Some(code)
+        );
+        assert_eq!(fs::read_to_string(&item_path)?, stored);
+    }
+    let fields = serde_json::json!({"status":"closed","message":"Done"});
+    assert_eq!(
+        update_with(&pm_root, &fields, evidence)?.update_changed_field_count,
+        7
+    );
+    Ok(())
+}
+
+/// A recorded test failure stops a strict closure, and its advice follows the command.
+#[test]
+fn closures_judge_recorded_test_failures() -> Result<(), Box<dyn std::error::Error>> {
+    for policy in ["strict", "warn"] {
+        let (_directory, pm_root) = root(
+            &serde_json::json!({"id_prefix":"sample-","item_format":"toon",
+                "locks":{"ttl_seconds":1800,"wait_ms":0},"testing":{"record_results_to_items":true},
+                "governance":{"preset":"custom","close_validation_default":policy}})
+            .to_string(),
+        )?;
+        let mut document = create_item(&pm_root, request())?.item;
+        for (key, value) in [
+            ("resolution", serde_json::json!("R")),
+            ("expected_result", serde_json::json!("E")),
+            ("actual_result", serde_json::json!("A")),
+            (
+                "tests",
+                serde_json::json!([{"command":"exit 7","scope":"project"}]),
+            ),
+            (
+                "test_runs",
+                serde_json::json!([{"run_id":"r1","status":"failed","passed":0,"failed":1,"skipped":0}]),
+            ),
+        ] {
+            document.metadata.extra.insert(key.to_owned(), value);
+        }
+        fs::write(
+            pm_root.join("tasks/sample-unit.toon"),
+            canonical_item_bytes(&document)?,
+        )?;
+        let hash = history::document_hash(&OrderedDocument::from_document(&document));
+        let fields = serde_json::json!({"id":"sample-unit","author":"unit-agent","timestamp":TS,
+            "status":"closed","message":"Done"});
+        let options = UpdateOptions {
+            expect_hash: Some(hash.clone()),
+            ..UpdateOptions::default()
+        };
+        let guarded = update_item_with_options(
+            &pm_root,
+            &pm_root,
+            serde_json::from_value(fields.clone())?,
+            &options,
+        );
+        if policy == "warn" {
+            let warnings = guarded?.warnings;
+            assert!(
+                warnings[0].starts_with("close_linked_test_failed:sample-unit:1 of 1 tests in r1:")
+            );
+            assert_eq!(warnings[1..], ["auto_routed_from_update_to_close"]);
+            continue;
+        }
+        let plain = update_item(&pm_root, serde_json::from_value(fields)?);
+        let closed = close_item(&pm_root, &pm_root, closure_request());
+        for (result, guard) in [
+            (guarded, Some(hash.as_str())),
+            (plain, None),
+            (closed, None),
+        ] {
+            let Err(PmRustError::CommandRefusal { context, .. }) = result else {
+                return Err("expected a refusal over a failed test".into());
+            };
+            assert_eq!(context["code"], "close_linked_test_failed");
+            assert_eq!(
+                context["next_steps"].to_string().contains(&hash),
+                guard.is_some()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Work that had ended returns with its earlier results, and canceling releases the claim of
+/// another principal.
+#[test]
+fn update_moves_an_item_between_its_end_and_active_work() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (_directory, pm_root) = root(
+        r#"{"id_prefix":"sample-","item_format":"toon","locks":{"ttl_seconds":1800,"wait_ms":0},
+        "governance":{"preset":"custom","ownership_enforcement":"warn"}}"#,
+    )?;
+    create_item(&pm_root, request())?;
+    for (fields, evidence, changed) in [
+        (serde_json::json!({}), Some("Plan"), 1),
+        // A value that the item holds already changes nothing.
+        (serde_json::json!({"description":"More"}), Some("Plan"), 1),
+    ] {
+        let updated = update_with(&pm_root, &fields, [None, evidence, None])?;
+        assert_eq!(updated.update_changed_field_count, changed);
+    }
+    update_with(&pm_root, &serde_json::json!({}), [None, None, Some("Seen")])?;
+    let mut closing = closure_request();
+    closing.fields.expected_result = Some("Fixed".to_owned());
+    close_item(&pm_root, &pm_root, closing)?;
+    let open = serde_json::json!({"status":"open"});
+    let opened = update_with(&pm_root, &open, [None; 3])?;
+    assert_eq!(opened.warnings.len(), 2);
+    assert!(opened.warnings[0].starts_with("terminal_evidence_cleared:sample-unit:closed_at"));
+    assert!(opened.warnings[1].starts_with("earlier_results_restored:sample-unit:expected_result"));
+    assert_eq!(opened.item.metadata.extra["expected_result"], "Plan");
+    assert_eq!(opened.released_claim, None);
+    let item_path = pm_root.join("tasks/sample-unit.toon");
+    let item = fs::read_to_string(&item_path)?;
+    fs::write(&item_path, format!("{item}assignee: other-agent\n"))?;
+    let canceled = update_with(
+        &pm_root,
+        &serde_json::json!({"status":"cancelled"}),
+        [None; 3],
+    )?;
+    assert_eq!(
+        canceled.warnings,
+        [
+            "ownership_warning:assignee_conflict:sample-unit:other-agent",
+            "claim_released:sample-unit:other-agent"
+        ]
+    );
+    assert_eq!(
+        canceled.released_claim.ok_or("released claim")?["previous_assignee"],
+        "other-agent"
+    );
+    assert_eq!(canceled.item.metadata.status, "canceled");
+    assert!(!canceled.item.metadata.extra.contains_key("assignee"));
+    let again = serde_json::json!({"status":"canceled","priority":1});
+    let again = update_with(&pm_root, &again, [None, Some("Left"), None])?;
+    assert_eq!((again.released_claim, again.warnings.len()), (None, 0));
+    // A history that cannot be read has no earlier state to return to.
+    let history_path = pm_root.join("history/sample-unit.jsonl");
+    let history = fs::read_to_string(&history_path)?;
+    fs::write(&history_path, format!("broken\n{history}"))?;
+    assert_eq!(
+        refused_code(update_with(&pm_root, &open, [None; 3])).as_deref(),
+        Some("history_json_invalid")
+    );
+    Ok(())
+}
+
+/// Close advice keeps its manual steps where no command can name the tracker.
+#[test]
+fn close_advice_omits_commands_it_cannot_carry() -> Result<(), Box<dyn std::error::Error>> {
+    let request = closure_request();
+    let children = ["sample-child".to_owned()];
+    for (tracker, named) in [
+        (PathBuf::from("tracker"), true),
+        // Representable as an argument, but not in a command that can be pasted.
+        (PathBuf::from("line\nbreak"), false),
+        (
+            PathBuf::from(crate::test_native_path::non_utf8_component()),
+            false,
+        ),
+    ] {
+        for failed in [false, true] {
+            let PmRustError::CommandRefusal { context, .. } =
+                active_children_refusal(&tracker, &request, &children, failed, false)
+            else {
+                return Err("expected a refusal over open children".into());
+            };
+            assert_eq!(context["recovery"]["next_best_command"].is_string(), named);
+            let steps = context["next_steps"].as_array().ok_or("steps")?;
+            assert!(steps.iter().any(|step| {
+                step.as_str()
+                    .is_some_and(|step| step.starts_with("Close each finished one"))
+            }));
+            // A closing update is repeated as a whole, and no single command replaces it.
+            let PmRustError::CommandRefusal {
+                context: update, ..
+            } = active_children_refusal(&tracker, &request, &children, failed, true)
+            else {
+                return Err("expected a refusal over open children".into());
+            };
+            assert!(
+                update["required"]
+                    .as_str()
+                    .is_some_and(|text| text.ends_with("then repeat the same update."))
+            );
+            assert!(
+                !update["next_steps"]
+                    .to_string()
+                    .contains("close sample-unit")
+            );
+            assert_eq!(
+                steps.iter().any(|step| step
+                    .as_str()
+                    .is_some_and(|step| step.contains("--validate-close warn")
+                        && step.contains("sample-unit"))),
+                named && !failed
+            );
+        }
+        let Err(PmRustError::CommandRefusal { context, .. }) = close_test_warning(
+            &tracker,
+            &request,
+            "strict",
+            "1 of 1 tests in r1",
+            false,
+            None,
+        ) else {
+            return Err("expected a refusal over a failed test".into());
+        };
+        assert_eq!(context["code"], "close_linked_test_failed");
+        assert_eq!(context["recovery"]["next_best_command"].is_string(), named);
+        assert_eq!(
+            context["next_steps"].as_array().map(Vec::len),
+            Some(if named { 2 } else { 1 })
+        );
+        let warning = close_test_warning(
+            &tracker,
+            &request,
+            "warn",
+            "1 of 1 tests in r1",
+            false,
+            None,
+        )?;
+        assert!(warning.starts_with("close_linked_test_failed:sample-unit:1 of 1 tests in r1:"));
+        assert_eq!(warning.contains("--author=unit-agent"), named);
+        assert_eq!(warning.contains("test sample-unit --run"), named);
+    }
+    // An author the caller did not name stays out, and the override of the caller stays in.
+    let mut resolved = closure_request();
+    resolved.fields.author_resolved = true;
+    resolved.fields.force = true;
+    let warning = close_test_warning(Path::new("tracker"), &resolved, "warn", "x", false, None)?;
+    assert!(
+        warning.ends_with(" test sample-unit --run --force"),
+        "{warning}"
+    );
+    Ok(())
+}
+
+/// A closing update that expected a revision needs the one after the recorded test run.
+#[test]
+fn closing_update_repeats_with_the_revision_after_the_run() -> Result<(), Box<dyn std::error::Error>>
+{
+    for (revision, repeat, guard) in [
+        (None, "then repeat the same update.", false),
+        (
+            Some("abc"),
+            "then repeat the same update with the item_hash that pm get reports after the run.",
+            true,
+        ),
+    ] {
+        let mut closing = closure_request();
+        closing.fields.message = Some("Left out".to_owned());
+        let Err(PmRustError::CommandRefusal { context, .. }) = close_test_warning(
+            Path::new("tracker"),
+            &closing,
+            "strict",
+            "1 of 1 tests in r1",
+            true,
+            revision,
+        ) else {
+            return Err("expected a refusal over a failed test".into());
+        };
+        assert!(
+            context["required"]
+                .as_str()
+                .is_some_and(|text| text.ends_with(repeat))
+        );
+        let steps = context["next_steps"].to_string();
+        assert!(steps.contains("only pm close takes the reason why"));
+        assert!(!steps.contains("Left out"));
+        assert_eq!(steps.contains("--expect-hash=sample-unit=abc"), guard);
+    }
+    Ok(())
+}
+
+/// A pending transaction waits beside a history that ends in a cut-off line, and is
+/// completed once the line is gone.
+#[test]
+fn recovery_waits_for_the_repair_of_a_torn_history() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root(&mutation_settings(0))?;
+    create_item(&pm_root, request())?;
+    let item_path = pm_root.join("tasks/sample-unit.toon");
+    let history_path = pm_root.join("history/sample-unit.jsonl");
+    let journal_path = pm_root.join("runtime/transactions/update-sample-unit.json");
+    let original_item = fs::read_to_string(&item_path)?;
+    let original_history = fs::read_to_string(&history_path)?;
+    let updated_item = original_item.replace("Unit create", "Recovered title");
+    let line = "{\"ts\":\"stub\",\"op\":\"update\"}\n";
+    let torn = format!("{original_history}{{\"ts\":\"other");
+    // The item still has its earlier content, or the crash came after it was replaced.
+    for stored in [&original_item, &updated_item] {
+        fs::write(&item_path, &original_item)?;
+        write_mutation_journal(&pm_root, "update", &updated_item, line)?;
+        fs::write(&item_path, stored)?;
+        fs::write(&history_path, &torn)?;
+        let Err(PmRustError::CommandRefusal { context, .. }) =
+            recover_mutation(&pm_root, "update", "sample-unit")
+        else {
+            return Err("expected a refusal beside the torn history".into());
+        };
+        assert_eq!(context["code"], "history_tail_incomplete");
+        // Another record of the pending change would make the repeated command store it twice.
+        assert_eq!(context["next_steps"].as_array().map(Vec::len), Some(2));
+        assert!(!context["next_steps"].to_string().contains("--append-only"));
+        assert_eq!(&fs::read_to_string(&item_path)?, stored);
+        assert_eq!(fs::read_to_string(&history_path)?, torn);
+        assert!(journal_path.exists());
+        fs::write(&history_path, &original_history)?;
+        recover_mutation(&pm_root, "update", "sample-unit")?;
+        assert_eq!(fs::read_to_string(&item_path)?, updated_item);
+        assert_eq!(
+            fs::read_to_string(&history_path)?,
+            format!("{original_history}{line}")
+        );
+        assert!(!journal_path.exists());
+    }
+    // A whole last record gets the line break it lacks.
+    fs::write(&item_path, &original_item)?;
+    fs::write(&history_path, original_history.trim_end())?;
+    write_mutation_journal(&pm_root, "update", &updated_item, line)?;
+    recover_mutation(&pm_root, "update", "sample-unit")?;
+    assert_eq!(
+        fs::read_to_string(&history_path)?,
+        format!("{original_history}{line}")
+    );
+    // So does one before the record of an ordinary update.
+    fs::write(&history_path, original_history.trim_end())?;
+    update_with(
+        &pm_root,
+        &serde_json::json!({"description":"More"}),
+        [None; 3],
+    )?;
+    let history = fs::read_to_string(&history_path)?;
+    assert!(history.starts_with(&original_history));
+    assert_eq!(
+        history.lines().count(),
+        original_history.lines().count() + 1
+    );
+    let updated_item = fs::read_to_string(&item_path)?;
+    // An ordinary update refuses beside a torn history as well.
+    fs::write(&history_path, &torn)?;
+    assert!(matches!(
+        update_item(
+            &pm_root,
+            serde_json::from_value(serde_json::json!({
+                "id": "sample-unit", "title": "Next", "author": "unit-agent", "timestamp": TS
+            }))?,
+        ),
+        Err(PmRustError::CommandRefusal { context, .. })
+            if context["code"] == "history_tail_incomplete"
+    ));
+    assert_eq!(fs::read_to_string(&item_path)?, updated_item);
+    Ok(())
+}
+
+/// A crash while the record of the transaction was written leaves a part of it, which
+/// recovery continues instead of recording the change twice or refusing its own line.
+#[test]
+fn recovery_continues_its_own_cut_off_record() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root(&mutation_settings(0))?;
+    create_item(&pm_root, request())?;
+    let item_path = pm_root.join("tasks/sample-unit.toon");
+    let history_path = pm_root.join("history/sample-unit.jsonl");
+    let original_history = fs::read_to_string(&history_path)?;
+    let updated_item = fs::read_to_string(&item_path)?.replace("Unit create", "Recovered title");
+    let line = "{\"ts\":\"stub\",\"author\":\"J\u{f6}rg\"}\n";
+    let complete = format!("{original_history}{line}");
+    for written in 0..=line.len() {
+        write_mutation_journal(&pm_root, "update", &updated_item, line)?;
+        fs::write(&item_path, &updated_item)?;
+        let stored = &complete.as_bytes()[..original_history.len() + written];
+        fs::write(&history_path, stored)?;
+        recover_mutation(&pm_root, "update", "sample-unit")?;
+        assert_eq!(fs::read_to_string(&history_path)?, complete, "{written}");
+    }
+    Ok(())
+}
+
+/// Only a whole record or blank text may stand before the line break that is added.
+#[test]
+fn history_separator_judges_the_last_line() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let path = pm_root.join("history.jsonl");
+    for (text, expected) in [
+        ("", Some("")),
+        ("{}\n", Some("")),
+        ("{}\nbroken\n", Some("")),
+        ("{}", Some("\n")),
+        ("{}\n {\"op\":\"update\"} ", Some("\n")),
+        ("{}\n \t", Some("\n")),
+        ("{}\n{", None),
+        ("{}\n[]", None),
+        ("{}\nnull", None),
+    ] {
+        fs::write(&path, text)?;
+        match (
+            history_append_separator(&pm_root, &path, "sample-unit", false),
+            expected,
+        ) {
+            (Ok(separator), Some(expected)) => assert_eq!(separator, expected, "{text:?}"),
+            (
+                Err(PmRustError::CommandRefusal {
+                    context, detail, ..
+                }),
+                None,
+            ) => {
+                assert_eq!(context["code"], "history_tail_incomplete");
+                assert!(detail.contains("history-repair sample-unit --append-only"));
+                assert_eq!(context["next_steps"].as_array().map(Vec::len), Some(3));
+            }
+            (result, _) => return Err(format!("{text:?}: {result:?}").into()),
+        }
+    }
+    // A tracker path that no command can carry leaves the restore as the only step.
+    let unnamed = pm_root.join(crate::test_native_path::non_utf8_component());
+    let Err(PmRustError::CommandRefusal { context, .. }) =
+        history_append_separator(&unnamed, &path, "sample-unit", false)
+    else {
+        return Err("expected an incomplete history".into());
+    };
+    assert_eq!(
+        context["next_steps"],
+        serde_json::json!([
+            "Restore the history from version control or a backup before retrying."
+        ])
+    );
+    fs::remove_file(&path)?;
+    assert_eq!(
+        history_append_separator(&pm_root, &path, "sample-unit", false)?,
+        ""
+    );
+    // A fault that is not an absent file refuses before the item changes.
+    assert!(matches!(
+        history_append_separator(&pm_root, &pm_root.join("nul\0byte"), "sample-unit", false),
+        Err(PmRustError::Io { .. })
+    ));
+    Ok(())
+}
+
+/// What the earlier state or the field rules cannot be read from refuses before the item changes.
+#[test]
+fn unreadable_evidence_sources_refuse_without_changes() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let item_path = pm_root.join("tasks/sample-unit.toon");
+    let fields = pm_root.join("schema/fields.json");
+    let open = fs::read(&item_path)?;
+    fs::create_dir_all(&fields)?;
+    assert!(matches!(
+        close_item(&pm_root, &pm_root, closure_request()),
+        Err(PmRustError::Io { path, .. }) if path == fields
+    ));
+    assert_eq!(fs::read(&item_path)?, open);
+    fs::remove_dir(&fields)?;
+    close_item(&pm_root, &pm_root, closure_request())?;
+    let closed = fs::read(&item_path)?;
+    fs::write(pm_root.join("history/sample-unit.jsonl"), "damaged\n")?;
+    let mutation = OwnershipItem {
+        id: "sample-unit".to_owned(),
+        author: "unit-agent".to_owned(),
+        timestamp: Some(TS.to_owned()),
+        message: None,
+        force: true,
+        if_available: false,
+        provenance_role: None,
+    };
+    for start in [true, false] {
+        assert!(matches!(
+            lifecycle_status(&pm_root, &mutation, &crate::OwnershipOptions::default(), start),
+            Err(PmRustError::CommandRefusal { context, .. })
+                if context["code"] == "history_json_invalid"
+        ));
+        assert_eq!(fs::read(&item_path)?, closed);
+    }
+    Ok(())
+}
+
+/// A closure settles what an earlier status left on the item. The differential close tests
+/// compare the same rules with the published CLI.
+#[test]
+fn closure_settles_evidence_of_an_earlier_status() -> Result<(), Box<dyn std::error::Error>> {
+    let earlier = "2026-08-01T00:00:00.000Z";
+    for (status, stored_mark, completed, mark) in [
+        ("canceled", false, TS, None),
+        ("verified", false, earlier, None),
+        ("closed", true, earlier, None),
+        ("open", true, earlier, Some("sample-two")),
+    ] {
+        let (_directory, pm_root) = root("{}")?;
+        let mut document = create_item(&pm_root, request())?.item;
+        fs::create_dir_all(pm_root.join("schema"))?;
+        fs::write(
+            pm_root.join("schema/statuses.json"),
+            r#"{"statuses":[{"id":"verified","roles":["terminal_done"]}]}"#,
+        )?;
+        if stored_mark {
+            fs::write(
+                pm_root.join("schema/fields.json"),
+                r#"{"fields":[{"key":"twin","metadata_key":"duplicate_of"}]}"#,
+            )?;
+        }
+        status.clone_into(&mut document.metadata.status);
+        for (key, value) in [
+            ("duplicate_of", "sample-two"),
+            ("close_reason", "Duplicate of sample-two"),
+            ("completed_at", earlier),
+        ] {
+            document
+                .metadata
+                .extra
+                .insert(key.to_owned(), serde_json::json!(value));
+        }
+        fs::write(
+            pm_root.join("tasks/sample-unit.toon"),
+            canonical_item_bytes(&document)?,
+        )?;
+        let mut closing = closure_request();
+        closing.fields.force = true;
+        let result = close_item(&pm_root, &pm_root, closing)?;
+        let extra = &result.item.metadata.extra;
+        assert_eq!(extra["completed_at"], completed, "{status}");
+        assert_eq!(extra["close_reason"], "Done", "{status}");
+        assert_eq!(
+            extra.get("duplicate_of").and_then(Value::as_str),
+            mark,
+            "{status}"
+        );
+        assert_eq!(
+            result
+                .close_changed_fields
+                .contains(&"duplicate_of".to_owned()),
+            mark.is_none(),
+            "{status}"
+        );
+    }
+    Ok(())
+}
+
+/// A lock in a tracker that no command can name is still reported with its defect.
+#[test]
+fn lock_refusal_omits_a_command_it_cannot_carry() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    let unnamed = pm_root.join(crate::test_native_path::non_utf8_component());
+    for (tracker, named) in [(&pm_root, true), (&unnamed, false)] {
+        let PmRustError::OwnershipRefusal { context, .. } =
+            ownership_lock_refusal(tracker, "sample-unit", 0)
+        else {
+            return Err("expected a lock refusal".into());
+        };
+        let required = context["required"].as_str().ok_or("required")?;
+        assert!(required.starts_with("Wait for the owner to release the lock"));
+        assert_eq!(required.contains("gc --scope locks --dry-run"), named);
+    }
     Ok(())
 }
 
@@ -3786,29 +4670,79 @@ fn a_lock_path_that_cannot_be_opened_is_reported_as_contention() {
     drop(directory);
 }
 
+/// A refused read of the lock names that defect and leaves the owner unknown.
 #[cfg(unix)]
 #[test]
-fn unreadable_incumbent_requires_force_when_governed() -> Result<(), Box<dyn std::error::Error>> {
+fn unreadable_lock_is_reported_as_its_defect() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::PermissionsExt as _;
+    // No mode keeps the superuser from reading a file.
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-unit.lock");
+    fs::write(&path, "{}")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+    let PmRustError::OwnershipRefusal { detail, context } =
+        ownership_lock_refusal(&pm_root, "sample-unit", 0)
+    else {
+        return Err("expected a lock refusal".into());
+    };
+    assert_eq!(
+        detail,
+        "Item sample-unit is locked (owner unknown: lock_info_read_failed)"
+    );
+    assert_eq!(context["reason"], "lock_info_read_failed");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_incumbent_requires_elapsed_ttl_and_force() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    // No mode keeps the superuser from reading a file.
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
     let (_directory, pm_root) = root("{}")?;
     let lock_dir = pm_root.join("locks");
     fs::create_dir_all(&lock_dir)?;
     let path = lock_dir.join("sample-held.lock");
     fs::write(&path, "{}")?;
+    let file = fs::File::options().write(true).open(&path)?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
-    let settings = locks(1800);
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-held", "load-agent", settings.locks.ttl_seconds, false, TS),
-        Err(PmRustError::OwnershipRefusal { context, detail })
-            if context["code"] == "stale_lock_requires_override" && detail.contains("lock_info_read_failed")
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-held",
+            "load-agent",
+            1800,
+            LockReclaim::Forced,
+            TS
+        ),
+        Err(PmRustError::LockConflict { .. })
+    ));
+    file.set_modified(UNIX_EPOCH)?;
+    drop(file);
+    assert!(matches!(
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-held",
+            "load-agent",
+            1800,
+            LockReclaim::Automatic,
+            TS
+        ),
+        Err(PmRustError::LockConflict { .. })
     ));
     assert!(path.exists());
     drop(acquire_lock_attempt(
         &pm_root,
         "sample-held",
         "load-agent",
-        settings.locks.ttl_seconds,
-        true,
+        1800,
+        LockReclaim::Forced,
         TS,
     )?);
     assert!(!path.exists());
@@ -3846,7 +4780,6 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
         assert!(lock_sharing_violation(&source));
     }
     // Acquisition retries a denied open because a pending delete looks the same.
-    // A diagnostic read keeps it as an I/O error, since waiting grants no access.
     let denied = std::io::Error::from_raw_os_error(5);
     assert!(lock_error_is_contention(&path, &denied));
     assert!(!lock_sharing_violation(&denied));
@@ -3855,7 +4788,14 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
         &std::io::Error::from_raw_os_error(34)
     ));
     assert_eq!(held.metadata()?.len(), 3);
-    let outcome = acquire_lock_attempt(&pm_root, "sample-held", "load-agent", 1800, false, TS);
+    let outcome = acquire_lock_attempt(
+        &pm_root,
+        "sample-held",
+        "load-agent",
+        1800,
+        LockReclaim::Guarded,
+        TS,
+    );
     assert!(
         matches!(&outcome, Err(PmRustError::LockConflict { id }) if id == "sample-held"),
         "exclusive incumbent lock must remain contention: {:?}",
@@ -3864,7 +4804,14 @@ fn a_windows_exclusive_incumbent_lock_is_contention() -> Result<(), Box<dyn std:
     drop(held);
     assert_eq!(fs::read_to_string(&path)?, "{}\n");
     fs::remove_file(&path)?;
-    let acquired = acquire_lock_attempt(&pm_root, "sample-held", "load-agent", 1800, false, TS)?;
+    let acquired = acquire_lock_attempt(
+        &pm_root,
+        "sample-held",
+        "load-agent",
+        1800,
+        LockReclaim::Guarded,
+        TS,
+    )?;
     drop(acquired);
     Ok(())
 }
@@ -3884,7 +4831,7 @@ fn acquisition_and_recheck_preserve_exclusively_held_receipts()
     let incumbent = observe_incumbent(&path)?;
     let held = OpenOptions::new().read(true).share_mode(0).open(&path)?;
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-held", "peer", 1800, true, TS),
+        acquire_lock_attempt(&pm_root, "sample-held", "peer", 1800, LockReclaim::Forced, TS),
         Err(PmRustError::LockConflict { id }) if id == "sample-held"
     ));
     assert!(matches!(
@@ -3942,7 +4889,14 @@ fn incumbent_device_failure_preserves_the_io_error() -> Result<(), Box<dyn std::
     fs::write(&path, raw)?;
     let incumbent = observe_incumbent(&path)?;
     let reader = INCUMBENT_READ.replace(|_| Err(rustix::io::Errno::IO.into()));
-    let acquisition = acquire_lock_attempt(&pm_root, "sample-device", "peer", 1800, true, TS);
+    let acquisition = acquire_lock_attempt(
+        &pm_root,
+        "sample-device",
+        "peer",
+        1800,
+        LockReclaim::Forced,
+        TS,
+    );
     let recheck = replace_incumbent(&path, "replacement", "sample-device", &incumbent);
     INCUMBENT_READ.set(reader);
     let code = rustix::io::Errno::IO.raw_os_error();
@@ -3966,9 +4920,15 @@ fn invalid_utf8_is_an_unparseable_receipt() -> Result<(), Box<dyn std::error::Er
     fs::write(&path, [0xff, 0xfe, 0x00])?;
     let settings = locks(1800);
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-corrupt", "load-agent", settings.locks.ttl_seconds, false, TS),
-        Err(PmRustError::OwnershipRefusal { context, .. })
-            if context["code"] == "stale_lock_requires_override"
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-corrupt",
+            "load-agent",
+            settings.locks.ttl_seconds,
+            LockReclaim::Guarded,
+            TS
+        ),
+        Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read(&path)?, [0xff, 0xfe, 0x00]);
     Ok(())
@@ -4292,7 +5252,7 @@ fn lifecycle_validation_and_lock_faults_preserve_state() -> Result<(), Box<dyn s
     assert!(matches!(
         lifecycle_status(&pm_root, &mutation, &options, true),
         Err(PmRustError::OwnershipRefusal { context, .. })
-            if context["code"] == "stale_lock_requires_override"
+            if context["code"] == "lock_conflict"
     ));
     assert_eq!(fs::read(pm_root.join("tasks/sample-unit.toon"))?, before);
     Ok(())
@@ -4439,7 +5399,9 @@ fn ownership_preset_precedence_and_lock_payload_clock() -> Result<(), Box<dyn st
     assert!(error.to_string().contains("after waiting 25ms"));
     fs::write(
         pm_root.join("locks/sample-unit.lock"),
-        format!(r#"{{"created_at":"{TS}","owner":"unit-holder"}}"#),
+        format!(
+            r#"{{"id":"sample-unit","pid":1,"created_at":"{TS}","ttl_seconds":1800,"owner":"unit-holder"}}"#
+        ),
     )?;
     let error = ownership_lock_refusal(&pm_root, &request.id, 0);
     assert!(error.to_string().contains("(owner unit-holder)"));
@@ -4801,10 +5763,11 @@ fn closure_session_lock_shape_diagnostics() -> Result<(), Box<dyn std::error::Er
         );
         assert_eq!(fs::read_to_string(&path)?, raw);
     }
+    // A receipt that is being written stays contention, as in the published writer.
     for raw in ["invalid", ""] {
         fs::write(&path, raw)?;
         assert!(
-            matches!(session_lock_refusal(&pm_root,PmRustError::LockConflict{id:"session-state".to_owned()},TS,1800),PmRustError::CommandRefusal{detail,..} if detail.contains("lock_info_invalid_json"))
+            matches!(session_lock_refusal(&pm_root,PmRustError::LockConflict{id:"session-state".to_owned()},TS,1800),PmRustError::LockConflict{id} if id == "session-state")
         );
     }
     fs::write(&path, valid.to_string())?;
@@ -4869,6 +5832,18 @@ fn closure_session_lock_shape_diagnostics() -> Result<(), Box<dyn std::error::Er
         PmRustError::Io { .. }
     ));
     Ok(())
+}
+
+/// Resolves the duplicate target of a closure request without any other field.
+fn duplicate_target(
+    pm_root: &Path,
+    id: &str,
+    target: Option<&str>,
+) -> Result<Option<String>, PmRustError> {
+    let mut request = closure_request();
+    request.id = id.to_owned();
+    request.fields.duplicate_of = target.map(str::to_owned);
+    close_duplicate(pm_root, pm_root, &request, true)
 }
 
 /// Builds a canonical closure request for real SDK storage-policy tests.
@@ -5755,7 +6730,7 @@ fn closure_duplicate_chain_boundaries() -> Result<(), Box<dyn std::error::Error>
     let (_directory, pm_root) = root("{}")?;
     create_item(&pm_root, request())?;
     assert!(matches!(
-        close_duplicate(&pm_root, "sample-unit", Some("sample-unit")),
+        duplicate_target(&pm_root, "sample-unit", Some("sample-unit")),
         Err(PmRustError::CommandRefusal { context, .. }) if context["code"] == "duplicate_target_self"
     ));
     let mut target = request();
@@ -5769,14 +6744,14 @@ fn closure_duplicate_chain_boundaries() -> Result<(), Box<dyn std::error::Error>
             .extra
             .insert("duplicate_of".to_owned(), serde_json::json!(duplicate));
         fs::write(&path, canonical_item_bytes(&document)?)?;
-        assert!(close_duplicate(&pm_root, "sample-unit", Some("sample-target")).is_err());
+        assert!(duplicate_target(&pm_root, "sample-unit", Some("sample-target")).is_err());
     }
     fs::write(&path, "invalid document")?;
-    assert!(close_duplicate(&pm_root, "sample-unit", Some("sample-target")).is_err());
+    assert!(duplicate_target(&pm_root, "sample-unit", Some("sample-target")).is_err());
     fs::write(&path, canonical_item_bytes(&created.item)?)?;
-    assert_eq!(close_duplicate(&pm_root, "sample-unit", Some(" "))?, None);
+    assert_eq!(duplicate_target(&pm_root, "sample-unit", Some(" "))?, None);
     assert_eq!(
-        close_duplicate(&pm_root, "sample-unit", Some(" sample-target "))?,
+        duplicate_target(&pm_root, "sample-unit", Some(" sample-target "))?,
         Some("sample-target".to_owned())
     );
     Ok(())
@@ -5971,7 +6946,7 @@ fn closure_sdk_duplicate_children_and_completion() -> Result<(), Box<dyn std::er
     )?;
     fs::write(pm_root.join("tasks/sample-corrupt.toon"), "invalid")?;
     assert!(matches!(
-        close_duplicate(&pm_root, "sample-unit", Some("sample-target")),
+        duplicate_target(&pm_root, "sample-unit", Some("sample-target")),
         Err(PmRustError::InvalidItemDocument { .. })
     ));
     Ok(())
@@ -6294,7 +7269,8 @@ fn gate_lease_errors_preserve_io_diagnostics() {
     );
 }
 
-/// A contention diagnostic keeps its acquisition reason for any receipt contents.
+/// A contention diagnostic keeps its acquisition reason for any receipt contents, and
+/// names the defect of a receipt that tells no owner.
 #[test]
 fn contention_diagnostic_does_not_reclassify_receipt_age() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -6309,13 +7285,22 @@ fn contention_diagnostic_does_not_reclassify_receipt_age() -> Result<(), Box<dyn
         provenance_role: None,
     };
     fs::create_dir_all(pm_root.join("locks"))?;
-    for raw in [
-        None,
-        Some(""),
-        Some(" \n\t"),
-        Some("invalid"),
-        Some("{}"),
-        Some(r#"{"created_at":"2000-01-01T00:00:00Z"}"#),
+    for (raw, defect) in [
+        (None, None),
+        (Some(""), Some("lock_info_invalid_json")),
+        (Some(" \n\t"), Some("lock_info_invalid_json")),
+        (Some("invalid"), Some("lock_info_invalid_json")),
+        (Some("{}"), Some("lock_info_invalid_shape")),
+        (
+            Some(r#"{"created_at":"2000-01-01T00:00:00Z","owner":"holder"}"#),
+            Some("lock_info_invalid_shape"),
+        ),
+        (
+            Some(
+                r#"{"id":"sample-unit","pid":1,"owner":"","ttl_seconds":1800,"created_at":"2000-01-01T00:00:00Z"}"#,
+            ),
+            None,
+        ),
     ] {
         if let Some(raw) = raw {
             fs::write(pm_root.join("locks/sample-unit.lock"), raw)?;
@@ -6327,15 +7312,24 @@ fn contention_diagnostic_does_not_reclassify_receipt_age() -> Result<(), Box<dyn
         else {
             return Err(format!("unexpected lock refusal: {error}").into());
         };
-        assert_eq!(detail, "Item sample-unit is locked (owner process unknown)");
+        let known = defect.map_or_else(
+            || "owner process unknown".to_owned(),
+            |defect| format!("owner unknown: {defect}"),
+        );
+        assert_eq!(detail, format!("Item sample-unit is locked ({known})"));
         assert_eq!(context["code"], "lock_conflict");
-        assert_eq!(context["reason"], "lock_owner_unknown");
+        assert_eq!(context["reason"], defect.unwrap_or("lock_owner_unknown"));
+        let required = context["required"].as_str().ok_or("required")?;
+        assert_eq!(
+            required.contains("When no pm command is running any more, remove "),
+            defect.is_some()
+        );
         assert_eq!(context["recovery"]["retry_after_ms"], 250);
     }
     Ok(())
 }
 
-/// A malformed receipt is expired for every writer and names the unreadable lease.
+/// A recent incomplete receipt is held until its initialization grace elapses.
 #[test]
 fn malformed_receipt_refuses_every_writer_without_force() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -6343,9 +7337,31 @@ fn malformed_receipt_refuses_every_writer_without_force() -> Result<(), Box<dyn 
     fs::create_dir_all(pm_root.join("locks"))?;
     let path = pm_root.join("locks/sample-unit.lock");
     fs::write(&path, " ")?;
-    let refused = acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1_800, false, TS)
-        .err()
-        .ok_or("expected malformed receipt refusal")?;
+    assert!(matches!(
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-unit",
+            "fixture",
+            1_800,
+            LockReclaim::Forced,
+            TS
+        ),
+        Err(PmRustError::LockConflict { .. })
+    ));
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(UNIX_EPOCH)?;
+    let refused = acquire_lock_attempt(
+        &pm_root,
+        "sample-unit",
+        "fixture",
+        1_800,
+        LockReclaim::Guarded,
+        TS,
+    )
+    .err()
+    .ok_or("expected malformed receipt refusal")?;
     assert!(matches!(
         refused,
         PmRustError::OwnershipRefusal { ref context, .. }
@@ -6367,7 +7383,14 @@ fn forced_receipt_lock_acquisition_uses_timestamp_expiry() -> Result<(), Box<dyn
         "created_at":"2000-01-01T00:00:00Z", "ttl_seconds":1800, "token":"old"
     });
     fs::write(&path, expired.to_string())?;
-    let lock = acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1_800, true, TS)?;
+    let lock = acquire_lock_attempt(
+        &pm_root,
+        "sample-unit",
+        "fixture",
+        1_800,
+        LockReclaim::Forced,
+        TS,
+    )?;
     let replaced: Value = serde_json::from_slice(&fs::read(&path)?)?;
     assert_eq!(replaced["created_at"], TS);
     assert_eq!(replaced["owner"], "fixture");
@@ -6378,7 +7401,14 @@ fn forced_receipt_lock_acquisition_uses_timestamp_expiry() -> Result<(), Box<dyn
     let raw = fresh.to_string();
     fs::write(&path, &raw)?;
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1_800, true, TS),
+        acquire_lock_attempt(
+            &pm_root,
+            "sample-unit",
+            "fixture",
+            1_800,
+            LockReclaim::Forced,
+            TS
+        ),
         Err(PmRustError::LockConflict { .. })
     ));
     assert_eq!(fs::read_to_string(path)?, raw);
@@ -6457,7 +7487,7 @@ fn acquisition_reports_missing_lock_directory_as_contention()
     let locks = pm_root.join("locks");
     let path = locks.join("sample-unit.lock");
     assert!(matches!(
-        create_or_reclaim_lock(&pm_root, &path, "{}", "sample-unit", 1800, true, TS),
+        create_or_reclaim_lock(&pm_root, &path, "{}", "sample-unit", 1800, LockReclaim::Forced, TS),
         Err(PmRustError::LockConflict { id }) if id == "sample-unit"
     ));
     assert!(!locks.exists());
@@ -6480,7 +7510,7 @@ fn acquisition_propagates_incumbent_symlink_io_fault() -> Result<(), Box<dyn std
         return Ok(());
     }
     assert!(matches!(
-        acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, true, TS),
+        acquire_lock_attempt(&pm_root, "sample-unit", "fixture", 1800, LockReclaim::Forced, TS),
         Err(PmRustError::Io { path: failed, source })
             if failed == path && source.kind() == ErrorKind::InvalidInput
     ));
@@ -6594,8 +7624,10 @@ fn ownership_refusal_observes_owner_once() -> Result<(), Box<dyn std::error::Err
     for start in [None, Some("0"), Some("invalid")] {
         let mut owner = crate::lock_owner::capture();
         owner["pid"] = serde_json::json!(process::id());
+        owner["id"] = serde_json::json!("sample-unit");
         owner["owner"] = serde_json::json!("holder");
         owner["created_at"] = serde_json::json!(TS);
+        owner["ttl_seconds"] = serde_json::json!(1800);
         if let Some(start) = start {
             owner["process_start_identity"] = serde_json::json!(start);
         }
@@ -6943,7 +7975,7 @@ fn round15_duplicate_examples_shell_round_trip() -> Result<(), Box<dyn std::erro
     for value in &corpus::VALUES[..corpus::VALUES.len() - 1] {
         let target = format!("{value}-missing");
         let Err(PmRustError::CommandRefusal { context, .. }) =
-            close_duplicate(&root, value, Some(&target))
+            duplicate_target(&root, value, Some(target.as_str()))
         else {
             return Err("missing duplicate refusal".into());
         };
@@ -6969,7 +8001,7 @@ fn round15_duplicate_examples_shell_round_trip() -> Result<(), Box<dyn std::erro
             .insert("duplicate_of".to_owned(), serde_json::json!(value));
         fs::write(&path, toon_format::encode_default(&document)?)?;
         let Err(PmRustError::CommandRefusal { context, .. }) =
-            close_duplicate(&root, "sample-caller", Some("sample-unit"))
+            duplicate_target(&root, "sample-caller", Some("sample-unit"))
         else {
             return Err("chained duplicate refusal".into());
         };
@@ -7341,7 +8373,7 @@ fn session_acquisition_refreshes_the_clock_on_retry() -> Result<(), Box<dyn std:
         "session-state",
         "session-state",
         ttl,
-        false,
+        LockReclaim::Guarded,
         "2026-08-07T10:06:30.000Z",
     )?;
     assert!(matches!(
@@ -7369,7 +8401,14 @@ fn session_acquisition_refreshes_the_clock_on_retry() -> Result<(), Box<dyn std:
 #[test]
 fn session_acquisition_honors_the_incumbent_ttl() -> Result<(), Box<dyn std::error::Error>> {
     let (_temp, pm_root) = root("{}")?;
-    let incumbent = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 7200, false, TS)?;
+    let incumbent = acquire_lock_attempt(
+        &pm_root,
+        "session-state",
+        "unit-agent",
+        7200,
+        LockReclaim::Guarded,
+        TS,
+    )?;
     let raw = fs::read(&incumbent.path)?;
     let after_default = "2026-08-07T10:36:31.183Z";
     let path = &incumbent.path;
@@ -7398,13 +8437,27 @@ fn item_acquisition_honors_the_session_lease() -> Result<(), Box<dyn std::error:
     let raw = fs::read(path)?;
     for timestamp in ["2026-08-07T10:07:31.183Z", "2026-08-07T10:36:30.183Z"] {
         assert!(matches!(
-            acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, true, timestamp),
+            acquire_lock_attempt(
+                &pm_root,
+                "session-state",
+                "unit-agent",
+                60,
+                LockReclaim::Forced,
+                timestamp
+            ),
             Err(PmRustError::LockConflict { .. })
         ));
         assert_eq!(fs::read(path)?, raw);
     }
     let expired = "2026-08-07T10:36:30.184Z";
-    let lock = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, true, expired)?;
+    let lock = acquire_lock_attempt(
+        &pm_root,
+        "session-state",
+        "unit-agent",
+        60,
+        LockReclaim::Forced,
+        expired,
+    )?;
     let receipt: Value = serde_json::from_slice(&fs::read(&lock.path)?)?;
     assert_eq!(receipt["ttl_seconds"], 60);
     assert_eq!(receipt["owner"], "unit-agent");
@@ -7436,7 +8489,7 @@ fn item_acquisition_recognizes_an_aliased_session_lease() -> Result<(), Box<dyn 
             "Session-State",
             "writer",
             60,
-            true,
+            LockReclaim::Forced,
             after_item_ttl
         ),
         Err(PmRustError::LockConflict { .. })
@@ -7446,7 +8499,14 @@ fn item_acquisition_recognizes_an_aliased_session_lease() -> Result<(), Box<dyn 
 
     let distinct = incumbent.path.with_file_name("distinct.lock");
     fs::write(&distinct, &raw)?;
-    let lock = acquire_lock_attempt(&pm_root, "distinct", "writer", 60, true, after_item_ttl)?;
+    let lock = acquire_lock_attempt(
+        &pm_root,
+        "distinct",
+        "writer",
+        60,
+        LockReclaim::Forced,
+        after_item_ttl,
+    )?;
     assert_eq!(lock.path, distinct);
     assert_ne!(fs::read(&distinct)?, raw);
     assert_eq!(fs::read(&incumbent.path)?, raw);
@@ -7468,16 +8528,30 @@ fn unusable_shared_receipt_is_expired_and_replaced_under_force()
         .write(true)
         .open(path)?
         .set_modified(UNIX_EPOCH)?;
-    let refused = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, false, TS)
-        .err()
-        .ok_or("expected undated receipt refusal")?;
+    let refused = acquire_lock_attempt(
+        &pm_root,
+        "session-state",
+        "unit-agent",
+        60,
+        LockReclaim::Guarded,
+        TS,
+    )
+    .err()
+    .ok_or("expected undated receipt refusal")?;
     assert!(matches!(
         refused,
         PmRustError::OwnershipRefusal { ref context, .. }
             if context["code"] == "stale_lock_requires_override"
     ));
     assert_eq!(fs::read(path)?, raw);
-    let replacement = acquire_lock_attempt(&pm_root, "session-state", "unit-agent", 60, true, TS)?;
+    let replacement = acquire_lock_attempt(
+        &pm_root,
+        "session-state",
+        "unit-agent",
+        60,
+        LockReclaim::Forced,
+        TS,
+    )?;
     let replaced: Value = serde_json::from_slice(&fs::read(&replacement.path)?)?;
     assert_eq!(replaced["owner"], "unit-agent");
     Ok(())
@@ -7520,7 +8594,14 @@ fn forced_start_records_its_durable_claim_on_status_fence_conflict()
 #[test]
 fn expired_session_lease_refuses_its_own_staged_write() -> Result<(), Box<dyn std::error::Error>> {
     let (_temp, pm_root) = root("{}")?;
-    let lock = acquire_lock_attempt(&pm_root, "session-state", "session-state", 1, true, TS)?;
+    let lock = acquire_lock_attempt(
+        &pm_root,
+        "session-state",
+        "session-state",
+        1,
+        LockReclaim::Forced,
+        TS,
+    )?;
     let staged = pm_root.join("prepared");
     let path = pm_root.join("runtime/session.json");
     fs::write(&staged, "expired")?;

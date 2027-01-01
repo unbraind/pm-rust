@@ -9,7 +9,7 @@ import { encode } from '../tests/bench-oracle/node_modules/@unbrained/pm-cli/nod
 import { authoritative } from './context-real-helpers.mts';
 import { measureRuntimes } from './bench-schedule.mts';
 import { benchmarkOracleVersion } from './bench-oracle-version.mts';
-import { createHistoryEntry } from '../tests/bench-oracle/node_modules/@unbrained/pm-cli/dist/core/history/history.js';
+import { createHistoryEntry } from '../tests/bench-oracle/sdk.mts';
 import type { ItemDocument } from '../tests/bench-oracle/node_modules/@unbrained/pm-cli/dist/types/index.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');

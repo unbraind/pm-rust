@@ -31,6 +31,7 @@ fn published(
     let input = directory.join("input.json");
     fs::write(&input, serde_json::to_vec(source)?)?;
     let driver = directory.join("delivery.mjs");
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/private-bundle.mts");
     fs::write(
         &driver,
         format!(
@@ -38,7 +39,8 @@ fn published(
 import {{readFileSync}} from 'node:fs';
 import {{pathToFileURL}} from 'node:url';
 const {{attachReadOutputContracts}}=await import(pathToFileURL({}));
-const {{formatBuiltInOutput}}=await import(pathToFileURL({}));
+const {{oraclePrivateBundle}}=await import(pathToFileURL({}));
+const {{formatBuiltInOutput}}=oraclePrivateBundle({});
 const source=JSON.parse(readFileSync(process.argv[2],'utf8'));
 const options={{for:'triage',outputBudget:'1000',limit:'30',outputLimit:'100',full:true,resolvedOutputFormat:'toon'}};
 const first=attachReadOutputContracts('list',options,structuredClone(source));
@@ -48,8 +50,9 @@ try {{const result=attachReadOutputContracts('list',{{...options,outputCursor:cu
 catch(error) {{retry={{ok:false,detail:error.message,context:error.context}};}}
 console.log(JSON.stringify({{first,wire:formatBuiltInOutput(first,'toon'),retry}}));
 ",
-            serde_json::to_string(&package.join("dist/sdk/context-intent-contracts.js"))?,
-            serde_json::to_string(&package.join("dist/core/output/output.js"))?
+            serde_json::to_string(&package.join("dist/cli-bundle/sdk.js"))?,
+            serde_json::to_string(&adapter)?,
+            serde_json::to_string(package)?
         ),
     )?;
     let mut command = published_cli::oracle_command(

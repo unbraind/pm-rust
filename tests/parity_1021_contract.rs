@@ -133,7 +133,7 @@ fn dead_same_host_owner_is_recovered_before_ttl_with_audit() -> TestResult {
         return Ok(());
     };
     let published = published_cli::locate_published_cli().ok_or("oracle")?;
-    let lock_module = published.package_root.join("dist/core/lock/lock.js");
+    let lock_module = published.package_root.join("dist/cli-bundle/sdk.js");
     let script = "const {pathToFileURL}=await import('node:url');const {acquireLock}=await import(pathToFileURL(process.argv[1]));await acquireLock(process.argv[2],'sample-probe',1800,'dead-agent');process.exit(0);";
     let output = oracle_tool()
         .args(["--input-type=module", "-e", script])

@@ -61,7 +61,7 @@ fn malformed_kernel_coordinates_are_refused() {
         ("00000000-0000-0000-0000-000000000000", "pid:[bad]"),
         ("00000000-0000-0000-0000-00000000000Z", "pid:[1]"),
     ] {
-        assert_eq!(host_identity(boot, ns), None);
+        assert_eq!(host_identity(boot, ns, ""), None);
     }
 }
 
@@ -81,7 +81,7 @@ fn inaccessible_kernel_coordinates_never_authorize_recovery()
     symlink("pid:[1]", scratch.path().join("self/ns/pid"))?;
     std::fs::write(scratch.path().join("self/stat"), "bad")?;
     assert_eq!(capture_at(scratch.path()), serde_json::json!({}));
-    let value = serde_json::json!({"pid":1,"host_identity":host_identity(boot,"pid:[1]"),"process_start_identity":"1"});
+    let value = serde_json::json!({"pid":1,"host_identity":host_identity(boot,"pid:[1]",""),"process_start_identity":"1"});
     assert_eq!(
         inspect_at(&value, scratch.path(), |_| Err(rustix::io::Errno::PERM)),
         "unknown"
@@ -90,7 +90,7 @@ fn inaccessible_kernel_coordinates_never_authorize_recovery()
     std::fs::create_dir(scratch.path().join("1"))?;
     std::fs::write(scratch.path().join("1/stat"), "broken")?;
     assert_eq!(inspect_at(&value, scratch.path(), |_| Ok(())), "unknown");
-    assert_eq!(host_identity(boot, "pid:[1"), None);
+    assert_eq!(host_identity(boot, "pid:[1", ""), None);
     assert_eq!(
         capture()
             .get("host_identity")
@@ -105,5 +105,70 @@ fn inaccessible_kernel_coordinates_never_authorize_recovery()
     ] {
         assert_eq!(inspect(&value), "unknown");
     }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+/// The time namespace and the numbering of procfs decide as in the published CLI, whose
+/// `captureProcessIdentity` gives these digests for the same kernel answers.
+fn kernel_namespaces_identify_an_owner_as_the_published_cli_does()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::symlink;
+    const INITIAL: &str = "23315b7fd696d7066e5d6e69d302b002594206182b8698bd7c96884c0427310f";
+    const SHIFTED: &str = "434cf43eb474832a8e241dd3dce9b63321db82ed87f7c96895b32cec123c4030";
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path();
+    let id = std::process::id();
+    std::fs::create_dir_all(root.join("sys/kernel/random"))?;
+    std::fs::write(
+        root.join("sys/kernel/random/boot_id"),
+        "00000000-0000-0000-0000-000000000000\n",
+    )?;
+    std::fs::create_dir_all(root.join("self/ns"))?;
+    symlink("pid:[1]", root.join("self/ns/pid"))?;
+    std::fs::create_dir(root.join(id.to_string()))?;
+    let stat = format!("{id} (name) {} 456", vec!["0"; 19].join(" "));
+    std::fs::write(root.join("self/stat"), &stat)?;
+    std::fs::write(root.join(format!("{id}/stat")), stat)?;
+    let status = root.join("self/status");
+    std::fs::write(&status, format!("Name:\tname\nPid:\t{id}\nNSpid:\t{id}\n"))?;
+    let time = root.join("self/ns/time");
+    for (namespace, host) in [
+        (None, INITIAL),
+        (Some("time:[4026531834]"), INITIAL),
+        (Some("time:[5]"), SHIFTED),
+    ] {
+        if let Some(namespace) = namespace {
+            symlink(namespace, &time)?;
+        }
+        let mut owner = capture_at(root);
+        assert_eq!(
+            owner,
+            serde_json::json!({"host_identity":host,"process_start_identity":"456"})
+        );
+        owner["pid"] = serde_json::json!(id);
+        assert_eq!(inspect_at(&owner, root, |_| Ok(())), "alive");
+        if namespace.is_some() {
+            std::fs::remove_file(&time)?;
+        }
+    }
+    let mut owner = capture_at(root);
+    owner["pid"] = serde_json::json!(id);
+    // A namespace that cannot be read names no host, and a start alone proves nothing.
+    std::fs::write(&time, "no link")?;
+    assert_eq!(
+        capture_at(root),
+        serde_json::json!({"process_start_identity":"456"})
+    );
+    assert_eq!(inspect_at(&owner, root, |_| Ok(())), "unknown");
+    std::fs::remove_file(&time)?;
+    // The procfs of an outer namespace lists another process under the same number.
+    std::fs::write(&status, format!("Pid:\t9\nNSpid:\t9\t{id}\n"))?;
+    assert_eq!(capture_at(root), serde_json::json!({}));
+    assert_eq!(inspect_at(&owner, root, |_| Ok(())), "unknown");
+    // A kernel without the list is taken by the number alone.
+    std::fs::write(&status, format!("Pid:\t{id}\n"))?;
+    assert_eq!(inspect_at(&owner, root, |_| Ok(())), "alive");
     Ok(())
 }

@@ -26,6 +26,126 @@ use published_cli::published_cli_or_skip;
 mod mutation_differential;
 use mutation_differential::{copy_directory, run_minimal, write_driver};
 
+/// Both writers reject incomplete tails and separate an intact final object before appending.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keep both real CLI runs and their shared fixture together"
+)]
+fn mutation_preserves_and_checks_unterminated_history() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(published) = published_cli_or_skip("Mutation history tail") else {
+        return Ok(());
+    };
+    let seed = tempfile::tempdir()?;
+    let driver_dir = tempfile::tempdir()?;
+    let driver = write_driver(driver_dir.path(), &published)?;
+    let node =
+        PathBuf::from(std::env::var("PM_NODE_INTERPRETER").unwrap_or_else(|_| "node".to_owned()));
+    for args in [
+        vec!["init", "sample-", "--defaults"],
+        vec![
+            "create",
+            "Task",
+            "History fixture",
+            "--id",
+            "sample-tail",
+            "--author",
+            "alpha",
+        ],
+    ] {
+        let mut command = vec![driver.to_string_lossy().into_owned()];
+        command.extend(args.into_iter().map(str::to_owned));
+        let output = run_minimal(&node, &command, seed.path())?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let history = ".agents/pm/history/sample-tail.jsonl";
+    let item = ".agents/pm/tasks/sample-tail.toon";
+    let original_history = fs::read(seed.path().join(history))?;
+    let original_item = fs::read(seed.path().join(item))?;
+    let unterminated = original_history
+        .strip_suffix(b"\n")
+        .ok_or("seed history is not terminated")?;
+    for (tail, expected_exit) in [
+        (b"".as_slice(), 0),
+        (b"{\"op\":".as_slice(), 1),
+        (b"[]".as_slice(), 1),
+    ] {
+        let oracle = tempfile::tempdir()?;
+        let native = tempfile::tempdir()?;
+        for root in [&oracle, &native] {
+            copy_directory(&seed.path().join(".agents"), &root.path().join(".agents"))?;
+            let mut bytes = if tail.is_empty() {
+                unterminated.to_vec()
+            } else {
+                original_history.clone()
+            };
+            bytes.extend_from_slice(tail);
+            fs::write(root.path().join(history), bytes)?;
+        }
+        let args = [
+            "update",
+            "sample-tail",
+            "--title",
+            "Updated history fixture",
+            "--author",
+            "alpha",
+        ];
+        let mut oracle_args = vec![driver.to_string_lossy().into_owned()];
+        oracle_args.extend(args.map(str::to_owned));
+        oracle_args.push("--json".to_owned());
+        let expected = run_minimal(&node, &oracle_args, oracle.path())?;
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pm-rust"));
+        mutation_differential::isolate_environment(&mut command);
+        let actual = command
+            .current_dir(native.path())
+            .args(args)
+            .args(["--timestamp", CLOCK])
+            .output()?;
+        assert_eq!(
+            expected.status.code(),
+            Some(expected_exit),
+            "{}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        assert_eq!(
+            actual.status.code(),
+            expected.status.code(),
+            "{}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        let expected_history = fs::read(oracle.path().join(history))?;
+        assert_eq!(fs::read(native.path().join(history))?, expected_history);
+        assert_eq!(
+            fs::read(native.path().join(item))?,
+            fs::read(oracle.path().join(item))?
+        );
+        if expected_exit == 0 {
+            assert!(expected_history.starts_with(&original_history));
+        } else {
+            assert_eq!(fs::read(oracle.path().join(item))?, original_item);
+            assert_eq!(
+                expected_history,
+                [original_history.as_slice(), tail].concat()
+            );
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&expected.stderr)?["code"],
+                "history_tail_incomplete"
+            );
+            let actual: serde_json::Value = serde_json::from_slice(&actual.stderr)?;
+            let expected: serde_json::Value = serde_json::from_slice(&expected.stderr)?;
+            assert_eq!(actual["code"], expected["code"]);
+            assert_eq!(actual["detail"], expected["detail"]);
+            assert_eq!(actual["next_steps"], expected["next_steps"]);
+        }
+    }
+    Ok(())
+}
+
 /// One recorded operation executed identically on both implementations.
 struct Step {
     /// Human-readable label used in failure messages.

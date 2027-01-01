@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { PmClient, certifyCompleteListResult } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/sdk/index.js';
+import { PmClient, certifyCompleteListResult } from '../tests/oracle/sdk.mts';
 import { fingerprint, snapshot } from './crash-storage.mts';
 
 /** Require an explicitly chosen public repository and native executable. */

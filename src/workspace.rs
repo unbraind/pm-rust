@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::item::decode_item;
-use crate::mutation::{close_item, comment_item, create_item, update_item};
+use crate::mutation::{close_item, comment_item, create_item};
 use crate::{
     CloseItem, CommentItem, CreateItem, CreateResult, ItemDocument, ItemSummary, MutationResult,
     OwnershipItem, OwnershipResult, PmRustError, UpdateItem,
@@ -597,7 +597,7 @@ impl Workspace {
     /// that sets a field to what it already holds is accepted and writes a
     /// history record, matching the published CLI.
     pub fn update(&self, request: UpdateItem) -> Result<MutationResult, PmRustError> {
-        update_item(&self.pm_root, request)
+        self.update_with_options(request, &crate::UpdateOptions::default())
     }
 
     /// Applies a single update with optional closure evidence and a revision guard.
@@ -611,7 +611,19 @@ impl Workspace {
         request: UpdateItem,
         options: &crate::UpdateOptions,
     ) -> Result<MutationResult, PmRustError> {
-        crate::mutation::update_item_with_options(&self.pm_root, request, options)
+        crate::mutation::update_item_with_options(
+            &self.pm_root,
+            self.query_pm_root(),
+            request,
+            options,
+        )
+    }
+
+    /// The published refusal for an id that names no item, with the ids close to it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn missing_item(&self, id: &str) -> PmRustError {
+        crate::collections::missing(&self.pm_root, id)
     }
 
     /// Appends one comment row to an existing item's comment list.
@@ -646,9 +658,13 @@ impl Workspace {
     ///
     /// Returns a typed validation, lock, conflict, recovery, or filesystem
     /// error. Repeating terminal closure requires an explicit force override.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "every mutation of the public interface takes its request by value"
+    )]
     pub fn close(&self, request: CloseItem) -> Result<MutationResult, PmRustError> {
         // Recovery hints spell the tracker path as Node does (no verbatim prefix or long-name expansion on Windows).
-        close_item(&self.pm_root, self.query_pm_root(), request)
+        close_item(&self.pm_root, self.query_pm_root(), &request)
     }
 }
 

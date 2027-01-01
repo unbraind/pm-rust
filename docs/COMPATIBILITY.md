@@ -1,7 +1,7 @@
 # Compatibility contract
 
 The current `pm-rust` slice is a native read-and-mutate compatibility
-implementation for the published `pm` 2026.12.27 workspace format. Read flag boundaries and remaining
+implementation for the published `pm` 2026.12.31 workspace format. Read flag boundaries and remaining
 command gaps are enumerated in [the parity matrix](CLI_PARITY_2026_10_2.md).
 
 ## Supported
@@ -84,7 +84,7 @@ TOON v4.1 distinguishes the encoder's numeric-like grammar from numeric decoding
 `05` remains a quoted string even though the decoder also accepts it unquoted
 as a string; `0.` is unquoted and stays a string. The previous decoder probe
 depended on 0.5's lenient number parsing and is unsuitable for 0.6.1. Strict
-document decoding remains enforced. The live 2026.12.27 oracle compares complete
+document decoding remains enforced. The live 2026.12.31 oracle compares complete
 item and history bytes for scalar fields, tag arrays and tabular comment cells;
 the original golden list envelopes and mutation fixtures remain unchanged.
 See [the upgrade and candidate assessment](TOON_UPGRADE_2026_10_9.md).
@@ -92,10 +92,61 @@ See [the upgrade and candidate assessment](TOON_UPGRADE_2026_10_9.md).
 ## Published CLI oracle
 
 The differential, benchmark, and crash harnesses use the exact published
-`@unbrained/pm-cli@2026.12.27` package. The bounded Linux comparison covers
+`@unbrained/pm-cli@2026.12.31` package. The bounded Linux comparison covers
 claim evidence and release after close, scoped refusal guidance, workflow
 progress and static extension health, and list continuation replay. The
 historical matrix and platform reports above retain their original dates.
+
+Writers hold an empty or partially written lock receipt during its ten-second
+initialization window. An unreadable Unix receipt can be replaced only after
+the tracker TTL has elapsed and the caller requests a forced recovery. The
+ownership refusals name the defect of such a receipt instead of an owner, and
+the file to remove when no pm command is running any more. The host identity
+in a receipt includes a time namespace other than the initial one, and a
+procfs that numbers the processes of an outer PID namespace gives no identity.
+An incomplete final history record refuses a write with
+`history_tail_incomplete`. A complete final JSON object without its newline
+gets a separator before the next record is appended. Recovery completes its own
+record when a crash cut it off.
+
+A strict close over open children reports `close_validation_active_children`
+and gives a scoped command to inspect them. When the tracker records linked
+test runs, a latest failed run for a currently linked command reports
+`close_linked_test_failed` in strict mode and a warning in warn mode. Both
+refusals have the readable form without `--json`, and their commands name an
+author only when the caller did.
+
+A duplicate mark leaves with the closure that set it: a later closure drops
+`duplicate_of` with the reason and the evidence pm wrote for it, and keeps
+evidence of the caller. A schema field that stores the mark keeps it on active
+work. An item in a status with the role `terminal_done` keeps its completion
+time when it is closed.
+
+`start-task` and `pause-task` on a terminal item clear the closure evidence
+including the duplicate mark, and bring back the expected and actual result and
+the plan mode that the history records from the last active state. The receipt
+names both. Taking an item that is in the start status already judges its open
+blockers, and a row of the older kind `depends_on` gets the command that
+removes it. A keyword search names its `total` unless its limit is 0.
+
+`update --status` returns an ended item to active work in the same way, and a
+value of the same update wins over the one that comes back. Between two end
+statuses the evidence stays. Only the completion time follows the work: an item
+that is done receives it, and one that is canceled loses it. Canceling also
+releases the claim. An update to the close status is a closure. It needs a
+message as its reason, obeys the close policy and stores its other fields in
+the same record; naming the close status of a closed item again reports
+`terminal_state_unchanged`. Each spelling of a status is stored as its id, and a
+name that no status has is refused. Every command refuses an id that names no
+item with `item_not_found` and exit code 3.
+
+Three known differences remain. Recovery commands of the published CLI name an
+explicit tracker by its path relative to the current directory, and by nothing
+where that directory selects it; native ones repeat the path as the caller
+typed it. Native `create`, `update`, `comment`, `close` and the status step of
+`start-task` and `pause-task` report a held lock without its owner. Native
+`update --status in_progress` starts an item although a blocker is open, which
+the published one refuses without `--force`; native `start-task` refuses it.
 
 Resumed list, context and keyword search pages retain `has_more` alongside
 the continuation contract. The flag is true when the producer reports more

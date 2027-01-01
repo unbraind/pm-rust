@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const [packageRoot, pmRoot] = process.argv.slice(2);
 const { discoverExtensions } = await import(
-  pathToFileURL(join(packageRoot, 'dist/core/extensions/loader.js')).href
+  pathToFileURL(join(packageRoot, 'dist/cli-bundle/sdk.js')).href
 );
 const settings = JSON.parse(await readFile(join(pmRoot, 'settings.json'), 'utf8'));
 const result = await discoverExtensions({ pmRoot, settings, ignoreGlobalExtensions: true });

@@ -40,8 +40,7 @@
 - Cover native recovery refusals on Windows ([pm-rust-windows-recovery-coverage](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-windows-recovery-coverage.toon)) _type:Issue; status:closed; P1_
 - Windows release gate fails Clippy pedantic on Windows-only code ([pm-rust-m1fg](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-m1fg.toon)) _type:Issue; status:closed; P1_
 - Fix the unused import that breaks Windows and macOS release checks ([pm-rust-cross-platform-clippy](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-cross-platform-clippy.toon)) _type:Issue; status:closed; P1_
-- Suggest recovery commands only when they name exactly what they act on ([pm-rust-github-209f88df620c-302](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-302.toon)) _type:Issue; status:closed; P2_
-- Suggest recovery commands only when they name exactly what they act on ([pm-rust-github-209f88df620c-303](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-303.toon)) _type:Issue; status:closed; P2_
+- Suggest recovery commands only when they name exactly what they act on ([pm-rust-github-209f88df620c-302](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-302.toon)) ([pm-rust-github-209f88df620c-303](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-github-209f88df620c-303.toon)) _type:Issue; status:closed; P2_
 - Run skipped CI shards on Linux ([pm-rust-ci-linux-skipped-shards](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-ci-linux-skipped-shards.toon)) _type:Issue; status:closed; P2_
 - Reclaim expired item locks whose JSON exceeds decoder limits ([pm-rust-lock-json-limits](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-lock-json-limits.toon)) _type:Issue; status:closed; P4_
 - Item update refuses an expired lock that the published CLI reclaims ([pm-rust-evsm](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-evsm.toon)) _type:Issue; status:closed; P2_
@@ -108,6 +107,7 @@
 
 ### Other
 
+- Refresh the published-CLI parity oracle to pm-cli 2026.12.31 ([pm-rust-oracle-1231](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1231.toon)) _type:Task; status:closed; P1_
 - Refresh the published-CLI parity oracle to pm-cli 2026.12.27 ([pm-rust-oracle-1227](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1227.toon)) _type:Task; status:closed; P1_
 - Lock the changelog tools where Dependabot can lift them ([pm-rust-changelog-tools-lock](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-changelog-tools-lock.toon)) _type:Task; status:closed; P2_
 - Match pinned history read output in Rust ([pm-rust-native-history-output](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-native-history-output.toon)) _type:Task; status:closed; P3_

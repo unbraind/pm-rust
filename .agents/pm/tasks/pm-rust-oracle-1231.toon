@@ -1,0 +1,131 @@
+id: pm-rust-oracle-1231
+title: Refresh the published-CLI parity oracle to pm-cli 2026.12.31
+description: "Refresh all pm-cli pins and the three bundled tar locks, and align the native port with verified release differences."
+type: Task
+status: closed
+priority: 1
+tags[6]: "gh:unbraind/pm-rust#344","gh:unbraind/pm-rust#345","gh:unbraind/pm-rust#346","gh:unbraind/pm-rust#347","gh:unbraind/pm-rust#348",oracle
+created_at: "2027-01-01T05:02:35.283Z"
+updated_at: "2027-01-01T12:17:52.204Z"
+closed_at: "2027-01-01T12:10:18.107Z"
+completed_at: "2027-01-01T12:10:18.107Z"
+author: codex-agent
+acceptance_criteria: "All oracle pins resolve to 2026.12.31, bundled tar resolves to 8.2.3, and the differential, unit and crash checks run against the pinned release."
+resolution: The differences are listed in pull request 349; what remains is in docs/COMPATIBILITY.md and the follow-up item.
+expected_result: The differential tests pass against 2026.12.31.
+actual_result: "1,371 tests passed on this host; the three platforms run in CI."
+comments[10]{created_at,author,text}:
+  "2027-01-01T05:02:39.325Z",codex-agent,"Started from origin/main. The 2026.12.20 and 2026.12.27 items are closed and cover distinct release windows. Refreshing the parity, benchmark, crash and changelog pins before checking native behavior."
+  "2027-01-01T05:04:32.757Z",codex-agent,"Regenerated the three Node lockfiles with npm install --package-lock-only --ignore-scripts. Each resolves @unbrained/pm-cli 2026.12.31 and its bundled tar 8.2.3, and npm reports zero vulnerabilities in each folder. The independent pm-changelog pin also resolves to 2026.12.31."
+  "2027-01-01T05:08:32.843Z",codex-agent,"cargo build --locked passed. Installed oracle and benchmark metadata both confirm 2026.12.31; the tar package is 8.2.3 in all three installs. The npm package omits CHANGELOG.md, so the v2026.12.31 tagged changelog supplies the release window and installed CLI probes decide behavior. Changelog regeneration combines two same-title entries while retaining both links, and just changelog-check passes."
+  "2027-01-01T05:16:47.890Z",codex-agent,"The published bundle removed runtime access to internal dist modules. The benchmark and TypeScript validators now resolve the public SDK from their locked installs. The history verifier uses the pinned bundle for the two private replay functions. Its 39 tests passed. The history append on the published CLI is openat ordinal 3 after two reads; the focused crash replay confirmed the same post-publication durable divergence previously tracked by pm-rust-published-history-open, with restart exit zero. The crash selector now verifies the append in both traces and the retained update replay passed. Plain-directory crash initialization now explicitly selects the scratch tracker after the worktree-local temp probe reached the enclosing tracker. Restored that probe’s generated changes."
+  "2027-01-01T05:24:07.680Z",codex-agent,"The first Rust library run passed 693 of 702 tests. Its nine failures came from retired internal JavaScript module paths in delivery, claim activity and ranked claim fixtures. Switched direct imports to the installed SDK bundle. For the pre-ranked claim test, a test-local module hook exposes the same candidate walk from the installed bundle without changing its body. The baseline Rust binary unit suite passed 99 tests. Published probes also confirmed the strict close guidance, the history-tail refusal and separator behavior, and fresh or unreadable lock retention."
+  "2027-01-01T05:31:31.252Z",codex-agent,The synthetic extension ran a plain throwing handler twice and accepted an extra argument on a successful zero-argument handler. These reproduce pm-cli#1957 and #1958 respectively. The native port does not implement these command handlers. The existing Node tooling audit has the distinct semver finding. The release follow-up records broader lifecycle and certified read contracts.
+  "2027-01-01T05:32:25.712Z",codex-agent,"cargo fmt --check and cargo clippy --all-targets -- -D warnings passed. Native changes follow the published ten-second initialization grace, forced TTL recovery for unreadable locks, the append guard for incomplete history tails, and strict child and recorded linked-test close validation. The full target run requires the pinned CLI and uses the repository quick sampling policy with two Cargo jobs and two test threads. The earlier baseline was stopped after recording the old-import and old-blank-lock failures."
+  "2027-01-01T05:43:15.632Z",codex-agent,"The new live history-tail and recorded linked-test close fixtures passed individually. The exact TOON continuation fixture also passed after the oracle reinstall finished. The first tail check intercepted existing non-file append fault tests before they could exercise native journal recovery. Limit final-line inspection to regular streams so those recovery assertions stay intact. The fresh invalid-UTF-8 receipt assertion now uses lock_conflict, consistent with the published invalid-JSON initialization grace. Formatting and Clippy passed again."
+  "2027-01-01T09:16:51.322Z",claude-orchestrator,"Finished after the first agent stopped. Compared pm 2026.12.27, pm 2026.12.31 and the port on the same trackers. The earlier lock, history tail and strict close changes are confirmed; these differences were still missing and are ported now, each with a test: the duplicate mark of an earlier closure and the command that removes it, the completion time of work in a done status, earlier results and plan mode on a return to active work, open blockers when started work is taken, the removal command for a depends_on row, the defect of an unusable lock in the ownership refusals, session receipts that are being written, time and PID namespaces in the host identity, the total of every keyword search, metadata index format 10 (the context was refused without it) and the tracker scope of history refusals. Recovery commands name an author only when the caller did. Every changed expectation was checked against the installed 2026.12.31 package. The crash harness now counts the cut it makes at the history append. Checked: 1,355 Rust tests (the local identity audit alone fails, on unreachable commits of a local tool), just crash-check with 194 passes, fmt, clippy for Linux, Windows and macOS, private docs, and unit coverage of every changed library function. docs/COMPATIBILITY.md names the two differences that remain: the spelling of an explicit tracker path in recovery commands, and held-lock refusals of the scalar writers without the owner."
+  "2027-01-01T11:28:28.295Z",claude-orchestrator,"Ported what the first comparison had missed, against the installed 2026.12.31 package. An update that returns an ended item to active work now clears the closure and brings back the earlier results and plan mode; a value of the same update wins. Between end statuses the evidence stays and the completion time follows whether the work is done, so closed to canceled removes completed_at. Canceling releases the claim. An update to the close status is a closure with a reason, the close policy and one history record. A status is stored under its id and an unknown name is refused. An unknown id exits 3 with item_not_found. Five new differential tests compare receipt, stored item and history byte by byte. Review findings fixed: a cut-off journal record is continued and not written twice, the repair advice fits a pending journal, an unreadable session lock stays held, an index in another format counts as stale, no history command without its tracker, and the crash-review control matches again (checked: it fails with the append cut disabled and passes with it). On Windows the lock refusal now names the file relative to the directory as pm does. Open and documented: update --status in_progress does not refuse an open blocker."
+files[64]{path,scope}:
+  scripts/context-table-decode.mts,project
+  scripts/crash-evidence-commits.test.mts,project
+  scripts/crash-harness.mts,project
+  scripts/crash-harness.test.mts,project
+  scripts/crash-history-prefix.test.mts,project
+  scripts/crash-history-redaction.mts,project
+  scripts/crash-process.mts,project
+  scripts/crash-review-proof.mts,project
+  scripts/harness.test.mts,project
+  scripts/native-adapter-capabilities-validate.mts,project
+  scripts/native-adapter-changes-validate.mts,project
+  scripts/native-adapter-validate.mts,project
+  scripts/native-bench.mts,project
+  scripts/read-session-validate.mts,project
+  src/command_line.rs,project
+  src/lib.rs,project
+  src/lifecycle_admission.rs,project
+  src/list_registry.rs,project
+  src/lock_owner.rs,project
+  src/main.rs,project
+  src/mutation.rs,project
+  src/mutation/duplicate_mark.rs,project
+  src/mutation/ended_state.rs,project
+  src/orientation_context/extension_health.rs,project
+  src/orientation_context/signal_cache.rs,project
+  src/orientation.rs,project
+  src/refusal.rs,project
+  src/search.rs,project
+  src/workspace.rs,project
+  tests/bench-oracle/package-lock.json,project
+  tests/bench-oracle/package.json,project
+  tests/bench-oracle/sdk.mts,project
+  tests/claim_release_differential.rs,project
+  tests/cli_dispatch.rs,project
+  tests/close_differential.rs,project
+  tests/conformance_differential.rs,project
+  tests/create_contract.rs,project
+  tests/fixtures/crash-review/published-history.json,project
+  tests/lock_reclaim_differential.rs,project
+  tests/mutation_contract.rs,project
+  tests/oracle/extension-discovery.mts,project
+  tests/oracle/package-lock.json,project
+  tests/oracle/package.json,project
+  tests/oracle/private-bundle.mts,project
+  tests/oracle/sdk.mts,project
+  tests/orientation_differential.rs,project
+  tests/ownership_contract.rs,project
+  tests/parity_1021_contract.rs,project
+  tests/read_contract.rs,project
+  tests/support/claim_activity_differential.rs,project
+  tests/support/command_line_unit.rs,project
+  tests/support/duplicate_mark_unit.rs,project
+  tests/support/ended_state_unit.rs,project
+  tests/support/lifecycle_admission_unit.rs,project
+  tests/support/list_intent_delivery_differential.rs,project
+  tests/support/list_registry_unit.rs,project
+  tests/support/lock_owner_unit.rs,project
+  tests/support/main_unit.rs,project
+  tests/support/mutation_unit.rs,project
+  tests/support/oracle_driver.rs,project
+  tests/support/orientation_context_unit.rs,project
+  tests/support/refusal_unit.rs,project
+  tools/changelog/package-lock.json,project
+  tools/changelog/package.json,project
+tests[4]:
+  - command: cargo fmt --check
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2027-01-01T05:28:56.810Z"
+      source_kind: local_mutation
+      source_ref: chore/oracle-2026-12-31
+  - command: cargo clippy --all-targets -- -D warnings
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2027-01-01T05:28:56.810Z"
+      source_kind: local_mutation
+      source_ref: chore/oracle-2026-12-31
+  - command: cargo test --locked --all-targets --all-features --no-fail-fast
+    scope: project
+    timeout_seconds: 3600
+    provenance:
+      author: codex-agent
+      created_at: "2027-01-01T05:28:56.810Z"
+      source_kind: local_mutation
+      source_ref: chore/oracle-2026-12-31
+  - command: just crash-check
+    scope: project
+    timeout_seconds: 1800
+    provenance:
+      author: codex-agent
+      created_at: "2027-01-01T05:28:56.810Z"
+      source_kind: local_mutation
+      source_ref: chore/oracle-2026-12-31
+docs[5]{path,scope}:
+  CHANGELOG.md,project
+  docs/COMPATIBILITY.md,project
+  docs/CRASH_HARNESS.md,project
+  docs/NATIVE_HOT_PATHS.md,project
+  README.md,project
+close_reason: "Every oracle pin is at 2026.12.31 and the differences found are ported. 28 steps with both versions give the same exit codes, items and histories, and the published CLI verifies the histories of the port. Three known differences stay and are in docs/COMPATIBILITY.md: the spelling of an explicit tracker path in recovery commands, held locks without an owner in some refusals, and an update to in_progress despite an open blocker."
+body: ""

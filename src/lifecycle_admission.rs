@@ -23,8 +23,6 @@ pub(crate) struct Admission {
     pub status: String,
     /// Published workflow and dependency warnings in admission order.
     pub warnings: Vec<String>,
-    /// Whether update semantics must remove prior terminal completion evidence.
-    pub from_terminal: bool,
 }
 thread_local! {
     /// Explicit compositions preflight blockers under the claim lock and deduplicate warnings.
@@ -49,22 +47,14 @@ pub(crate) fn explicit_claim() -> bool {
 
 /// Resolves status, workflow and declared-blocker admission under the caller's item lock.
 /// Claim preflight intentionally defers workflow validation to the published second commit.
+/// `takes_item` tells that the same write gives the item to someone who did not hold it,
+/// which starts work without a change of the status too.
 pub(crate) fn admit_lifecycle_transition(
     root: &Path,
     request: &OwnershipItem,
     before: &ItemDocument,
     phase: Phase,
-) -> Result<Admission, PmRustError> {
-    let registry = Lifecycle::load(root)?;
-    admit_with_registry(root, request, before, phase, &registry)
-}
-
-/// Reuses the locked claim's captured registry for atomic status and blocker admission.
-pub(crate) fn admit_with_registry(
-    root: &Path,
-    request: &OwnershipItem,
-    before: &ItemDocument,
-    phase: Phase,
+    takes_item: bool,
     registry: &Lifecycle,
 ) -> Result<Admission, PmRustError> {
     let settings = crate::ownership::runtime_settings(root)?;
@@ -74,8 +64,7 @@ pub(crate) fn admit_with_registry(
     } else {
         progress.clone()
     };
-    let terminal = registry.terminal(&before.metadata.status);
-    if phase == Phase::AtomicStart && terminal {
+    if phase == Phase::AtomicStart && registry.terminal(&before.metadata.status) {
         return Err(crate::mutation::ownership_refusal(
             format!(
                 "Cannot start terminal item {}; reopen it with pm item reopen before starting it",
@@ -89,9 +78,8 @@ pub(crate) fn admit_with_registry(
     } else {
         crate::mutation::validate_lifecycle_transition(&settings, registry, before, &status)?
     };
-    if registry.canonical(&before.metadata.status) != registry.canonical(&status)
-        && status == progress
-    {
+    let moves = registry.canonical(&before.metadata.status) != registry.canonical(&status);
+    if (takes_item || moves) && status == progress {
         let mut blockers = admit_blockers(root, &settings, registry, before, request.force)?;
         EXPLICIT.with(|state| {
             if let Some(recorded) = state.borrow_mut().as_mut() {
@@ -104,17 +92,20 @@ pub(crate) fn admit_with_registry(
         });
         warnings.extend(blockers);
     }
-    Ok(Admission {
-        status,
-        warnings,
-        from_terminal: terminal,
-    })
+    Ok(Admission { status, warnings })
 }
 /// Classifies explicit relationships with the same aliases accepted by the published resolver.
 fn blocking_kind(kind: &str) -> bool {
     matches!(
         kind.trim().to_lowercase().replace('-', "_").as_str(),
         "blocked_by" | "depends_on"
+    )
+}
+/// Whether the `blocked_by` scalar wrote a row, so clearing the scalar removes it as well.
+fn scalar_source(source: &str) -> bool {
+    matches!(
+        source.trim().to_lowercase().as_str(),
+        "cli:create:blocked_by" | "cli:update:blocked_by"
     )
 }
 /// Keeps external provenance separate from local identifiers during de-duplication.
@@ -326,26 +317,27 @@ fn unblock(before: &ItemDocument, blocker_sources: &[String], settings: &Value) 
             manual_unblock(item_id)
         }
     };
-    if deps.iter().any(|dep| {
-        blocking_kind(dep["kind"].as_str().unwrap_or_default())
-            && dep["kind"] != "blocked_by"
-            && canonical(dep["id"].as_str().unwrap_or_default()) == canonical(first)
-    }) {
-        return inspect();
-    }
-    if canonical(scalar) == canonical(first)
-        && deps
-            .iter()
-            .filter(|dep| dep["kind"] == "blocked_by")
-            .all(|dep| {
-                dep["id"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim()
-                    .eq_ignore_ascii_case(scalar.trim())
-            })
-    {
-        return if replayable("blocked_by") {
+    // Every row that names this blocker, also one of an older spelling such as depends_on.
+    let named: Vec<_> = deps
+        .iter()
+        .map(|dep| (dep, dep["id"].as_str().unwrap_or_default()))
+        .filter(|(dep, id)| {
+            blocking_kind(dep["kind"].as_str().unwrap_or_default())
+                && canonical(id) == canonical(first)
+        })
+        .collect();
+    if canonical(scalar) == canonical(first) {
+        let scalar = scalar.trim().to_lowercase();
+        let cleared = named.iter().all(|(dep, id)| {
+            let id = id.trim().to_lowercase();
+            dep["kind"] == "blocked_by"
+                && (id == scalar
+                    || id == canonical(&scalar)
+                        && scalar_source(dep["source_kind"].as_str().unwrap_or_default()))
+        });
+        return if !cleared {
+            inspect()
+        } else if replayable("blocked_by") {
             vec![crate::render_pm_command([
                 "update",
                 item_id,
@@ -356,19 +348,11 @@ fn unblock(before: &ItemDocument, blocker_sources: &[String], settings: &Value) 
             manual_unblock(item_id)
         };
     }
-    let matches: Vec<_> = deps
-        .iter()
-        .filter(|dep| {
-            dep["kind"] == "blocked_by"
-                && canonical(dep["id"].as_str().unwrap_or_default()) == canonical(first)
-        })
-        .collect();
-    if matches.len() == 1
-        && matches[0]["id"]
-            .as_str()
-            .is_some_and(|id| external(id, "") || id == canonical(id))
+    // One selector removes one row, and a comma or quote in the id would split the selector.
+    if let [(_, id)] = named[..]
+        && !id.contains([',', '"'])
+        && (external(id, "") || id == canonical(id))
     {
-        let id = matches[0]["id"].as_str().unwrap_or_default();
         let selector = format!("id={id},kind=blocked_by");
         if !replayable(&selector) {
             let mut steps = inspect();

@@ -370,7 +370,7 @@ fn create_never_removes_a_lock_replaced_by_another_owner() -> Result<(), Box<dyn
             &driver,
             format!(
                 "import fs from 'node:fs/promises'; import path from 'node:path'; import {{pathToFileURL}} from 'node:url'; const {{acquireLock}} = await import(pathToFileURL({})); const root=process.argv[2]; const release=await acquireLock(root,'sample-replaced',1800,'fixture-agent'); const lock=path.join(root,'locks/sample-replaced.lock'); const initial=JSON.parse(await fs.readFile(lock,'utf8')); if(!initial.token)throw new Error('owner token incomplete'); await fs.writeFile(lock,'replacement owner\\n'); await release(); process.stdout.write(await fs.readFile(lock,'utf8'));",
-                serde_json::to_string(&published.package_root.join("dist/core/lock/lock.js"))?
+                serde_json::to_string(&published.package_root.join("dist/cli-bundle/sdk.js"))?
             ),
         )?;
         let output = published_cli::oracle_command(

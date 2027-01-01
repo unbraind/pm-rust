@@ -2106,25 +2106,137 @@ fn unpublished_lock_payload_refusals_match_oracle() -> Result<(), Box<dyn std::e
             assert_eq!(output.status.code(), Some(4));
             let refusal: serde_json::Value = serde_json::from_slice(&output.stderr)?;
             assert_eq!(refusal["code"], "lock_conflict");
-        }
-        if payload.is_none_or(|raw| raw.trim().is_empty()) {
-            assert_eq!(expected.stderr, actual.stderr);
-        } else {
-            let refusal: serde_json::Value = serde_json::from_slice(&actual.stderr)?;
-            let required = refusal["required"].as_str().ok_or("required")?;
-            assert!(
-                required.contains("then retry the same operation"),
-                "{refusal}"
-            );
-            assert!(required.contains("PM_LOCK_WAIT_MS"), "{refusal}");
-            assert_eq!(
-                refusal["recovery"]["suggested_retry_args"],
-                serde_json::json!(args)
-            );
             assert!(!refusal.to_string().contains("--force"));
         }
+        // An unusable payload names its defect and the file to remove.
+        assert_eq!(
+            String::from_utf8_lossy(&actual.stderr),
+            String::from_utf8_lossy(&expected.stderr),
+            "{payload:?}"
+        );
     }
     fs::File::unlock(&lease)?;
+    Ok(())
+}
+
+/// A lock that cannot be read stays held until its lease is over and the caller forces it.
+#[cfg(unix)]
+#[test]
+fn unreadable_lock_refusals_match_oracle() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().as_raw() == 0 {
+        return Ok(());
+    }
+    let Some(fixture) = Fixture::new("strict")? else {
+        return Ok(());
+    };
+    let claim = ["claim", "sample-own", "--author", "alpha", "--json"];
+    let forced = [&claim[..], &["--force"]].concat();
+    for (old, args, code) in [
+        (false, &claim[..], 4),
+        (false, &forced[..], 4),
+        (true, &claim[..], 4),
+        (true, &forced[..], 0),
+    ] {
+        for root in [fixture.node.path(), fixture.rust.path()] {
+            let settings = root.join(".agents/pm/settings.json");
+            let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&settings)?)?;
+            value["locks"]["wait_ms"] = serde_json::json!(0);
+            fs::write(settings, serde_json::to_vec_pretty(&value)?)?;
+            let path = root.join(".agents/pm/locks/sample-own.lock");
+            if path.exists() {
+                fs::remove_file(&path)?;
+            }
+            fs::write(&path, "{}")?;
+            if old {
+                fs::File::options()
+                    .write(true)
+                    .open(&path)?
+                    .set_modified(std::time::UNIX_EPOCH)?;
+            }
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+        }
+        assert_eq!(fixture.step_with_exit(args)?, Some(code), "{old} {args:?}");
+    }
+    Ok(())
+}
+
+/// A session receipt that is being written delays the attribution, and the claim is saved.
+#[test]
+fn incomplete_session_receipt_is_contention_like_the_oracle()
+-> Result<(), Box<dyn std::error::Error>> {
+    for raw in ["", "{"] {
+        let Some(fixture) = Fixture::new("none")? else {
+            return Ok(());
+        };
+        let args = ["claim", "sample-own", "--author", "alpha", "--json"];
+        for root in [fixture.node.path(), fixture.rust.path()] {
+            let path = root.join(".agents/pm/locks/session-state.lock");
+            fs::write(&path, raw)?;
+            // The time to finish the receipt must not run out on a slow host.
+            fs::File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(600))?;
+        }
+        assert_session_contention(&fixture, &args)?;
+    }
+    Ok(())
+}
+
+/// Both CLIs save the claim and report that the held session lock delays its attribution.
+fn assert_session_contention(
+    fixture: &Fixture,
+    args: &[&str],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let expected = published_run(&fixture.driver, fixture.node.path(), args)?;
+    let actual = native_command(fixture.rust.path(), args).output()?;
+    for output in [&expected, &actual] {
+        assert_eq!(output.status.code(), Some(0));
+        let receipt: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(
+            receipt["warnings"],
+            serde_json::json!(["claim_semantic_attribution_unrecorded"])
+        );
+        assert!(
+            receipt["suggestions"][0]
+                .as_str()
+                .is_some_and(|text| text.contains("was not updated (lock_conflict)")),
+            "{receipt}"
+        );
+    }
+    fixture.compare_bytes()
+}
+
+/// A session receipt that cannot be read stays held at any age, because no option forces it.
+#[cfg(unix)]
+#[test]
+fn unreadable_session_receipt_stays_held_like_the_oracle() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    let claim = ["claim", "sample-own", "--author", "alpha", "--json"];
+    for args in [claim.to_vec(), [&claim[..], &["--force"]].concat()] {
+        let Some(fixture) = Fixture::new("none")? else {
+            return Ok(());
+        };
+        let receipt = ".agents/pm/locks/session-state.lock";
+        for root in [fixture.node.path(), fixture.rust.path()] {
+            let path = root.join(receipt);
+            fs::write(&path, "{}")?;
+            fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+        }
+        assert_session_contention(&fixture, &args)?;
+        for root in [fixture.node.path(), fixture.rust.path()] {
+            assert!(root.join(receipt).exists(), "{args:?}");
+        }
+    }
     Ok(())
 }
 
@@ -2137,7 +2249,12 @@ fn abandoned_blank_lock_receipts_match_oracle() -> Result<(), Box<dyn std::error
     let args = ["claim", "sample-own", "--author", "alpha", "--json"];
     for raw in ["", " \n\t"] {
         for project in [fixture.node.path(), fixture.rust.path()] {
-            fs::write(project.join(".agents/pm/locks/sample-own.lock"), raw)?;
+            let path = project.join(".agents/pm/locks/sample-own.lock");
+            fs::write(&path, raw)?;
+            fs::File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
         }
         let before = fixture.snapshots()?;
         let oracle = published_run(&fixture.driver, fixture.node.path(), &args)?;
@@ -2508,7 +2625,7 @@ process.stdout.write(JSON.stringify(results));
     mutation_differential::isolate_environment(&mut command);
     let output = command
         .arg(driver)
-        .arg(published.package_root.join("dist/core/store/settings.js"))
+        .arg(published.package_root.join("dist/cli-bundle/sdk.js"))
         .arg(input)
         .arg(root.path())
         .output()?;
@@ -3687,6 +3804,131 @@ fn start_declared_blocker_variants_match_published_bytes() -> Result<(), Box<dyn
     }
     Ok(())
 }
+/// Taking an item starts work also where its status is the start status already, and an
+/// explicit start by the holder goes on with it.
+#[test]
+fn taking_started_work_judges_open_blockers() -> Result<(), Box<dyn std::error::Error>> {
+    let start = ["start-task", "sample-own", "--author", "alpha", "--json"];
+    for mode in ["strict", "warn", "off"] {
+        let Some(fixture) = blocked_start_fixture(mode)? else {
+            return Ok(());
+        };
+        prepare(
+            &fixture,
+            &[
+                "update",
+                "sample-own",
+                "--status",
+                "in_progress",
+                "--force",
+                "--author",
+                "alpha",
+                "--json",
+            ],
+        )?;
+        let refused = mode == "strict";
+        assert_eq!(
+            fixture.step_with_exit(&start)?,
+            Some(if refused { 4 } else { 0 })
+        );
+        prepare(
+            &fixture,
+            &["claim", "sample-own", "--author", "beta", "--force"],
+        )?;
+        fixture.step_with_exit(&start)?;
+        fixture.step(&[&start[..], &["--force"]].concat())?;
+        // The holder goes on with an item that is started, blocked or not.
+        fixture.step(&start)?;
+    }
+    Ok(())
+}
+
+/// Work that goes on after its end holds the results of its last active state again and
+/// loses the closure evidence, the duplicate mark included.
+#[test]
+fn returned_work_holds_its_earlier_results_like_the_oracle()
+-> Result<(), Box<dyn std::error::Error>> {
+    let results = |command: &[&str], expected: &str, actual: &str| {
+        let mut args = command.iter().map(ToString::to_string).collect::<Vec<_>>();
+        for (flag, value) in [("--expected-result", expected), ("--actual-result", actual)] {
+            if !value.is_empty() {
+                args.push(format!("{flag}={value}"));
+            }
+        }
+        args.push("--author=alpha".to_owned());
+        args
+    };
+    let update = ["update", "sample-own"];
+    let close = ["close", "sample-own", "Done"];
+    let duplicate = ["close", "sample-own", "--duplicate-of", "sample-other"];
+    let cancel = ["update", "sample-own", "--status", "canceled"];
+    for (setup, label, command) in [
+        (
+            vec![
+                results(&update, "Plan", "Broken"),
+                results(&close, "Fixed", "Works"),
+            ],
+            "both results replaced",
+            "start-task",
+        ),
+        (
+            vec![results(&update, "Plan", ""), results(&close, "", "Works")],
+            "one result kept and one added",
+            "pause-task",
+        ),
+        (
+            vec![results(&duplicate, "", "")],
+            "duplicate mark",
+            "start-task",
+        ),
+        (
+            vec![
+                results(&update, "Plan", ""),
+                results(&duplicate, "", ""),
+                results(&cancel, "", ""),
+            ],
+            "canceled after a closure",
+            "start-task",
+        ),
+    ] {
+        let Some(fixture) = Fixture::new("none")? else {
+            return Ok(());
+        };
+        prepare(
+            &fixture,
+            &[
+                "create",
+                "--id",
+                "sample-other",
+                "--title",
+                "Other",
+                "--type",
+                "Task",
+                "--author",
+                "alpha",
+            ],
+        )?;
+        for step in &setup {
+            prepare(
+                &fixture,
+                &step.iter().map(String::as_str).collect::<Vec<_>>(),
+            )?;
+        }
+        let args = [
+            command,
+            "sample-own",
+            "--force",
+            "--author",
+            "alpha",
+            "--json",
+        ];
+        fixture
+            .step(&args)
+            .map_err(|error| format!("{label} {command}: {error}"))?;
+    }
+    Ok(())
+}
+
 /// Redacting an external selector preserves diagnostics and withdraws its update command.
 #[test]
 fn external_blocker_removal_guidance_respects_selector_projection()

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { decodePmTableRows, encodePmTableRows, type PmRenderedTableCellEncoding, type PmEncodedTableRows } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/sdk/output.js';
+import { decodePmTableRows, encodePmTableRows, type PmRenderedTableCellEncoding, type PmEncodedTableRows } from '../tests/oracle/sdk.mts';
 import { decode } from '../tests/oracle/node_modules/@unbrained/pm-cli/node_modules/@toon-format/toon/dist/index.mjs';
 
 // Consume only the synthetic fixture passed by the Rust integration test.

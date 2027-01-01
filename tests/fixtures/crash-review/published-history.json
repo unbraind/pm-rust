@@ -4,6 +4,6 @@
     "scenario": "update",
     "implementation": "published",
     "syscall": "openat",
-    "ordinal": 1
+    "ordinal": 3
   }
 }

@@ -728,8 +728,8 @@ fn cli_lists_gets_and_reports_failures() -> Result<(), Box<dyn std::error::Error
     Command::new(env!("CARGO_BIN_EXE_pm-rust"))
         .args(["--workspace", &workspace, "get", "missing"])
         .assert()
-        .code(2)
-        .stderr(contains("pm item not found: missing"));
+        .code(3)
+        .stderr(contains("Item missing not found"));
     Command::new(env!("CARGO_BIN_EXE_pm-rust"))
         .args(["--workspace", "/path/that/does/not/exist", "list"])
         .assert()

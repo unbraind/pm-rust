@@ -40,6 +40,8 @@ fn json_string(value: &str) -> String {
 fn driver_script(sdk: &Path, entry: &Path) -> String {
     let sdk_json = json_string(&sdk.to_string_lossy());
     let entry_json = json_string(&entry.to_string_lossy());
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/private-bundle.mts");
+    let adapter_json = json_string(&adapter.to_string_lossy());
     let template = r#"
 // Differential-conformance driver: runs one real published-pm CLI invocation
 // under a reproducible workspace recipe (fixed clock, zero tick) with the
@@ -47,8 +49,12 @@ fn driver_script(sdk: &Path, entry: &Path) -> String {
 // JSON-encoded so Windows backslashes do not break the string literals, and
 // both imports go through `pathToFileURL` so the specifiers are valid on every
 // platform.
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-const { runWithWorkspaceRecipe, release, claim, startTask, pauseTask } = await import(pathToFileURL(__SDK_JSON__));
+const rankedClaim = process.argv[2] === "__ranked_claim_error"
+  ? await (await import(pathToFileURL(__ADAPTER_JSON__))).oracleRankedClaim(dirname(dirname(__ENTRY_JSON__)))
+  : null;
+const { runWithWorkspaceRecipe, release, claim, startTask, pauseTask, runClaim, runClose } = await import(pathToFileURL(__SDK_JSON__));
 
 const fixed = Date.parse(process.env.FIXED_CLOCK);
 class pinnedDate extends Date {
@@ -75,23 +81,19 @@ try {
       console.log(JSON.stringify(result));
     } else if (process.argv[2] === "__atomic_claim_error") {
       try {
-        const { runClaim } = await import(new URL("./sdk/lifecycle/claim.js", pathToFileURL(__ENTRY_JSON__)));
         await runClaim(process.argv[3], process.argv[4] === "true", { path: process.cwd() }, { author: "alpha", start: true });
         console.log(JSON.stringify({ok:true}));
       } catch (error) { console.log(JSON.stringify({detail:error.message,exit_code:error.exitCode,context:error.context})); }
     } else if (process.argv[2] === "__ranked_claim_error") {
       try {
-        const { claimNextFromRecommendations } = await import(new URL("./sdk/lifecycle/claim.js", pathToFileURL(__ENTRY_JSON__)));
-        await claimNextFromRecommendations([{id:process.argv[3],reasons:["captured ready candidate"]}], process.argv[4] === "true", {path:process.cwd()}, {author:"alpha",start:true});
+        await rankedClaim([{id:process.argv[3],reasons:["captured ready candidate"]}], process.argv[4] === "true", {path:process.cwd()}, {author:"alpha",start:true});
         console.log(JSON.stringify({ok:true}));
       } catch (error) { console.log(JSON.stringify({detail:error.message,exit_code:error.exitCode,context:error.context})); }
     } else if (process.argv[2] === "__workflow_receipt") {
       const action = process.argv[3], id = process.argv[4];
       if (action === "atomic") {
-        const { runClaim } = await import(new URL("./sdk/lifecycle/claim.js", pathToFileURL(__ENTRY_JSON__)));
         await runClaim(id, false, {path:process.cwd()}, {author:"alpha",start:true});
       } else if (action === "close") {
-        const { runClose } = await import(new URL("./sdk/lifecycle/close.js", pathToFileURL(__ENTRY_JSON__)));
         await runClose(id, "Done", {author:"alpha",validateClose:"off"}, {path:process.cwd()});
       } else {
         await (action === "pause" ? pauseTask : startTask)(id, {author:"alpha"}, {path:process.cwd()});
@@ -125,6 +127,7 @@ try {
     template
         .replace("__SDK_JSON__", &sdk_json)
         .replace("__ENTRY_JSON__", &entry_json)
+        .replace("__ADAPTER_JSON__", &adapter_json)
 }
 
 /// Writes the driver script into the scratch directory and returns its path.

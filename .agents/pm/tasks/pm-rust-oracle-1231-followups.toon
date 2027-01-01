@@ -1,0 +1,13 @@
+id: pm-rust-oracle-1231-followups
+title: Evaluate expanded lifecycle and certified reads from pm 2026.12.31
+description: "pm 2026.12.31 has rules outside the native slice. Native create, reopen and the dependency options of update do not follow them yet, and native update has no --force. Start each change with a comparison against the pinned CLI and decide whether the native slice should grow."
+type: Task
+status: open
+priority: 2
+tags[6]: follow-up,"gh:unbraind/pm-cli#1928","gh:unbraind/pm-cli#1931","gh:unbraind/pm-cli#1933","gh:unbraind/pm-cli#1936",oracle
+created_at: "2027-01-01T05:31:28.487Z"
+updated_at: "2027-01-01T10:06:06.379Z"
+author: codex-agent
+acceptance_criteria: "For each of these cases a differential test against the pinned CLI passes, or docs/COMPATIBILITY.md names the native boundary: 1. create with a status of the role terminal_done stores a completion time; 2. pm item reopen keeps the closure as recurrence evidence, removes the duplicate mark and returns the earlier results; 3. create and update with --dep and --dep-remove treat depends_on and blocked_by as one relation; 4. update --status in_progress refuses an item with an open blocker, and --force starts it; 5. a read of an item with an unregistered type or an unreadable file reports that its result is incomplete; 6. start-task and pause-task name their replacement command when the output is readable text."
+parent: pm-rust-oracle-1231
+body: ""

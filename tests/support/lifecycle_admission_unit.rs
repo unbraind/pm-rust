@@ -56,6 +56,8 @@ fn admission(
         },
         before,
         phase,
+        false,
+        &Lifecycle::load(root)?,
     )
 }
 /// Reads independent refusal context rather than accepting any error as success.
@@ -504,6 +506,71 @@ fn credential_blocker_unblock_advice_uses_original_id() {
     );
 }
 
+/// A row gets a removal command only where that command removes just this row.
+#[test]
+fn blocker_removal_follows_the_stored_row() {
+    let inspect = "pm get sample-own --fields \"blocked_by,dependencies\"";
+    for (scalar, rows, blocker, expected) in [
+        (
+            "",
+            json!([{"id":"sample-gate","kind":"depends_on"}]),
+            "sample-gate",
+            "pm update sample-own --dep-remove \"id=sample-gate,kind=blocked_by\"",
+        ),
+        // Clearing the scalar removes the row that the scalar wrote, and no other spelling.
+        (
+            "gate",
+            json!([{"id":"sample-gate","kind":"blocked_by","source_kind":"cli:update:blocked_by"}]),
+            "sample-gate",
+            "pm update sample-own --unset blocked_by",
+        ),
+        (
+            "gate",
+            json!([{"id":"sample-gate","kind":"blocked_by"}]),
+            "sample-gate",
+            inspect,
+        ),
+        (
+            "sample-gate",
+            json!([{"id":"sample-gate","kind":"depends_on"}]),
+            "sample-gate",
+            inspect,
+        ),
+        (
+            "sample-gate",
+            json!([{"id":"sample-gate","kind":"blocked_by"},{"id":"sample-other","kind":"blocked_by"}]),
+            "sample-gate",
+            "pm update sample-own --unset blocked_by",
+        ),
+        // A comma splits the selector of the removal.
+        (
+            "",
+            json!([{"id":"https://example.invalid/a,b","kind":"blocked_by"}]),
+            "https://example.invalid/a,b",
+            inspect,
+        ),
+    ] {
+        let mut before = document("sample-own", "open");
+        before
+            .metadata
+            .extra
+            .insert("blocked_by".to_owned(), json!(scalar));
+        before
+            .metadata
+            .extra
+            .insert("dependencies".to_owned(), rows.clone());
+        assert_eq!(
+            unblock(
+                &before,
+                &[blocker.to_owned()],
+                &json!({"id_prefix":"sample-"})
+            ),
+            [expected],
+            "{scalar} {rows}"
+        );
+    }
+}
+
 /// A projected blocker ID receives manual guidance through the SDK admission boundary.
 #[test]
 fn local_blocker_inspection_omits_projected_operand() -> Result<(), Box<dyn std::error::Error>> {
@@ -545,7 +612,11 @@ fn projected_blocker_field_operands_use_plain_inspection() -> Result<(), Box<dyn
         if password == "dependencies" {
             before.metadata.extra.insert(
                 "dependencies".to_owned(),
-                json!([{"id":"sample-gate","kind":"depends_on"}]),
+                // Two rows name the blocker, so no single command removes them.
+                json!([
+                    {"id":"sample-gate","kind":"depends_on"},
+                    {"id":"sample-gate","kind":"blocked_by"}
+                ]),
             );
         } else {
             before
