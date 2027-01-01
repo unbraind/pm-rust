@@ -2456,8 +2456,18 @@ fn close_advice_omits_commands_it_cannot_carry() -> Result<(), Box<dyn std::erro
         );
         let warning = close_test_warning(&tracker, &request, "warn", "1 of 1 tests in r1")?;
         assert!(warning.starts_with("close_linked_test_failed:sample-unit:1 of 1 tests in r1:"));
+        assert_eq!(warning.contains("--author=unit-agent"), named);
         assert_eq!(warning.contains("test sample-unit --run"), named);
     }
+    // An author the caller did not name stays out, and the override of the caller stays in.
+    let mut resolved = closure_request();
+    resolved.fields.author_resolved = true;
+    resolved.fields.force = true;
+    let warning = close_test_warning(Path::new("tracker"), &resolved, "warn", "x")?;
+    assert!(
+        warning.ends_with(" test sample-unit --run --force"),
+        "{warning}"
+    );
     Ok(())
 }
 
@@ -2499,6 +2509,28 @@ fn recovery_waits_for_the_repair_of_a_torn_history() -> Result<(), Box<dyn std::
         );
         assert!(!journal_path.exists());
     }
+    // A whole last record gets the line break it lacks.
+    fs::write(&item_path, &original_item)?;
+    fs::write(&history_path, original_history.trim_end())?;
+    write_mutation_journal(&pm_root, "update", &updated_item, line)?;
+    recover_mutation(&pm_root, "update", "sample-unit")?;
+    assert_eq!(
+        fs::read_to_string(&history_path)?,
+        format!("{original_history}{line}")
+    );
+    // An ordinary update refuses beside a torn history as well.
+    fs::write(&history_path, &torn)?;
+    assert!(matches!(
+        update_item(
+            &pm_root,
+            serde_json::from_value(serde_json::json!({
+                "id": "sample-unit", "title": "Next", "author": "unit-agent", "timestamp": TS
+            }))?,
+        ),
+        Err(PmRustError::CommandRefusal { context, .. })
+            if context["code"] == "history_tail_incomplete"
+    ));
+    assert_eq!(fs::read_to_string(&item_path)?, updated_item);
     Ok(())
 }
 
@@ -2597,6 +2629,67 @@ fn unreadable_evidence_sources_refuse_without_changes() -> Result<(), Box<dyn st
                 if context["code"] == "history_json_invalid"
         ));
         assert_eq!(fs::read(&item_path)?, closed);
+    }
+    Ok(())
+}
+
+/// A closure settles what an earlier status left on the item. The differential close tests
+/// compare the same rules with the published CLI.
+#[test]
+fn closure_settles_evidence_of_an_earlier_status() -> Result<(), Box<dyn std::error::Error>> {
+    let earlier = "2026-08-01T00:00:00.000Z";
+    for (status, stored_mark, completed, mark) in [
+        ("canceled", false, TS, None),
+        ("verified", false, earlier, None),
+        ("closed", true, earlier, None),
+        ("open", true, earlier, Some("sample-two")),
+    ] {
+        let (_directory, pm_root) = root("{}")?;
+        let mut document = create_item(&pm_root, request())?.item;
+        fs::create_dir_all(pm_root.join("schema"))?;
+        fs::write(
+            pm_root.join("schema/statuses.json"),
+            r#"{"statuses":[{"id":"verified","roles":["terminal_done"]}]}"#,
+        )?;
+        if stored_mark {
+            fs::write(
+                pm_root.join("schema/fields.json"),
+                r#"{"fields":[{"key":"twin","metadata_key":"duplicate_of"}]}"#,
+            )?;
+        }
+        status.clone_into(&mut document.metadata.status);
+        for (key, value) in [
+            ("duplicate_of", "sample-two"),
+            ("close_reason", "Duplicate of sample-two"),
+            ("completed_at", earlier),
+        ] {
+            document
+                .metadata
+                .extra
+                .insert(key.to_owned(), serde_json::json!(value));
+        }
+        fs::write(
+            pm_root.join("tasks/sample-unit.toon"),
+            canonical_item_bytes(&document)?,
+        )?;
+        let mut closing = closure_request();
+        closing.fields.force = true;
+        let result = close_item(&pm_root, &pm_root, closing)?;
+        let extra = &result.item.metadata.extra;
+        assert_eq!(extra["completed_at"], completed, "{status}");
+        assert_eq!(extra["close_reason"], "Done", "{status}");
+        assert_eq!(
+            extra.get("duplicate_of").and_then(Value::as_str),
+            mark,
+            "{status}"
+        );
+        assert_eq!(
+            result
+                .close_changed_fields
+                .contains(&"duplicate_of".to_owned()),
+            mark.is_none(),
+            "{status}"
+        );
     }
     Ok(())
 }
@@ -4210,6 +4303,29 @@ fn a_lock_path_that_cannot_be_opened_is_reported_as_contention() {
         "a vanished or unopenable lock path is contention, got {error:?}",
     );
     drop(directory);
+}
+
+/// A refused read of the lock names that defect and leaves the owner unknown.
+#[cfg(unix)]
+#[test]
+fn unreadable_lock_is_reported_as_its_defect() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_directory, pm_root) = root("{}")?;
+    fs::create_dir_all(pm_root.join("locks"))?;
+    let path = pm_root.join("locks/sample-unit.lock");
+    fs::write(&path, "{}")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+    let PmRustError::OwnershipRefusal { detail, context } =
+        ownership_lock_refusal(&pm_root, "sample-unit", 0)
+    else {
+        return Err("expected a lock refusal".into());
+    };
+    assert_eq!(
+        detail,
+        "Item sample-unit is locked (owner unknown: lock_info_read_failed)"
+    );
+    assert_eq!(context["reason"], "lock_info_read_failed");
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -6803,7 +6919,7 @@ fn contention_diagnostic_does_not_reclassify_receipt_age() -> Result<(), Box<dyn
         (Some("invalid"), Some("lock_info_invalid_json")),
         (Some("{}"), Some("lock_info_invalid_shape")),
         (
-            Some(r#"{"created_at":"2000-01-01T00:00:00Z"}"#),
+            Some(r#"{"created_at":"2000-01-01T00:00:00Z","owner":"holder"}"#),
             Some("lock_info_invalid_shape"),
         ),
         (

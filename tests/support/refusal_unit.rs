@@ -316,6 +316,13 @@ fn history_commands_name_the_selected_tracker() {
         super::with_cli_tracker(None, || super::tracker_command(ordinary, &args)),
         plain
     );
+    // The CLI repeats the path its caller typed.
+    assert_eq!(
+        super::with_cli_tracker(Some(ordinary.to_path_buf()), || {
+            super::tracker_command(std::path::Path::new("resolved"), &args)
+        }),
+        scoped
+    );
     for unnamed in [
         std::path::PathBuf::from(crate::test_native_path::non_utf8_component()),
         std::path::PathBuf::from("selected\ntracker"),

@@ -138,6 +138,9 @@ fn return_names_what_it_cleared_and_restored() -> Result<(), Box<dyn std::error:
     );
     let returned = return_to_work(&mut document("Task", &json!({}))?, None);
     assert_eq!((returned.changed, returned.warnings.len()), (0, 0));
+    let mut marked = document("Task", &json!({"duplicate_of":"sample-two"}))?;
+    assert_eq!(return_to_work(&mut marked, None).changed, 1);
+    assert!(marked.metadata.extra.is_empty());
     // A plan gets a mode in which it can be changed again.
     for (kind, stored, before, expected, changed) in [
         ("Plan", "completed", Some("review"), "review", 1),
