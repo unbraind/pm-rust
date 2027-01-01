@@ -2078,28 +2078,28 @@ fn context_derived_cursor_boundary() -> Result<(), Box<dyn std::error::Error>> {
     };
     for (manifest_row, delta_row, refuses) in [
         (Value::Null, None, true),
-        (manifest_row(8, "one"), None, true),
         (manifest_row(9, "one"), None, true),
-        (manifest_row(9, "two"), None, false),
-        (manifest_row(9, "one"), Some(Value::Null), true),
+        (manifest_row(10, "one"), None, true),
+        (manifest_row(10, "two"), None, false),
+        (manifest_row(10, "one"), Some(Value::Null), true),
         (
-            manifest_row(9, "one"),
-            Some(delta_row(8, "schema", "one")),
-            true,
-        ),
-        (
-            manifest_row(9, "one"),
-            Some(delta_row(9, "other", "one")),
-            true,
-        ),
-        (
-            manifest_row(9, "one"),
-            Some(delta_row(9, "schema", "old")),
-            true,
-        ),
-        (
-            manifest_row(9, "one"),
+            manifest_row(10, "one"),
             Some(delta_row(9, "schema", "one")),
+            true,
+        ),
+        (
+            manifest_row(10, "one"),
+            Some(delta_row(10, "other", "one")),
+            true,
+        ),
+        (
+            manifest_row(10, "one"),
+            Some(delta_row(10, "schema", "old")),
+            true,
+        ),
+        (
+            manifest_row(10, "one"),
+            Some(delta_row(10, "schema", "one")),
             false,
         ),
     ] {

@@ -420,12 +420,18 @@ fn assert_ranked_lock_boundaries(
     assert!(lock.is_dir());
     fs::remove_dir(&lock)?;
 
+    // A receipt without content is held while its owner may still write it, and stale later.
     fs::write(&lock, [0xff])?;
-    assert!(matches!(
-        workspace.claim_next(&available, options, selection),
-        Err(PmRustError::OwnershipRefusal { context, .. })
-            if context["code"] == "stale_lock_requires_override"
-    ));
+    for (code, age) in [("lock_conflict", 0), ("stale_lock_requires_override", 3600)] {
+        fs::File::options()
+            .write(true)
+            .open(&lock)?
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))?;
+        assert!(matches!(
+            workspace.claim_next(&available, options, selection),
+            Err(PmRustError::OwnershipRefusal { context, .. }) if context["code"] == code
+        ));
+    }
     assert_eq!(fs::read(&lock)?, [0xff]);
     available.force = true;
     let claimed = workspace.claim_next(&available, options, selection)?;

@@ -1661,17 +1661,11 @@ fn unreadable_ownership_locks_preserve_the_incumbent() -> Result<(), Box<dyn std
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))?;
     #[cfg(windows)]
     drop(held);
-    #[cfg(windows)]
+    // Nothing tells how long the lease of an unreadable lock lasts, so it is held.
     assert!(matches!(
         &result,
         Err(PmRustError::OwnershipRefusal { context, .. })
             if context["code"] == "lock_conflict" && context["recovery"]["retry_after_ms"] == 250
-    ));
-    #[cfg(unix)]
-    assert!(matches!(
-        result,
-        Err(PmRustError::OwnershipRefusal { context, .. })
-            if context["code"] == "stale_lock_requires_override"
     ));
     assert_eq!(item(directory.path()), before_item);
     assert_eq!(history(directory.path()), before_history);

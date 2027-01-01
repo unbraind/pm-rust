@@ -302,3 +302,24 @@ fn stale_lock_cleanup_withholds_unrepresentable_scope_in_memory() {
         ["pm gc --scope locks", super::STALE_LOCK_PREVIEW]
     );
 }
+
+/// Commands of a history refusal name the selected tracker, unless no command can carry it.
+#[cfg(any(unix, windows))]
+#[test]
+fn history_commands_name_the_selected_tracker() {
+    let ordinary = std::path::Path::new("ordinary");
+    let args = ["restore", "sample-one", "<timestamp-or-version>"];
+    let scoped = crate::render_pm_command(["--pm-path", "ordinary"].iter().chain(&args));
+    let plain = crate::render_pm_command(args);
+    assert_eq!(super::tracker_command(ordinary, &args), scoped);
+    assert_eq!(
+        super::with_cli_tracker(None, || super::tracker_command(ordinary, &args)),
+        plain
+    );
+    for unnamed in [
+        std::path::PathBuf::from(crate::test_native_path::non_utf8_component()),
+        std::path::PathBuf::from("selected\ntracker"),
+    ] {
+        assert_eq!(super::tracker_command(&unnamed, &args), plain);
+    }
+}

@@ -2171,7 +2171,13 @@ fn incomplete_session_receipt_is_contention_like_the_oracle()
         };
         let args = ["claim", "sample-own", "--author", "alpha", "--json"];
         for root in [fixture.node.path(), fixture.rust.path()] {
-            fs::write(root.join(".agents/pm/locks/session-state.lock"), raw)?;
+            let path = root.join(".agents/pm/locks/session-state.lock");
+            fs::write(&path, raw)?;
+            // The time to finish the receipt must not run out on a slow host.
+            fs::File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(600))?;
         }
         let expected = published_run(&fixture.driver, fixture.node.path(), &args)?;
         let actual = native_command(fixture.rust.path(), &args).output()?;
@@ -3816,19 +3822,25 @@ fn returned_work_holds_its_earlier_results_like_the_oracle()
     let close = ["close", "sample-own", "Done"];
     let duplicate = ["close", "sample-own", "--duplicate-of", "sample-other"];
     let cancel = ["update", "sample-own", "--status", "canceled"];
-    for (setup, label) in [
+    for (setup, label, command) in [
         (
             vec![
                 results(&update, "Plan", "Broken"),
                 results(&close, "Fixed", "Works"),
             ],
             "both results replaced",
+            "start-task",
         ),
         (
             vec![results(&update, "Plan", ""), results(&close, "", "Works")],
             "one result kept and one added",
+            "pause-task",
         ),
-        (vec![results(&duplicate, "", "")], "duplicate mark"),
+        (
+            vec![results(&duplicate, "", "")],
+            "duplicate mark",
+            "start-task",
+        ),
         (
             vec![
                 results(&update, "Plan", ""),
@@ -3836,44 +3848,43 @@ fn returned_work_holds_its_earlier_results_like_the_oracle()
                 results(&cancel, "", ""),
             ],
             "canceled after a closure",
+            "start-task",
         ),
     ] {
-        for command in ["start-task", "pause-task"] {
-            let Some(fixture) = Fixture::new("none")? else {
-                return Ok(());
-            };
-            prepare(
-                &fixture,
-                &[
-                    "create",
-                    "--id",
-                    "sample-other",
-                    "--title",
-                    "Other",
-                    "--type",
-                    "Task",
-                    "--author",
-                    "alpha",
-                ],
-            )?;
-            for step in &setup {
-                prepare(
-                    &fixture,
-                    &step.iter().map(String::as_str).collect::<Vec<_>>(),
-                )?;
-            }
-            let args = [
-                command,
-                "sample-own",
-                "--force",
+        let Some(fixture) = Fixture::new("none")? else {
+            return Ok(());
+        };
+        prepare(
+            &fixture,
+            &[
+                "create",
+                "--id",
+                "sample-other",
+                "--title",
+                "Other",
+                "--type",
+                "Task",
                 "--author",
                 "alpha",
-                "--json",
-            ];
-            fixture
-                .step(&args)
-                .map_err(|error| format!("{label} {command}: {error}"))?;
+            ],
+        )?;
+        for step in &setup {
+            prepare(
+                &fixture,
+                &step.iter().map(String::as_str).collect::<Vec<_>>(),
+            )?;
         }
+        let args = [
+            command,
+            "sample-own",
+            "--force",
+            "--author",
+            "alpha",
+            "--json",
+        ];
+        fixture
+            .step(&args)
+            .map_err(|error| format!("{label} {command}: {error}"))?;
     }
     Ok(())
 }

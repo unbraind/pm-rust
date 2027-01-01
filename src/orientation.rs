@@ -279,10 +279,10 @@ fn read_records(root: &std::path::Path, id: &str, lossy: bool) -> Result<Vec<Val
                     index + 1
                 ),
                 1,
-                json!({"code":"history_merge_conflict_markers_detected","required":"Repair the history stream by resolving merge-conflict markers.","why":"Conflict markers break JSONL parsing and invalidate deterministic audit history.","examples":[crate::render_pm_command(["history",id]),format!("{} <timestamp-or-version>",crate::render_pm_command(["restore",id]))],"next_steps":["Resolve or restore the history file, then rerun the command."]}),
+                json!({"code":"history_merge_conflict_markers_detected","required":"Repair the history stream by resolving merge-conflict markers.","why":"Conflict markers break JSONL parsing and invalidate deterministic audit history.","examples":[crate::refusal::tracker_command(root,&["history",id]),crate::refusal::tracker_command(root,&["restore",id,"<timestamp-or-version>"])],"next_steps":["Resolve or restore the history file, then rerun the command."]}),
             ));
         }
-        result.push(crate::strict_json::from_str(line).map_err(|_| refusal(format!("History for {id} contains invalid JSON at line {}. Repair or restore the history stream and retry.",index+1),1,json!({"code":"history_json_invalid","next_steps":[format!("Run {} to check whether only an invalid suffix is damaged.",crate::render_pm_command(["history-repair",id,"--salvage-tail","--dry-run"]))]})))?);
+        result.push(crate::strict_json::from_str(line).map_err(|_| refusal(format!("History for {id} contains invalid JSON at line {}. Repair or restore the history stream and retry.",index+1),1,json!({"code":"history_json_invalid","next_steps":[format!("Run {} to check whether only an invalid suffix is damaged.",crate::refusal::tracker_command(root,&["history-repair",id,"--salvage-tail","--dry-run"]))]})))?);
     }
     Ok(result)
 }

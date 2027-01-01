@@ -182,6 +182,10 @@ fn scan_cursor(items: &[Value]) -> String {
     format!("scan:{}", sha256_digest(evidence.as_bytes()))
 }
 
+/// The metadata index the published release writes. One of another release vouches for
+/// nothing, because its items may have been read by other rules.
+const METADATA_INDEX_VERSION: u8 = 10;
+
 /// Cursor fields common to the published metadata manifest and delta.
 #[derive(Deserialize)]
 struct MetadataCursor {
@@ -217,7 +221,7 @@ fn effective_metadata_cursor(runtime: &Path) -> Option<String> {
     let manifest = serde_json::from_slice::<MetadataManifest>(&bytes)
         .ok()?
         .cursor;
-    if manifest.version != 9 {
+    if manifest.version != METADATA_INDEX_VERSION {
         return None;
     }
     let bytes = match fs::read(runtime.join("metadata-cache-delta.json")) {
@@ -226,7 +230,7 @@ fn effective_metadata_cursor(runtime: &Path) -> Option<String> {
         Err(_) => return None,
     };
     let delta: MetadataDelta = serde_json::from_slice(&bytes).ok()?;
-    if delta.cursor.version != 9 {
+    if delta.cursor.version != METADATA_INDEX_VERSION {
         return None;
     }
     if delta.cursor.context_fingerprint == manifest.context_fingerprint

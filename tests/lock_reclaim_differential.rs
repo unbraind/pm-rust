@@ -103,12 +103,16 @@ impl Receipt {
         let old_mtime = self.file == FixtureFile::OldMtime;
         #[cfg(unix)]
         let old_mtime = old_mtime || self.file == FixtureFile::OldUnreadable;
-        if old_mtime {
-            fs::File::options()
-                .write(true)
-                .open(&path)?
-                .set_modified(std::time::UNIX_EPOCH)?;
-        }
+        // The time both writers give an unfinished receipt must not run out on a slow host.
+        let modified = if old_mtime {
+            std::time::UNIX_EPOCH
+        } else {
+            std::time::SystemTime::now() + std::time::Duration::from_secs(600)
+        };
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(modified)?;
         #[cfg(unix)]
         if matches!(
             self.file,

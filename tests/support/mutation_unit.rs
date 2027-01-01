@@ -2563,6 +2563,44 @@ fn history_separator_judges_the_last_line() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+/// What the earlier state or the field rules cannot be read from refuses before the item changes.
+#[test]
+fn unreadable_evidence_sources_refuse_without_changes() -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, pm_root) = root("{}")?;
+    create_item(&pm_root, request())?;
+    let item_path = pm_root.join("tasks/sample-unit.toon");
+    let fields = pm_root.join("schema/fields.json");
+    let open = fs::read(&item_path)?;
+    fs::create_dir_all(&fields)?;
+    assert!(matches!(
+        close_item(&pm_root, &pm_root, closure_request()),
+        Err(PmRustError::Io { path, .. }) if path == fields
+    ));
+    assert_eq!(fs::read(&item_path)?, open);
+    fs::remove_dir(&fields)?;
+    close_item(&pm_root, &pm_root, closure_request())?;
+    let closed = fs::read(&item_path)?;
+    fs::write(pm_root.join("history/sample-unit.jsonl"), "damaged\n")?;
+    let mutation = OwnershipItem {
+        id: "sample-unit".to_owned(),
+        author: "unit-agent".to_owned(),
+        timestamp: Some(TS.to_owned()),
+        message: None,
+        force: true,
+        if_available: false,
+        provenance_role: None,
+    };
+    for start in [true, false] {
+        assert!(matches!(
+            lifecycle_status(&pm_root, &mutation, &crate::OwnershipOptions::default(), start),
+            Err(PmRustError::CommandRefusal { context, .. })
+                if context["code"] == "history_json_invalid"
+        ));
+        assert_eq!(fs::read(&item_path)?, closed);
+    }
+    Ok(())
+}
+
 /// A lock in a tracker that no command can name is still reported with its defect.
 #[test]
 fn lock_refusal_omits_a_command_it_cannot_carry() -> Result<(), Box<dyn std::error::Error>> {

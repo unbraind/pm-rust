@@ -388,6 +388,7 @@ test('hot-path paired benchmarks reject identical executables without CI metadat
     for (const name of ['native-bench.mts', 'bench-oracle.mts', 'bench-oracle-version.mts', 'bench-schedule.mts', 'context-real-helpers.mts']) {
       copyFileSync(new URL(name, import.meta.url), join(root, 'scripts', name));
     }
+    copyFileSync(new URL('../tests/bench-oracle/sdk.mts', import.meta.url), join(root, 'tests/bench-oracle/sdk.mts'));
     // A parity-oracle pin bump can precede the benchmark-oracle bump. The
     // executable-identity refusal must remain independent of either pin.
     writeFileSync(join(root, 'tests/bench-oracle/package.json'), JSON.stringify({ dependencies: { '@unbrained/pm-cli': 'future-pin' } }));
@@ -445,6 +446,7 @@ test('hot-path benchmark command selections reject unsupported or empty names be
     for (const name of ['native-bench.mts', 'bench-oracle.mts', 'bench-oracle-version.mts', 'bench-schedule.mts', 'context-real-helpers.mts']) {
       copyFileSync(new URL(name, import.meta.url), join(root, 'scripts', name));
     }
+    copyFileSync(new URL('../tests/bench-oracle/sdk.mts', import.meta.url), join(root, 'tests/bench-oracle/sdk.mts'));
     const output = join(root, 'receipt.json');
     for (const commands of ['unknown', 'get,unknown', ',', 'get,']) {
       const result = spawnSync(process.execPath, [join(root, 'scripts/native-bench.mts'),
@@ -474,6 +476,7 @@ test('hot-path benchmark rejects invalid profile values before fixtures or binar
     for (const name of ['native-bench.mts', 'bench-oracle.mts', 'bench-oracle-version.mts', 'bench-schedule.mts', 'context-real-helpers.mts']) {
       copyFileSync(new URL(name, import.meta.url), join(root, 'scripts', name));
     }
+    copyFileSync(new URL('../tests/bench-oracle/sdk.mts', import.meta.url), join(root, 'tests/bench-oracle/sdk.mts'));
     const output = join(root, 'receipt.json');
     for (const profile of ['true', 'maybe', 'false']) {
       const result = spawnSync(process.execPath, [join(root, 'scripts/native-bench.mts'),

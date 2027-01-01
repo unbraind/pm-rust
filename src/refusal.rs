@@ -61,6 +61,16 @@ pub(crate) fn mutation_recovery_scope(root: &Path) -> Option<Vec<String>> {
     })
 }
 
+/// Renders a command for the selected tracker, or without the scope where no command can carry it.
+pub(crate) fn tracker_command(root: &Path, args: &[&str]) -> String {
+    mutation_recovery_scope(root)
+        .and_then(|mut scope| {
+            scope.extend(args.iter().map(|arg| (*arg).to_owned()));
+            crate::replay_command("pm", &scope)
+        })
+        .unwrap_or_else(|| crate::render_pm_command(args))
+}
+
 /// Builds cleanup argv once, using the workspace root for SDK calls.
 pub(crate) fn stale_lock_cleanup_steps(root: &Path) -> Vec<String> {
     CLI_TRACKER.with_borrow(|scope| {
