@@ -1,0 +1,13 @@
+id: pm-rust-oracle-1231-followups
+title: Evaluate expanded lifecycle and certified reads from pm 2026.12.31
+description: "The tagged release expands contracts outside the current differential slice. Cover terminal_done completion and duplicate cleanup in general create, update and reopen, dependency identity across create and update, and completeness receipts for unregistered types or unreadable item files. Native recursion and mutation flags currently have their own bounded contracts. Start each change with a live pinned CLI comparison and decide whether the native slice should grow."
+type: Task
+status: open
+priority: 2
+tags[6]: follow-up,"gh:unbraind/pm-cli#1928","gh:unbraind/pm-cli#1931","gh:unbraind/pm-cli#1933","gh:unbraind/pm-cli#1936",oracle
+created_at: "2027-01-01T05:31:28.487Z"
+updated_at: "2027-01-01T05:31:28.487Z"
+author: codex-agent
+acceptance_criteria: "Each supported surface has a pinned differential or a documented native boundary, with independent cases for custom statuses and complete reads."
+parent: pm-rust-oracle-1231
+body: ""

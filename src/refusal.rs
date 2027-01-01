@@ -52,6 +52,15 @@ pub fn with_cli_tracker<T>(explicit: Option<PathBuf>, run: impl FnOnce() -> T) -
     run()
 }
 
+/// Resolves recovery scope for commands built at an SDK or CLI refusal.
+pub(crate) fn mutation_recovery_scope(root: &Path) -> Option<Vec<String>> {
+    CLI_TRACKER.with_borrow(|scope| match scope {
+        RecoveryTracker::Workspace => crate::command_line::exact_tracker_args(root),
+        RecoveryTracker::Implicit => Some(Vec::new()),
+        RecoveryTracker::Explicit(path) => crate::command_line::exact_tracker_args(path),
+    })
+}
+
 /// Builds cleanup argv once, using the workspace root for SDK calls.
 pub(crate) fn stale_lock_cleanup_steps(root: &Path) -> Vec<String> {
     CLI_TRACKER.with_borrow(|scope| {

@@ -6,8 +6,10 @@ status: open
 priority: 3
 tags[3]: dependencies,security,test-tooling
 created_at: "2026-10-31T04:45:43.007Z"
-updated_at: "2026-10-31T04:45:45.360Z"
+updated_at: "2027-01-01T05:28:52.571Z"
 author: codex-agent
+comments[1]{created_at,author,text}:
+  "2027-01-01T05:28:52.555Z",codex-agent,"The 2026.12.31 oracle refresh ran npm audit --json in tests/harness. It returned exit 1 with one current moderate finding, GHSA-rfgr-cjwv-66j6 in transitive semver. The existing harness lock still needs a dependency review. All three oracle and changelog lockfiles reported zero vulnerabilities. See pm-rust-oracle-1231."
 files[1]{path,scope}:
   tests/harness/package-lock.json,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

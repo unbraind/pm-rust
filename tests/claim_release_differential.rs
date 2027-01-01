@@ -2137,7 +2137,12 @@ fn abandoned_blank_lock_receipts_match_oracle() -> Result<(), Box<dyn std::error
     let args = ["claim", "sample-own", "--author", "alpha", "--json"];
     for raw in ["", " \n\t"] {
         for project in [fixture.node.path(), fixture.rust.path()] {
-            fs::write(project.join(".agents/pm/locks/sample-own.lock"), raw)?;
+            let path = project.join(".agents/pm/locks/sample-own.lock");
+            fs::write(&path, raw)?;
+            fs::File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
         }
         let before = fixture.snapshots()?;
         let oracle = published_run(&fixture.driver, fixture.node.path(), &args)?;

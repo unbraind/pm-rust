@@ -2,7 +2,7 @@
 
 use serde_json::Map;
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1006,8 +1006,102 @@ fn sync_replacement(path: &Path) -> Result<(), PmRustError> {
     }
 }
 
+/// Checks an unterminated history tail before the caller publishes any changes.
+fn history_append_separator(
+    pm_root: &Path,
+    path: &Path,
+    id: &str,
+) -> Result<&'static str, PmRustError> {
+    let tail = match read_unterminated_history_tail(path) {
+        Ok(Some(tail)) => tail,
+        Ok(None) => return Ok(""),
+        Err(source) => {
+            return Err(PmRustError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let tail = String::from_utf8_lossy(
+        tail.rsplit(|byte| *byte == b'\n')
+            .next()
+            .unwrap_or_default(),
+    );
+    let tail = tail.trim_matches(|ch: char| ch == '\u{feff}' || ch.is_whitespace());
+    if tail.is_empty()
+        || tail.starts_with('{')
+            && serde_json::from_str::<&serde_json::value::RawValue>(tail).is_ok()
+    {
+        return Ok("\n");
+    }
+    let scope = crate::refusal::mutation_recovery_scope(pm_root);
+    let repair = |flags: &[&str]| {
+        let mut args = scope.clone()?;
+        args.extend(["history-repair".to_owned(), id.to_owned()]);
+        args.extend(flags.iter().map(|flag| (*flag).to_owned()));
+        crate::replay_command("pm", &args)
+    };
+    let mut detail = format!(
+        "The last line of the history of {id} is incomplete because an earlier write was cut off, so {id} was not changed."
+    );
+    let next_steps = if let (Some(preview), Some(salvage), Some(repair)) = (
+        repair(&["--salvage-tail", "--dry-run"]),
+        repair(&["--salvage-tail"]),
+        repair(&["--append-only"]),
+    ) {
+        use std::fmt::Write as _;
+        let _ = write!(
+            detail,
+            " Repair the history with {salvage} and {repair}, or restore it when the salvage refuses, then repeat the command."
+        );
+        vec![
+            format!(
+                "Run {preview} to see what is removed: the incomplete line, and no complete record. When it refuses, restore the history from version control or a backup instead."
+            ),
+            format!("Run {salvage} to remove it."),
+            format!(
+                "Run {repair}, then repeat the command. It records a change the item already holds and its history does not, and changes nothing when there is none."
+            ),
+        ]
+    } else {
+        vec!["Restore the history from version control or a backup before retrying.".to_owned()]
+    };
+    Err(crate::collections::refusal(
+        detail,
+        1,
+        serde_json::json!({
+            "code": "history_tail_incomplete",
+            "required": "The history must end with a complete record before another one is added.",
+            "why": "An entry written behind an incomplete line continues that line, and neither can be read any more.",
+            "next_steps": next_steps,
+        }),
+    ))
+}
+
+/// Read history only when its final byte is neither absent nor a newline.
+fn read_unterminated_history_tail(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if file.metadata()?.len() == 0 {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    if last == [b'\n'] {
+        return Ok(None);
+    }
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
 /// Durably appends one history record, creating the stream when absent.
-fn append_history_line(path: &Path, line: &str) -> Result<(), PmRustError> {
+fn append_history_line(path: &Path, separator: &str, line: &str) -> Result<(), PmRustError> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -1018,8 +1112,13 @@ fn append_history_line(path: &Path, line: &str) -> Result<(), PmRustError> {
         })?;
     // `match` instead of the write/sync `.map_err(..)` avoids a
     // per-instantiation closure function the coverage gate counts separately.
+    let bytes = if separator.is_empty() {
+        std::borrow::Cow::Borrowed(line)
+    } else {
+        std::borrow::Cow::Owned(format!("{separator}{line}"))
+    };
     let written = match file
-        .write_all(line.as_bytes())
+        .write_all(bytes.as_bytes())
         .and_then(|()| file.sync_all())
     {
         Ok(()) => Ok(()),
@@ -1040,11 +1139,20 @@ fn append_history_line(path: &Path, line: &str) -> Result<(), PmRustError> {
     }
 }
 
+/// How a writer is authorized to replace a stale receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LockReclaim {
+    /// Require an explicit override.
+    Guarded,
+    /// Tracker governance allows ordinary stale locks to be reclaimed.
+    Automatic,
+    /// The caller explicitly requested stale-lock recovery.
+    Forced,
+}
+
 /// Acquires an item lock within the resolved budget; zero permits one immediate attempt.
-///
-/// Confirmed owner death permits early reclamation. Expired and permission-denied
-/// receipts require either a permissive preset or an explicit override. Receipt
-/// age uses the wall clock and the tracker TTL.
+/// Confirmed owner death permits early reclamation. The writer gives incomplete
+/// receipts time to finish and requires an explicit override for unreadable leases.
 fn acquire_lock(
     pm_root: &Path,
     id: &str,
@@ -1064,6 +1172,13 @@ fn acquire_lock(
             "id must use ASCII letters, digits, and interior hyphens",
         ));
     }
+    let reclaim = if force_stale {
+        LockReclaim::Forced
+    } else if settings.governance.stale_requires_force() {
+        LockReclaim::Guarded
+    } else {
+        LockReclaim::Automatic
+    };
     let mut lock = wait_for_lock(id, lock_retry(wait_ms), || {
         #[cfg(test)]
         tests::ITEM_LOCK_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
@@ -1073,7 +1188,7 @@ fn acquire_lock(
             id,
             owner,
             settings.locks.ttl_seconds,
-            force_stale || !settings.governance.stale_requires_force(),
+            reclaim,
             &now_iso(),
         )
     })?;
@@ -1141,7 +1256,7 @@ fn acquire_lock_attempt(
     id: &str,
     owner: &str,
     ttl_seconds: u64,
-    force_stale: bool,
+    reclaim: LockReclaim,
     timestamp: &str,
 ) -> Result<ItemLock, PmRustError> {
     let locks = pm_root.join("locks");
@@ -1169,15 +1284,7 @@ fn acquire_lock_attempt(
         serde_json::to_string_pretty(&payload).unwrap_or_default()
     );
     let _gate = acquire_cleanup_gate(&locks, id, ttl_seconds)?;
-    create_or_reclaim_lock(
-        pm_root,
-        &path,
-        &raw,
-        id,
-        ttl_seconds,
-        force_stale,
-        timestamp,
-    )
+    create_or_reclaim_lock(pm_root, &path, &raw, id, ttl_seconds, reclaim, timestamp)
 }
 
 /// Holds off native lease replacement while the current holder publishes.
@@ -1350,7 +1457,7 @@ fn create_or_reclaim_lock(
     raw: &str,
     id: &str,
     ttl_seconds: u64,
-    force_stale: bool,
+    reclaim: LockReclaim,
     timestamp: &str,
 ) -> Result<ItemLock, PmRustError> {
     match create_lock_file(path, raw, id) {
@@ -1391,6 +1498,32 @@ fn create_or_reclaim_lock(
     } else {
         ttl_seconds
     };
+    #[cfg(unix)]
+    if incumbent.bytes == IncumbentBytes::PermissionDenied {
+        if reclaim == LockReclaim::Forced
+            && writer_file_expired(
+                incumbent.identity.metadata.modified(),
+                SystemTime::now(),
+                ttl,
+            )
+        {
+            return replace_incumbent(path, raw, id, &incumbent);
+        }
+        return Err(PmRustError::LockConflict { id: id.to_owned() });
+    }
+    // The published writer gives an empty or partially written JSON receipt ten
+    // seconds to finish. A complete JSON value with an invalid shape still
+    // follows the ordinary stale policy.
+    if receipt.is_err()
+        && !exceeds_limits
+        && !writer_file_expired(
+            incumbent.identity.metadata.modified(),
+            SystemTime::now(),
+            10,
+        )
+    {
+        return Err(PmRustError::LockConflict { id: id.to_owned() });
+    }
     #[cfg(target_os = "linux")]
     if confirmed_dead_owner(entry) {
         record_dead_owner(path, entry)?;
@@ -1408,7 +1541,7 @@ fn create_or_reclaim_lock(
     if !stale {
         return Err(PmRustError::LockConflict { id: id.to_owned() });
     }
-    if force_stale {
+    if reclaim != LockReclaim::Guarded {
         return replace_incumbent(path, raw, id, &incumbent);
     }
     Err(stale_ownership_lock_refusal(
@@ -1460,9 +1593,8 @@ fn observe_incumbent(path: &Path) -> std::io::Result<IncumbentLock> {
     Ok(IncumbentLock { bytes, identity })
 }
 
-/// The published reader treats any failed read as stale. Only a Unix
-/// permission denial authorizes that fallback here: sharing violations imply
-/// contention and device errors do not establish that the receipt is bad.
+/// Retains Unix permission denial separately for forced recovery of an older
+/// unreadable receipt. Sharing violations and device faults keep their I/O codes.
 fn incumbent_bytes(read: std::io::Result<Vec<u8>>) -> std::io::Result<IncumbentBytes> {
     match read {
         Ok(bytes) => Ok(IncumbentBytes::Read(bytes)),
@@ -2064,7 +2196,8 @@ fn recover_mutation(
     if item_is_after {
         // The item half committed. Complete the history half if it has not.
         if history_needs_replay {
-            append_history_line(&history_path, &journal.history_bytes)?;
+            let separator = history_append_separator(pm_root, &history_path, id)?;
+            append_history_line(&history_path, separator, &journal.history_bytes)?;
         }
     } else if item_is_before || item.is_none() {
         // The crash happened before the item replace, or the item half was
@@ -2075,8 +2208,9 @@ fn recover_mutation(
         // not happened either, so the durable stream cannot already end with
         // the journalled line. The check is therefore unnecessary in this arm
         // and is omitted to avoid an unreachable false branch.
+        let separator = history_append_separator(pm_root, &history_path, id)?;
         atomic_replace(&item_path, &journal.item_bytes)?;
-        append_history_line(&history_path, &journal.history_bytes)?;
+        append_history_line(&history_path, separator, &journal.history_bytes)?;
     } else {
         return Err(PmRustError::RecoveryConflict {
             id: id.to_owned(),
@@ -2801,6 +2935,237 @@ fn missing_close_fields(document: &ItemDocument) -> Vec<&'static str> {
         .collect()
 }
 
+/// Formats the published strict refusal when one or more children are open.
+fn active_children_refusal(
+    display_root: &Path,
+    request: &CloseItem,
+    children: &[String],
+    failed_tests: bool,
+) -> PmRustError {
+    let id = &request.id;
+    let mut next_steps = vec![
+        "Close each finished one with its own evidence (pm close), cancel one that is no longer needed, or give one that belongs elsewhere another parent (pm update --parent).".to_owned(),
+    ];
+    let mut recovery = serde_json::json!({});
+    if let Some(scope) = crate::refusal::mutation_recovery_scope(display_root) {
+        let mut list = scope.clone();
+        list.extend(
+            [
+                "list",
+                "--parent",
+                id,
+                "--fields",
+                "id,title,status,assignee",
+            ]
+            .map(str::to_owned),
+        );
+        if let Some(command) = crate::replay_command("pm", &list) {
+            next_steps.insert(
+                0,
+                format!("See the open children and who holds them with {command}"),
+            );
+            recovery["next_best_command"] = command.into();
+        }
+        if failed_tests {
+            next_steps.push("Where they may stay open, settle the linked tests first: they failed when they last ran, and --validate-close warn would pass over that as well.".to_owned());
+        } else if let Some(retry) =
+            warn_close_command(scope, request, "<why the children may stay open>")
+        {
+            next_steps.push(format!(
+                "Where they may stay open, close with the reason why: {retry}"
+            ));
+        }
+    }
+    close_refusal(
+        format!(
+            "Cannot close item {id}: active child items remain open ({}).",
+            children.join(", ")
+        ),
+        2,
+        serde_json::json!({
+            "code": "close_validation_active_children",
+            "required": format!("Close, cancel or move the open children of {id}, then repeat the same close."),
+            "why": "The item would say that its work is done while a part of it is still open.",
+            "recovery": recovery,
+            "next_steps": next_steps,
+        }),
+    )
+}
+
+/// Replays supplied close options with a caller-provided exception reason.
+fn warn_close_command(mut args: Vec<String>, request: &CloseItem, reason: &str) -> Option<String> {
+    let fields = &request.fields;
+    args.extend(["close", &request.id, reason].map(str::to_owned));
+    for (flag, value) in [
+        ("--duplicate-of", fields.duplicate_of.as_deref()),
+        ("--resolution", fields.resolution.as_deref()),
+        ("--expected-result", fields.expected_result.as_deref()),
+        ("--actual-result", fields.actual_result.as_deref()),
+        ("--completed-at", fields.completed_at.as_deref()),
+        ("--message", fields.message.as_deref()),
+        ("--author", Some(request.author.as_str())),
+    ] {
+        if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+            args.push(format!("{flag}={value}"));
+        }
+    }
+    if fields.force {
+        args.push("--force".to_owned());
+    }
+    args.extend(["--validate-close", "warn"].map(str::to_owned));
+    crate::replay_command("pm", &args)
+}
+
+/// Counts all outcomes in one recorded linked-test run.
+fn test_run_counts(run: &Value) -> (u64, u64, u64) {
+    let count = |key| run[key].as_u64().unwrap_or_default();
+    (count("passed"), count("failed"), count("skipped"))
+}
+
+/// Whether a stored run accounts for a currently linked command.
+fn test_run_covers(run: &Value, command: &str, matching: usize, path_only: usize) -> bool {
+    let executions = run["executions"].as_array();
+    let logged = executions.map_or(0, Vec::len);
+    let matching_executions = executions
+        .into_iter()
+        .flatten()
+        .filter(|row| row["command"] == command)
+        .count();
+    let (passed, failed, skipped) = test_run_counts(run);
+    // The oracle stores at most 32 execution rows. Older summaries stored only counts.
+    let truncated = if executions.is_none() {
+        passed.saturating_add(failed) > 0
+    } else {
+        logged >= 32 && passed.saturating_add(failed).saturating_add(skipped) > logged as u64
+    };
+    if run["status"] == "failed" {
+        return matching_executions > 0 || truncated;
+    }
+    let broad_pass = truncated
+        && (executions.is_none() || run["linked_tests"].is_number())
+        && skipped <= path_only as u64;
+    let complete_pass = if truncated {
+        skipped == 0
+    } else {
+        passed >= logged as u64
+    };
+    broad_pass || complete_pass && matching_executions >= matching
+}
+
+/// Returns failures from the latest judged run of each currently linked command.
+fn close_failed_tests(document: &ItemDocument, settings: &Value, mode: &str) -> String {
+    if mode == "off"
+        || settings["testing"]["record_results_to_items"] != true
+        || !ownership_text(document, "duplicate_of").trim().is_empty()
+    {
+        return String::new();
+    }
+    let metadata = &document.metadata.extra;
+    let tests = metadata
+        .get("tests")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let commands = tests
+        .iter()
+        .filter_map(|test| {
+            test["command"]
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+        })
+        .collect::<Vec<_>>();
+    let path_only = tests.len() - commands.len();
+    let runs = metadata
+        .get("test_runs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter(|run| matches!(run["status"].as_str(), Some("passed" | "failed")))
+        .collect::<Vec<_>>();
+    let covered = commands
+        .iter()
+        .filter_map(|command| {
+            let count = commands
+                .iter()
+                .filter(|candidate| *candidate == command)
+                .count();
+            runs.iter()
+                .position(|run| test_run_covers(run, command, count, path_only))
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    covered
+        .into_iter()
+        .filter_map(|index| {
+            let run = runs[index];
+            (run["status"] == "failed").then(|| {
+                let (passed, failed, skipped) = test_run_counts(run);
+                let total = passed.saturating_add(failed).saturating_add(skipped);
+                let rejected = failed.saturating_add(if run["fail_on_skipped_triggered"] == true {
+                    skipped
+                } else {
+                    0
+                });
+                let run_id = run["run_id"].as_str().unwrap_or_default();
+                format!("{rejected} of {total} tests in {run_id}")
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Applies the close validation policy to the latest failing linked-test receipts.
+fn close_test_warning(
+    display_root: &Path,
+    request: &CloseItem,
+    mode: &str,
+    failures: &str,
+) -> Result<String, PmRustError> {
+    let id = &request.id;
+    let scope = crate::refusal::mutation_recovery_scope(display_root);
+    let rerun = scope.clone().and_then(|mut args| {
+        args.extend(["test", id, "--run"].map(str::to_owned));
+        args.push(format!("--author={}", request.author));
+        if request.fields.force {
+            args.push("--force".to_owned());
+        }
+        crate::replay_command("pm", &args)
+    });
+    if mode == "warn" {
+        return Ok(format!(
+            "close_linked_test_failed:{id}:{failures}:{}",
+            rerun.as_deref().unwrap_or_default()
+        ));
+    }
+    let action = rerun.as_ref().map_or_else(
+        || "pm test --run on the same tracker".to_owned(),
+        Clone::clone,
+    );
+    let required = format!(
+        "Record a passing run of all linked tests with {action}, then repeat the same close."
+    );
+    let mut next_steps = vec![required.clone()];
+    if let Some(retry) = scope
+        .and_then(|scope| warn_close_command(scope, request, "<why the failed run does not count>"))
+    {
+        next_steps.push(format!(
+            "Where the failure does not count, close with the reason why: {retry}"
+        ));
+    }
+    Err(close_refusal(
+        format!("Cannot close item {id}: its linked tests failed when they last ran ({failures})."),
+        2,
+        serde_json::json!({
+            "code": "close_linked_test_failed",
+            "required": required,
+            "why": "The item would say that its work is done while its own record says that a test failed.",
+            "recovery": rerun.map_or_else(|| serde_json::json!({}), |command| serde_json::json!({"next_best_command": command})),
+            "next_steps": next_steps,
+        }),
+    ))
+}
+
 /// The claim a close clears when another principal still holds it.
 ///
 /// The holder is `claim_principal` when that field is non-blank, otherwise the
@@ -3302,16 +3667,14 @@ pub(crate) fn close_item(
         .map(|item| item.metadata.id)
         .collect();
     children.sort_by(|left, right| crate::collation::compare(left, right));
+    let failed_tests = close_failed_tests(&document, &value, &mode);
     if !children.is_empty() {
         if mode == "strict" {
-            return Err(close_refusal(
-                format!(
-                    "Cannot close item {}: active child items remain open ({}). Close, cancel, or re-parent them first, or use --validate-close warn.",
-                    request.id,
-                    children.join(", ")
-                ),
-                2,
-                serde_json::json!({}),
+            return Err(active_children_refusal(
+                display_root,
+                &request,
+                &children,
+                !failed_tests.is_empty(),
             ));
         }
         warnings.push(format!(
@@ -3324,6 +3687,14 @@ pub(crate) fn close_item(
             request.id,
             children.join(",")
         ));
+    }
+    if !failed_tests.is_empty() {
+        warnings.push(close_test_warning(
+            display_root,
+            &request,
+            &mode,
+            &failed_tests,
+        )?);
     }
     // GH-1904: a closure stores its own reason and completion time, so the ones that
     // an earlier terminal status left behind are dropped first. An item already in the
@@ -4473,7 +4844,7 @@ fn acquire_session_lock(
             "session-state",
             "session-state",
             ttl_seconds,
-            true,
+            LockReclaim::Forced,
             &now(),
         )
     })
@@ -4641,6 +5012,7 @@ fn commit_mutation_with_context(
     history_path: &Path,
     context: Option<Value>,
 ) -> Result<MutationResult, PmRustError> {
+    let separator = history_append_separator(pm_root, history_path, &document.metadata.id)?;
     canonical_item_bytes(&document).and_then(|item_bytes| {
         let before_ordered = OrderedDocument::from_document(before_document);
         let after_ordered = OrderedDocument::from_document(&document);
@@ -4718,7 +5090,7 @@ fn commit_mutation_with_context(
         };
         atomic_write(&journal_path, &journal_bytes)
             .and_then(|()| atomic_replace(item_path, &item_bytes))
-            .and_then(|()| append_history_line(history_path, &history_bytes))
+            .and_then(|()| append_history_line(history_path, separator, &history_bytes))
             .and_then(|()| remove_file(&journal_path))
             .map(|()| result)
     })

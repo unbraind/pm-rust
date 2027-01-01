@@ -38,6 +38,8 @@ enum FixtureFile {
     Regular,
     OldMtime,
     Unreadable,
+    #[cfg(unix)]
+    OldUnreadable,
 }
 
 struct Receipt {
@@ -68,6 +70,14 @@ impl Receipt {
     }
 
     fn decision(&self, override_required: bool, force: bool) -> Decision {
+        #[cfg(unix)]
+        if self.file == FixtureFile::OldUnreadable {
+            return if force {
+                Decision::Reclaim
+            } else {
+                Decision::Keep
+            };
+        }
         match self.status {
             Status::Expired if override_required && !force => Decision::Override,
             Status::Expired => Decision::Reclaim,
@@ -90,14 +100,20 @@ impl Receipt {
                 })
         };
         fs::write(&path, bytes.as_deref().unwrap_or(&self.bytes))?;
-        if self.file == FixtureFile::OldMtime {
+        let old_mtime = self.file == FixtureFile::OldMtime;
+        #[cfg(unix)]
+        let old_mtime = old_mtime || self.file == FixtureFile::OldUnreadable;
+        if old_mtime {
             fs::File::options()
                 .write(true)
                 .open(&path)?
                 .set_modified(std::time::UNIX_EPOCH)?;
         }
         #[cfg(unix)]
-        if self.file == FixtureFile::Unreadable {
+        if matches!(
+            self.file,
+            FixtureFile::Unreadable | FixtureFile::OldUnreadable
+        ) {
             use std::os::unix::fs::PermissionsExt as _;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
         }
@@ -138,13 +154,13 @@ fn cases() -> TestResult<Vec<Receipt>> {
         ),
         Receipt::new("missing PID", &missing_pid, true),
         Receipt::new("invalid token", &bad_token, true),
-        Receipt::raw("malformed", b"{".to_vec(), true),
+        Receipt::raw("fresh malformed", b"{".to_vec(), false),
     ];
     #[cfg(unix)]
     let mut rows = rows;
     #[cfg(unix)]
     if rustix::process::geteuid().as_raw() != 0 {
-        let mut unreadable = Receipt::new("unreadable", &lease(FRESH), true);
+        let mut unreadable = Receipt::new("fresh unreadable", &lease(FRESH), false);
         unreadable.file = FixtureFile::Unreadable;
         rows.push(unreadable);
     }
@@ -565,6 +581,36 @@ fn explicit_override_and_builtin_presets() -> TestResult {
     }
     for (preset, required) in [("default", true), ("strict", true), ("minimal", false)] {
         fixture.compare(&WRITERS[0], &expired, preset, required, false)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn receipt_initialization_and_unreadable_leases_match_oracle() -> TestResult {
+    let Some(fixture) = Fixture::new()? else {
+        return Ok(());
+    };
+    let writer = &WRITERS[0];
+    for (name, bytes) in [("empty", b"".as_slice()), ("partial JSON", b"{".as_slice())] {
+        let fresh = Receipt::raw(name, bytes.to_vec(), false);
+        fixture.compare(writer, &fresh, "custom", false, false)?;
+        fixture.compare(writer, &fresh, "custom", true, true)?;
+        let old = Receipt {
+            file: FixtureFile::OldMtime,
+            status: Status::Expired,
+            ..fresh
+        };
+        fixture.compare(writer, &old, "custom", true, false)?;
+        fixture.compare(writer, &old, "custom", true, true)?;
+    }
+    #[cfg(unix)]
+    if rustix::process::geteuid().as_raw() != 0 {
+        let mut row = Receipt::new("unreadable", &lease(FRESH), false);
+        row.file = FixtureFile::Unreadable;
+        fixture.compare(writer, &row, "custom", true, true)?;
+        row.file = FixtureFile::OldUnreadable;
+        fixture.compare(writer, &row, "custom", false, false)?;
+        fixture.compare(writer, &row, "custom", true, true)?;
     }
     Ok(())
 }

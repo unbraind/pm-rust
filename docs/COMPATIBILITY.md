@@ -97,6 +97,18 @@ claim evidence and release after close, scoped refusal guidance, workflow
 progress and static extension health, and list continuation replay. The
 historical matrix and platform reports above retain their original dates.
 
+Writers hold an empty or partially written lock receipt during its ten-second
+initialization window. An unreadable Unix receipt can be replaced only after
+the tracker TTL has elapsed and the caller requests a forced recovery.
+An incomplete final history record refuses a write with
+`history_tail_incomplete`. A complete final JSON object without its newline
+gets a separator before the next record is appended.
+
+A strict close over open children reports `close_validation_active_children`
+and gives a scoped command to inspect them. When the tracker records linked
+test runs, a latest failed run for a currently linked command reports
+`close_linked_test_failed` in strict mode and a warning in warn mode.
+
 Resumed list, context and keyword search pages retain `has_more` alongside
 the continuation contract. The flag is true when the producer reports more
 rows or intent compaction supplies a new cursor. A final page reports

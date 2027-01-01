@@ -114,6 +114,10 @@ fn configure_close_status(root: &Path, place: &str, status: &str) -> TestResult 
 }
 
 /// Exercises bootstrap scope at the same tracker path in both real CLIs.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keep setup, snapshot restore and exact output comparisons together"
+)]
 fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("Close differential") else {
         return Ok(());
@@ -142,8 +146,14 @@ fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -
             continue;
         }
         let output = oracle(&driver, tracker.path(), args)?;
-        assert!(
-            output.status.success(),
+        let expected = if args[0] == "test" && args.contains(&"--run") {
+            5
+        } else {
+            0
+        };
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
             "setup {args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -580,6 +590,47 @@ fn close_existing_evidence_children_and_governance_match_oracle() -> TestResult 
     )?;
     for completion in ["+2h", "-1w", "+6m", "20260820", "2026-08-21T10:00:00.123Z"] {
         compare_close(&[], &["Done", "--completed-at", completion, "--json"])?;
+    }
+    Ok(())
+}
+
+/// Strict and warning closes use the latest recorded failure when run tracking is enabled.
+#[test]
+fn close_checks_recorded_linked_test_failures() -> TestResult {
+    let setup = [
+        vec![
+            "config",
+            "set",
+            "test-result-tracking",
+            "--policy",
+            "enabled",
+        ],
+        vec![
+            "test",
+            "sample-close",
+            "--add",
+            "command=exit 7",
+            "--author",
+            "alpha",
+        ],
+        vec!["test", "sample-close", "--run", "--author", "alpha"],
+    ];
+    for mode in ["strict", "warn", "off"] {
+        compare_close(
+            &setup,
+            &[
+                "Done",
+                "--resolution",
+                "Fixed",
+                "--expected-result",
+                "Expected",
+                "--actual-result",
+                "Actual",
+                "--validate-close",
+                mode,
+                "--json",
+            ],
+        )?;
     }
     Ok(())
 }

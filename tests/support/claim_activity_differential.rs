@@ -1014,11 +1014,7 @@ const entries = JSON.parse(process.argv[2]);
 process.stdout.write(JSON.stringify(entries.map(entry => latestHistoryTimestamp([entry]))));
 ",
         ])
-        .arg(
-            published
-                .package_root
-                .join("dist/cli-bundle/sdk.js"),
-        )
+        .arg(published.package_root.join("dist/cli-bundle/sdk.js"))
         .arg(serde_json::to_string(
             &cases.iter().map(|(entry, _)| entry).collect::<Vec<_>>(),
         )?)
