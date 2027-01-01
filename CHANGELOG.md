@@ -107,6 +107,7 @@
 
 ### Other
 
+- Refresh the published-CLI parity oracle to pm-cli 2026.12.31 ([pm-rust-oracle-1231](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1231.toon)) _type:Task; status:closed; P1_
 - Refresh the published-CLI parity oracle to pm-cli 2026.12.27 ([pm-rust-oracle-1227](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-oracle-1227.toon)) _type:Task; status:closed; P1_
 - Lock the changelog tools where Dependabot can lift them ([pm-rust-changelog-tools-lock](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-changelog-tools-lock.toon)) _type:Task; status:closed; P2_
 - Match pinned history read output in Rust ([pm-rust-native-history-output](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/tasks/pm-rust-native-history-output.toon)) _type:Task; status:closed; P3_

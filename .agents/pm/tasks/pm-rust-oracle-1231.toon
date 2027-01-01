@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[6]: "gh:unbraind/pm-rust#344","gh:unbraind/pm-rust#345","gh:unbraind/pm-rust#346","gh:unbraind/pm-rust#347","gh:unbraind/pm-rust#348",oracle
 created_at: "2027-01-01T05:02:35.283Z"
-updated_at: "2027-01-01T12:10:18.134Z"
+updated_at: "2027-01-01T12:17:52.204Z"
 closed_at: "2027-01-01T12:10:18.107Z"
 completed_at: "2027-01-01T12:10:18.107Z"
 author: codex-agent
@@ -127,5 +127,5 @@ docs[5]{path,scope}:
   docs/CRASH_HARNESS.md,project
   docs/NATIVE_HOT_PATHS.md,project
   README.md,project
-close_reason: "Every oracle pin is at 2026.12.31 and the port matches it. 28 steps with both versions give the same exit codes, items and histories, and the published CLI verifies the histories of the port."
+close_reason: "Every oracle pin is at 2026.12.31 and the differences found are ported. 28 steps with both versions give the same exit codes, items and histories, and the published CLI verifies the histories of the port. Three known differences stay and are in docs/COMPATIBILITY.md: the spelling of an explicit tracker path in recovery commands, held locks without an owner in some refusals, and an update to in_progress despite an open blocker."
 body: ""
