@@ -174,12 +174,15 @@ pub(crate) fn path_from_current_directory(target: &std::path::Path) -> String {
         .to_string()
 }
 
-/// Spells a path as Node does, without the namespace prefix of a canonical Windows path.
+/// Spells a path as Node does, without the namespace prefix of a canonical Windows path. A
+/// volume that has no drive letter has no name outside that namespace, so it keeps the prefix.
 fn without_namespace(path: &std::path::Path) -> std::path::PathBuf {
-    path.to_str().map_or_else(
-        || path.to_path_buf(),
-        |text| crate::pagination::query_root(text).into(),
-    )
+    path.to_str()
+        .filter(|text| text.starts_with(r"\\?\UNC\") || text.get(5..6) == Some(":"))
+        .map_or_else(
+            || path.to_path_buf(),
+            |text| crate::pagination::query_root(text).into(),
+        )
 }
 
 /// Leads from one absolute directory to another path on the same volume.

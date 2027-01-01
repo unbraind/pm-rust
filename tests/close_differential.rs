@@ -84,6 +84,11 @@ fn edited_by_hand(root: &Path, step: &[&str]) -> Result<bool, Box<dyn std::error
             let item = fs::read_to_string(&path)?;
             fs::write(path, format!("{item}duplicate_of: sample-canonical\n"))?;
         }
+        "__append" => {
+            let path = root.join(step[1]);
+            let text = fs::read_to_string(&path)?;
+            fs::write(path, format!("{text}{}", step[2]))?;
+        }
         "__governance" => {
             let path = root.join("settings.json");
             let mut settings: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
@@ -1310,6 +1315,17 @@ fn update_returns_ended_work_like_the_oracle() -> TestResult {
     let mut held = restored.clone();
     held.push(vec!["claim", "sample-close", "--force", "--author", "beta"]);
     held.push(vec!["__governance", "ownership_enforcement", "warn"]);
+    let mut torn = restored.clone();
+    torn.push(vec![
+        "__append",
+        "history/sample-close.jsonl",
+        r#"{"ts":"2026"#,
+    ]);
+    let completed = vec![vec![
+        "__append",
+        "issues/sample-close.toon",
+        "completed_at: \"2026-08-20T10:00:00.000Z\"\n",
+    ]];
     for (setup, fields) in [
         (&duplicate, vec!["--status", "open", "--json"]),
         (&restored, vec!["--status", "open", "--json"]),
@@ -1357,8 +1373,15 @@ fn update_returns_ended_work_like_the_oracle() -> TestResult {
                 "--json",
             ],
         ),
+        // The value the item held before the closure counts as restored also when it is given.
+        (
+            &restored,
+            vec!["--status", "open", "--expected-result", "Plan", "--json"],
+        ),
         (&canceled, vec!["--status", "open", "--json"]),
         (&held, vec!["--status", "open", "--json"]),
+        (&torn, vec!["--status", "open", "--json"]),
+        (&completed, vec!["--status", "in_progress", "--json"]),
     ] {
         compare_command(setup, &update(&fields), false)?;
     }

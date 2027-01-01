@@ -315,6 +315,7 @@ fn paths_lead_from_the_current_directory() -> Result<(), Box<dyn std::error::Err
     for (canonical, ordinary) in [
         (r"\\?\Q:\tracker\locks", r"Q:\tracker\locks"),
         (r"\\?\UNC\host\share\locks", r"\\host\share\locks"),
+        (r"\\?\Volume{1-2}\locks", r"\\?\Volume{1-2}\locks"),
         ("/tracker/locks", "/tracker/locks"),
     ] {
         assert_eq!(

@@ -4780,29 +4780,33 @@ fn history_recovery_tracks_present_scalar_operands() {
 #[test]
 fn update_refusals_are_readable_and_keep_their_recovery() -> Result<(), Box<dyn std::error::Error>>
 {
-    let args = ["update", "sample-one", "--status", "closed"].map(str::to_owned);
-    for (detail, context, expected) in [
+    for (status, detail, context, expected) in [
         (
+            "closed",
             "Cannot close item sample-one: missing resolution (--resolution).",
             serde_json::json!({"code":"close_validation_missing_fields","recovery":{"missing":["--resolution"]}}),
             "missing: --resolution",
         ),
         (
+            "closed",
             "Cannot close item sample-one: active child items remain open (sample-two).",
             serde_json::json!({"code":"close_validation_active_children","recovery":{"next_best_command":"pm list --parent sample-one"}}),
             "next_best_command: pm list --parent sample-one",
         ),
         (
+            "closd",
             "Invalid status value \"closd\". Allowed: open, closed",
             serde_json::json!({"code":"invalid_argument_value","flag":"--status","value":"closd","title":"Invalid argument value","examples":["pm update --help"],"next_steps":["Allowed values: open|closed"],"recovery":{"allowed_values":["open","closed"]}}),
             "allowed_values: open, closed",
         ),
         (
+            "open",
             "Item sample-one not found",
             serde_json::json!({}),
             "Item ID not found",
         ),
     ] {
+        let args = ["update", "sample-one", "--status", status].map(str::to_owned);
         let payload = super::command_error_json(detail, &context, &args, 2);
         let mut output = Vec::new();
         super::write_command_refusal_to(&mut output, detail, &context, &args, &payload, None)?;
