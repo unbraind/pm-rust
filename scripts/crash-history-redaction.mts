@@ -1,9 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
-import { resolveHistoryHashAlgorithm } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/core/history/digest.js';
-import { resealHistoryRewrite, verifyHistoryRecordHash } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/core/history/history.js';
-import { applyHistoryPatch } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/core/history/projection.js';
-import { cloneEmptyReplayDocument, historyEntriesToRaw, replayHash, verifyHistoryChain } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/core/history/replay.js';
-import type { HistoryEntry } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/types.js';
+import { fileURLToPath } from 'node:url';
+import { oraclePrivateBundle } from '../tests/oracle/private-bundle.mts';
+import { applyHistoryPatch, resealHistoryRewrite, resolveHistoryHashAlgorithm,
+  type HistoryEntry, verifyHistoryChain, verifyHistoryRecordHash } from '../tests/oracle/sdk.mts';
+
+const { cloneEmptyReplayDocument, replayHash } = oraclePrivateBundle(
+  fileURLToPath(new URL('../tests/oracle/node_modules/@unbrained/pm-cli/', import.meta.url)),
+);
 
 export interface RedactionApproval {
   item: string;
@@ -25,11 +28,16 @@ function substitute(value: unknown, rule: RedactionApproval): unknown {
   return value;
 }
 
+/** Encode the compact, newline-terminated JSONL used by the published writer. */
+function historyBytes(entries: HistoryEntry[]): Buffer {
+  return Buffer.from(entries.map(entry => JSON.stringify(entry) + '\n').join(''));
+}
+
 /** Reproduce the approved subset of history-redact from the base alone, including PM's rewrite evidence. */
 export function matchesRedaction(before: HistoryEntry[], after: HistoryEntry[], rule: RedactionApproval,
   original: Buffer, current: Buffer): boolean {
   // A JSON decoder can silently discard duplicate keys and replace invalid UTF-8. PM emits compact LF JSONL.
-  if (!original.equals(Buffer.from(historyEntriesToRaw(before))) || !current.equals(Buffer.from(historyEntriesToRaw(after)))) return false;
+  if (!original.equals(historyBytes(before)) || !current.equals(historyBytes(after))) return false;
   const marker = after[before.length];
   if (marker?.op !== 'history_redact' || marker.event_class !== 'maintenance'
       || marker.author !== rule.author || marker.message !== rule.reason || marker.record_hash !== rule.marker_hash

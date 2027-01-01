@@ -54,11 +54,11 @@ The declared boundaries are all observed task-local entry ordinals of
 `rename` and `fsync`, up to the configured maximum. Child processes set
 `UV_THREADPOOL_SIZE=1` so successive published publications use one libuv worker
 and their observed ordinals remain reproducible. Cache renames remain in scope;
-this configuration does not certify other worker-pool sizes. An additional
-`openat` ordinal 1 cut is traced with strace `-P` scoped to the item history
-stream, including published execution after item publication but before history
-append. strace ordinals count per thread; libuv worker assignment does not make
-a rename cut equivalent to a history-open cut. A zero
+this configuration does not certify other worker-pool sizes. The harness traces
+`openat` with strace `-P` scoped to the item history stream and selects the
+append open after item publication. Published pm 2026.12.31 opens the stream
+twice for reading before opening it for append at ordinal 3. strace ordinals
+count per thread. The append cut is a separate boundary from rename. A zero
 syscall count is reported, and a missing requested boundary or truncated matrix
 refuses. A kill is counted only when the trace shows an interrupted selected
 syscall and a fatal SIGKILL. strace kills remaining tracees on controller death;

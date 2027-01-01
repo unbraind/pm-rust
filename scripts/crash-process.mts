@@ -50,6 +50,19 @@ export function boundaryCount(trace: string, syscall: Boundary['syscall']): numb
   return Math.max(0, ...counts.values());
 }
 
+/** Locate the append among the per-thread opens traced for the history path. */
+export function historyAppendOrdinal(trace: string): number | undefined {
+  const counts = new Map<string, number>();
+  for (const line of trace.split('\n')) {
+    const match = /^\s*(\d+)\s+openat\(/.exec(line);
+    if (!match) continue;
+    const ordinal = (counts.get(match[1]) ?? 0) + 1;
+    counts.set(match[1], ordinal);
+    if (/, O_(?:WRONLY|RDWR)\b[^,)]*\bO_APPEND\b/.test(line)) return ordinal;
+  }
+  return undefined;
+}
+
 /** Require evidence of an injected fatal signal, rather than counting an ordinary exit as a crash. */
 export function killedAtBoundary(receipt: ProcessReceipt, boundary: Boundary): boolean {
   const interrupted = new RegExp(`${boundary.syscall}\\([^\\n]*(?:= \\?|<unfinished)`);

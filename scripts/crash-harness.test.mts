@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { exactState } from './crash-oracle.mts';
 import { CRASH_ORACLE_VERSION, CrashRefusal, replayCrashFailure, runCrashCorpus } from './crash-harness.mts';
-import { boundaryCount, execute, killedAtBoundary } from './crash-process.mts';
+import { boundaryCount, execute, historyAppendOrdinal, killedAtBoundary } from './crash-process.mts';
 import { fingerprint, materialize, preservesHistory, sameBytes, snapshot } from './crash-storage.mts';
 
 /** Installation advice must name the exact oracle under test. */
@@ -80,6 +80,15 @@ test('boundary inventory counts task-local entries and ignores resumed or unrela
   assert.equal(boundaryCount(trace, 'fsync'), 2);
   assert.equal(boundaryCount(trace, 'rename'), 1);
   assert.equal(boundaryCount('', 'fsync'), 0);
+});
+
+test('history boundary selects the append after read-only opens on the same thread', () => {
+  const reads = '10 openat(AT_FDCWD, "history", O_RDONLY) = 4\n' +
+    '11 openat(AT_FDCWD, "history", O_RDONLY) = 4\n' +
+    '10 openat(AT_FDCWD, "history", O_RDONLY <unfinished ...>\n' +
+    '10 <... openat resumed>) = 4\n';
+  assert.equal(historyAppendOrdinal(reads), undefined);
+  assert.equal(historyAppendOrdinal(reads + '10 openat(AT_FDCWD, "history", O_WRONLY|O_CREAT|O_APPEND, 0666) = ?\n'), 3);
 });
 
 test('ordinary exits and non-boundary deaths cannot masquerade as injected kills', () => {

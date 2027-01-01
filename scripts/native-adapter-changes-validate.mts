@@ -5,8 +5,8 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from '
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { listMutationEvents, PmClient, certifyCompleteListResult } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/sdk/index.js';
-import type { MutationEvent } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/sdk/index.js';
+import { listMutationEvents, PmClient, certifyCompleteListResult } from '../tests/oracle/sdk.mts';
+import type { MutationEvent } from '../tests/oracle/sdk.mts';
 import { fingerprint, snapshot } from './crash-storage.mts';
 
 /** Require an explicitly selected public source and built native binary. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -58,10 +58,13 @@ test('repository-only evidence gate names missing git and preserves plain tracke
   const previous = process.env.GIT_CEILING_DIRECTORIES;
   process.env.GIT_CEILING_DIRECTORIES = dirname(root);
   try {
-    const initialized = spawnSync(process.execPath, [resolve('tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js'), 'init', '--defaults', '--agent-guidance', 'skip', '--no-extensions'], {
+    const tracker = join(root, '.agents/pm');
+    const initialized = spawnSync(process.execPath, [resolve('tests/oracle/node_modules/@unbrained/pm-cli/dist/cli.js'),
+      '--pm-path', tracker, 'init', '--defaults', '--agent-guidance', 'skip', '--no-extensions'], {
       cwd: root, encoding: 'utf8', env: { ...process.env, PM_SENTRY_DISABLED: '1', PM_TELEMETRY_SOURCE_CONTEXT: 'test' },
     });
     assert.equal(initialized.status, 0, initialized.stderr);
+    assert.ok(existsSync(join(tracker, 'settings.json')));
     assert.throws(() => verifyEvidenceCommits(root), /needs a git repository.*plain tracker operations still work/);
     const result = spawnSync(process.execPath, [resolve('scripts/crash-evidence-commits.mts')], {
       cwd: root, encoding: 'utf8', env: { ...process.env, PATH: join(root, 'no-tools') },

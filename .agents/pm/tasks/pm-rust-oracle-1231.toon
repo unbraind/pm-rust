@@ -6,29 +6,46 @@ status: in_progress
 priority: 1
 tags[6]: "gh:unbraind/pm-rust#344","gh:unbraind/pm-rust#345","gh:unbraind/pm-rust#346","gh:unbraind/pm-rust#347","gh:unbraind/pm-rust#348",oracle
 created_at: "2027-01-01T05:02:35.283Z"
-updated_at: "2027-01-01T05:08:32.844Z"
+updated_at: "2027-01-01T05:16:51.740Z"
 assignee: codex-agent
 claim_principal: codex-agent
 author: codex-agent
 acceptance_criteria: "All oracle pins resolve to 2026.12.31, bundled tar resolves to 8.2.3, and the differential, unit and crash checks run against the pinned release."
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2027-01-01T05:02:39.325Z",codex-agent,"Started from origin/main. The 2026.12.20 and 2026.12.27 items are closed and cover distinct release windows. Refreshing the parity, benchmark, crash and changelog pins before checking native behavior."
   "2027-01-01T05:04:32.757Z",codex-agent,"Regenerated the three Node lockfiles with npm install --package-lock-only --ignore-scripts. Each resolves @unbrained/pm-cli 2026.12.31 and its bundled tar 8.2.3, and npm reports zero vulnerabilities in each folder. The independent pm-changelog pin also resolves to 2026.12.31."
   "2027-01-01T05:08:32.843Z",codex-agent,"cargo build --locked passed. Installed oracle and benchmark metadata both confirm 2026.12.31; the tar package is 8.2.3 in all three installs. The npm package omits CHANGELOG.md, so the v2026.12.31 tagged changelog supplies the release window and installed CLI probes decide behavior. Changelog regeneration combines two same-title entries while retaining both links, and just changelog-check passes."
-files[10]{path,scope}:
+  "2027-01-01T05:16:47.890Z",codex-agent,"The published bundle removed runtime access to internal dist modules. The benchmark and TypeScript validators now resolve the public SDK from their locked installs. The history verifier uses the pinned bundle for the two private replay functions. Its 39 tests passed. The history append on the published CLI is openat ordinal 3 after two reads; the focused crash replay confirmed the same post-publication durable divergence previously tracked by pm-rust-published-history-open, with restart exit zero. The crash selector now verifies the append in both traces and the retained update replay passed. Plain-directory crash initialization now explicitly selects the scratch tracker after the worktree-local temp probe reached the enclosing tracker. Restored that probe’s generated changes."
+files[25]{path,scope}:
+  scripts/context-table-decode.mts,project
+  scripts/crash-evidence-commits.test.mts,project
   scripts/crash-harness.mts,project
+  scripts/crash-harness.test.mts,project
+  scripts/crash-history-prefix.test.mts,project
+  scripts/crash-history-redaction.mts,project
+  scripts/crash-process.mts,project
+  scripts/native-adapter-capabilities-validate.mts,project
+  scripts/native-adapter-changes-validate.mts,project
+  scripts/native-adapter-validate.mts,project
+  scripts/native-bench.mts,project
+  scripts/read-session-validate.mts,project
   src/lib.rs,project
   src/orientation_context/extension_health.rs,project
   tests/bench-oracle/package-lock.json,project
   tests/bench-oracle/package.json,project
+  tests/bench-oracle/sdk.mts,project
+  tests/fixtures/crash-review/published-history.json,project
   tests/lock_reclaim_differential.rs,project
   tests/oracle/package-lock.json,project
   tests/oracle/package.json,project
+  tests/oracle/private-bundle.mts,project
+  tests/oracle/sdk.mts,project
   tools/changelog/package-lock.json,project
   tools/changelog/package.json,project
-docs[4]{path,scope}:
+docs[5]{path,scope}:
   CHANGELOG.md,project
   docs/COMPATIBILITY.md,project
+  docs/CRASH_HARNESS.md,project
   docs/NATIVE_HOT_PATHS.md,project
   README.md,project
 body: ""

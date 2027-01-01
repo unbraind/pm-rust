@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { PmClient, certifyCompleteListResult, serializeItemDocument } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/sdk/index.js';
-import type { ItemDocument } from '../tests/oracle/node_modules/@unbrained/pm-cli/dist/sdk/index.js';
+import { PmClient, certifyCompleteListResult, serializeItemDocument } from '../tests/oracle/sdk.mts';
+import type { ItemDocument } from '../tests/oracle/sdk.mts';
 
 interface Receipt { protocol: string; source_items: number; source_bytes: number; admitted_memory_bytes: number; memory_ceiling_bytes: number; pages: number; complete: boolean; snapshot_sha256: string }
 interface Frame { output: { items: { id: string }[]; next_cursor?: string; continuation_kind?: string }; receipt: Receipt }

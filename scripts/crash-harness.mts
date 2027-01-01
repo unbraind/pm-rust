@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CRASH_CLOCK_IMPORT, CRASH_SYSCALLS, boundaryCount, execute, killedAtBoundary } from './crash-process.mts';
+import { CRASH_CLOCK_IMPORT, CRASH_SYSCALLS, boundaryCount, execute, historyAppendOrdinal, killedAtBoundary } from './crash-process.mts';
 import type { Boundary, Implementation, ProcessReceipt } from './crash-process.mts';
 import { fingerprint, journals, materialize, preservesHistory, sameBytes, snapshot } from './crash-storage.mts';
 import type { Snapshot } from './crash-storage.mts';
@@ -169,7 +169,7 @@ function validate(options: CrashOptions): { timeout: number; maximum: number; sc
     throw new CrashRefusal('invalid_options', 'Supply native and artifacts paths, distinct update/comment scenarios, timeout 100..120000 ms and maxBoundaries 1..64.');
   }
   if (options.only && (!scenarios.includes(options.only.scenario) || !['native', 'published'].includes(options.only.implementation) ||
-    ![...CRASH_SYSCALLS, 'openat'].includes(options.only.syscall) || !Number.isSafeInteger(options.only.ordinal) || options.only.ordinal < 1 || options.only.ordinal > maximum || options.only.syscall === 'openat' && options.only.ordinal !== 1)) {
+    ![...CRASH_SYSCALLS, 'openat'].includes(options.only.syscall) || !Number.isSafeInteger(options.only.ordinal) || options.only.ordinal < 1 || options.only.ordinal > maximum)) {
     throw new CrashRefusal('invalid_options', 'Select one declared scenario, implementation, syscall and positive ordinal within maxBoundaries.');
   }
   if (process.platform !== 'linux') throw new CrashRefusal('unsupported_platform', 'Run the live rename/fsync SIGKILL corpus on Linux with strace syscall injection enabled.');
@@ -233,7 +233,8 @@ function run(options: CrashOptions, root: string, timeout: number, maximum: numb
     source = snapshot(sourceRoot);
     materialize(source, join(base, '.agents/pm'));
   } else {
-    acknowledged(execute(implementations.published, ['init', '--defaults', '--prefix', 'crash-', '--agent-guidance', 'skip'], base, timeout));
+    acknowledged(execute(implementations.published, ['--pm-path', join(base, '.agents/pm'),
+      'init', '--defaults', '--prefix', 'crash-', '--agent-guidance', 'skip'], base, timeout));
   }
   const tracker = join(base, '.agents/pm');
   const original = snapshot(tracker);
@@ -294,11 +295,12 @@ function run(options: CrashOptions, root: string, timeout: number, maximum: numb
         join(historyDirectory, 'history.trace'), undefined, options.strace, join(historyDirectory, `.agents/pm/history/${id}.jsonl`)));
       rmSync(historyDirectory, { recursive: true, force: true });
       const counts: { syscall: Boundary['syscall']; count: number }[] = CRASH_SYSCALLS.map(syscall => ({ syscall, count: boundaryCount(receipt.trace, syscall) }));
-      if (boundaryCount(historyReceipt.trace, 'openat') < 1) throw new CrashRefusal('boundary_unreached', 'Enable history-path openat tracing; the post-publication history boundary must be observed.');
-      counts.push({ syscall: 'openat', count: 1 });
+      const historyOrdinal = historyAppendOrdinal(historyReceipt.trace);
+      if (historyOrdinal === undefined) throw new CrashRefusal('boundary_unreached', 'Enable history-path openat tracing; the post-publication history append must be observed.');
+      counts.push({ syscall: 'openat', count: historyOrdinal });
       report.boundaries.push(...counts.map(entry => ({ scenario, implementation: label, ...entry })));
       if (counts.every(entry => entry.count === 0) || counts.some(entry => entry.count > maximum)) {
-        const refusal = new CrashRefusal('boundary_unreached', 'Allow ptrace/syscall tracing and set maxBoundaries high enough for every measured per-task rename/fsync ordinal (maximum 64).');
+        const refusal = new CrashRefusal('boundary_unreached', 'Allow ptrace/syscall tracing and set maxBoundaries high enough for every selected per-task syscall ordinal (maximum 64).');
         refusal.cause = { label, counts, receipt };
         throw refusal;
       }
@@ -315,13 +317,14 @@ function run(options: CrashOptions, root: string, timeout: number, maximum: numb
       const beforeReturn = snapshot(join(beforeDirectory, '.agents/pm'));
       rmSync(beforeDirectory, { recursive: true, force: true });
       for (const { syscall, count } of counts) {
-        for (let ordinal = 1; ordinal <= count; ordinal++) {
+        for (let ordinal = syscall === 'openat' ? historyOrdinal : 1; ordinal <= count; ordinal++) {
           if (options.only && (options.only.scenario !== scenario || options.only.implementation !== label || options.only.syscall !== syscall || options.only.ordinal !== ordinal)) continue;
           const killedDirectory = clone(seed);
           const crashed = execute(implementation, [...mutation, ...common], killedDirectory, timeout,
             join(killedDirectory, 'kill.trace'), { syscall, ordinal }, options.strace,
             syscall === 'openat' ? join(killedDirectory, `.agents/pm/history/${id}.jsonl`) : undefined);
-          if (!killedAtBoundary(crashed, { syscall, ordinal })) {
+          if (!killedAtBoundary(crashed, { syscall, ordinal }) ||
+            syscall === 'openat' && historyAppendOrdinal(crashed.trace) !== ordinal) {
             const refusal = new CrashRefusal('boundary_unreached', 'Use strace with SIGKILL injection support; a requested boundary must be observed, never skipped.');
             refusal.cause = { label, syscall, ordinal, receipt: crashed };
             throw refusal;
