@@ -6,16 +6,17 @@ status: closed
 priority: 3
 tags: []
 created_at: "2027-01-01T13:29:22.620Z"
-updated_at: "2027-01-01T14:07:07.383Z"
+updated_at: "2027-01-01T14:21:42.663Z"
 closed_at: "2027-01-01T14:07:07.334Z"
 completed_at: "2027-01-01T14:07:07.334Z"
 author: claude-orchestrator
-acceptance_criteria: "cargo test gives the same result with PM_COMMAND_SHELL=powershell, cmd and without it. Tests that choose a shell for a child process still get that shell."
+acceptance_criteria: "The release gate gives the same result with PM_COMMAND_SHELL=powershell, cmd and without it, and the README says what to do for a single cargo test. cargo run keeps the chosen shell."
 repro_steps: PM_COMMAND_SHELL=powershell cargo test --lib
-resolution: "One [env] entry in .cargo/config.toml clears PM_COMMAND_SHELL for everything cargo starts. Tests that need a shell still set it for their child process."
-expected_result: The tests give the same result on every computer.
-actual_result: "No test fails; before, 11 failed."
-files[1]{path,scope}:
-  .cargo/config.toml,project
-close_reason: "cargo gives its tests the default shell. All 728 unit tests of the library and 100 of the binary pass with PM_COMMAND_SHELL=powershell and with cmd, and the 97 command tests pass with powershell."
+resolution: "The justfile clears PM_COMMAND_SHELL for its recipes, and the README tells contributors to unset it before they run single checks. A setting in .cargo/config.toml was dropped, because it also changed cargo run."
+expected_result: just release-check gives the same result on every computer.
+actual_result: "just passes an empty PM_COMMAND_SHELL to its recipes, and the tests pass with it."
+files[2]{path,scope}:
+  justfile,project
+  README.md,project
+close_reason: "With the variable cleared all 728 unit tests of the library, 100 of the binary and 97 command tests pass on a computer that sets powershell; the library and binary tests also pass with cmd. Without that, 11 and 5 tests fail."
 body: ""

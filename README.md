@@ -491,7 +491,7 @@ cargo test --locked --test pagination_differential
 just release-check
 ```
 
-`just release-check` installs the oracle from the lockfile and selects it by default. To run the individual checks, first run the oracle setup block above in the same shell so the comparisons require the locked CLI.
+`just release-check` installs the oracle from the lockfile and selects it by default. To run the individual checks, first run the oracle setup block above in the same shell so the comparisons require the locked CLI. If `PM_COMMAND_SHELL` is set in that shell, run `unset PM_COMMAND_SHELL` too: the tests expect the quoting of the default shell.
 
 ```bash
 cargo fmt --all -- --check

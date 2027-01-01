@@ -29,6 +29,9 @@ CHANGELOG_DATE := "2026-08-07"
 
 export PM_SENTRY_DISABLED := "1"
 export PM_TELEMETRY_SOURCE_CONTEXT := "test"
+# The tests expect recovery commands in the quoting of the platform's default shell. A test
+# that needs another shell sets it for its child process.
+export PM_COMMAND_SHELL := ""
 
 export PM_NODE_CLI := env_var_or_default("PM_NODE_CLI", justfile_directory() / "tests/oracle/node_modules/@unbrained/pm-cli")
 
