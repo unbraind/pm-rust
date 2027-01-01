@@ -1,0 +1,21 @@
+id: pm-rust-unit-tests-default-shell
+title: Unit tests fail when PM_COMMAND_SHELL is set on the computer
+description: "With PM_COMMAND_SHELL=powershell 11 of 728 unit tests fail, because they expect recovery commands in the quoting of the default shell. CI does not set the variable, so only contributors who use it see the failures."
+type: Issue
+status: closed
+priority: 3
+tags: []
+created_at: "2027-01-01T13:29:22.620Z"
+updated_at: "2027-01-01T14:07:07.383Z"
+closed_at: "2027-01-01T14:07:07.334Z"
+completed_at: "2027-01-01T14:07:07.334Z"
+author: claude-orchestrator
+acceptance_criteria: "cargo test gives the same result with PM_COMMAND_SHELL=powershell, cmd and without it. Tests that choose a shell for a child process still get that shell."
+repro_steps: PM_COMMAND_SHELL=powershell cargo test --lib
+resolution: "One [env] entry in .cargo/config.toml clears PM_COMMAND_SHELL for everything cargo starts. Tests that need a shell still set it for their child process."
+expected_result: The tests give the same result on every computer.
+actual_result: "No test fails; before, 11 failed."
+files[1]{path,scope}:
+  .cargo/config.toml,project
+close_reason: "cargo gives its tests the default shell. All 728 unit tests of the library and 100 of the binary pass with PM_COMMAND_SHELL=powershell and with cmd, and the 97 command tests pass with powershell."
+body: ""

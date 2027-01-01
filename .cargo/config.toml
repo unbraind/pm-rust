@@ -1,0 +1,6 @@
+# Tests compare recovery commands in the quoting of the platform's default shell. Without this,
+# PM_COMMAND_SHELL from the contributor's own shell changes that quoting and fails them.
+# A test that needs another shell sets the variable for its child process, which still works.
+# It also applies to `cargo run`; start the built binary to try another shell.
+[env]
+PM_COMMAND_SHELL = { value = "", force = true }

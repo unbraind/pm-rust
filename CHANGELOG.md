@@ -34,6 +34,7 @@
 
 ### Bug Fixes
 
+- Unit tests fail when PM_COMMAND_SHELL is set on the computer ([pm-rust-unit-tests-default-shell](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-unit-tests-default-shell.toon)) _type:Issue; status:closed; P3_
 - Native context refuses while the ranking cache comes from an earlier pm ([pm-rust-context-snapshot-rebuild](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-context-snapshot-rebuild.toon)) _type:Issue; status:closed; P2_
 - An explicit --pm-path below a tracker uses the tracker above it ([pm-rust-explicit-tracker-path](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-explicit-tracker-path.toon)) _type:Issue; status:closed; P1_
 - Page cursors differ from the published CLI when --pm-path goes through a symlink ([pm-rust-symlinked-root-cursors](https://github.com/unbraind/pm-rust/blob/main/.agents/pm/issues/pm-rust-symlinked-root-cursors.toon)) _type:Issue; status:closed; P3_
