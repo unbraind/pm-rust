@@ -5,6 +5,6 @@
   "description": "Pins the tools that generate CHANGELOG.md, apart from the parity oracle, so that Dependabot can lift them.",
   "dependencies": {
     "@unbrained/pm-cli": "2026.12.31",
-    "pm-changelog": "2026.12.28"
+    "pm-changelog": "2026.12.31"
   }
 }
