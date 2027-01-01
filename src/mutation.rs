@@ -1078,16 +1078,18 @@ fn history_append_separator(
     ))
 }
 
-/// Read history only when its final byte is neither absent nor a newline.
+/// Read history only when a regular stream lacks a final newline.
 fn read_unterminated_history_tail(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if file.metadata()?.len() == 0 {
+    // Let the durable append handle non-files through the existing I/O recovery path.
+    if !metadata.is_file() || metadata.len() == 0 {
         return Ok(None);
     }
+    let mut file = File::open(path)?;
     file.seek(SeekFrom::End(-1))?;
     let mut last = [0];
     file.read_exact(&mut last)?;

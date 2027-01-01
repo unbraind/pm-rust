@@ -6,12 +6,12 @@ status: in_progress
 priority: 1
 tags[6]: "gh:unbraind/pm-rust#344","gh:unbraind/pm-rust#345","gh:unbraind/pm-rust#346","gh:unbraind/pm-rust#347","gh:unbraind/pm-rust#348",oracle
 created_at: "2027-01-01T05:02:35.283Z"
-updated_at: "2027-01-01T05:32:25.714Z"
+updated_at: "2027-01-01T05:43:15.633Z"
 assignee: codex-agent
 claim_principal: codex-agent
 author: codex-agent
 acceptance_criteria: "All oracle pins resolve to 2026.12.31, bundled tar resolves to 8.2.3, and the differential, unit and crash checks run against the pinned release."
-comments[7]{created_at,author,text}:
+comments[8]{created_at,author,text}:
   "2027-01-01T05:02:39.325Z",codex-agent,"Started from origin/main. The 2026.12.20 and 2026.12.27 items are closed and cover distinct release windows. Refreshing the parity, benchmark, crash and changelog pins before checking native behavior."
   "2027-01-01T05:04:32.757Z",codex-agent,"Regenerated the three Node lockfiles with npm install --package-lock-only --ignore-scripts. Each resolves @unbrained/pm-cli 2026.12.31 and its bundled tar 8.2.3, and npm reports zero vulnerabilities in each folder. The independent pm-changelog pin also resolves to 2026.12.31."
   "2027-01-01T05:08:32.843Z",codex-agent,"cargo build --locked passed. Installed oracle and benchmark metadata both confirm 2026.12.31; the tar package is 8.2.3 in all three installs. The npm package omits CHANGELOG.md, so the v2026.12.31 tagged changelog supplies the release window and installed CLI probes decide behavior. Changelog regeneration combines two same-title entries while retaining both links, and just changelog-check passes."
@@ -19,6 +19,7 @@ comments[7]{created_at,author,text}:
   "2027-01-01T05:24:07.680Z",codex-agent,"The first Rust library run passed 693 of 702 tests. Its nine failures came from retired internal JavaScript module paths in delivery, claim activity and ranked claim fixtures. Switched direct imports to the installed SDK bundle. For the pre-ranked claim test, a test-local module hook exposes the same candidate walk from the installed bundle without changing its body. The baseline Rust binary unit suite passed 99 tests. Published probes also confirmed the strict close guidance, the history-tail refusal and separator behavior, and fresh or unreadable lock retention."
   "2027-01-01T05:31:31.252Z",codex-agent,The synthetic extension ran a plain throwing handler twice and accepted an extra argument on a successful zero-argument handler. These reproduce pm-cli#1957 and #1958 respectively. The native port does not implement these command handlers. The existing Node tooling audit has the distinct semver finding. The release follow-up records broader lifecycle and certified read contracts.
   "2027-01-01T05:32:25.712Z",codex-agent,"cargo fmt --check and cargo clippy --all-targets -- -D warnings passed. Native changes follow the published ten-second initialization grace, forced TTL recovery for unreadable locks, the append guard for incomplete history tails, and strict child and recorded linked-test close validation. The full target run requires the pinned CLI and uses the repository quick sampling policy with two Cargo jobs and two test threads. The earlier baseline was stopped after recording the old-import and old-blank-lock failures."
+  "2027-01-01T05:43:15.632Z",codex-agent,"The new live history-tail and recorded linked-test close fixtures passed individually. The exact TOON continuation fixture also passed after the oracle reinstall finished. The first tail check intercepted existing non-file append fault tests before they could exercise native journal recovery. Limit final-line inspection to regular streams so those recovery assertions stay intact. The fresh invalid-UTF-8 receipt assertion now uses lock_conflict, consistent with the published invalid-JSON initialization grace. Formatting and Clippy passed again."
 files[37]{path,scope}:
   scripts/context-table-decode.mts,project
   scripts/crash-evidence-commits.test.mts,project

@@ -4380,7 +4380,7 @@ fn lifecycle_validation_and_lock_faults_preserve_state() -> Result<(), Box<dyn s
     assert!(matches!(
         lifecycle_status(&pm_root, &mutation, &options, true),
         Err(PmRustError::OwnershipRefusal { context, .. })
-            if context["code"] == "stale_lock_requires_override"
+            if context["code"] == "lock_conflict"
     ));
     assert_eq!(fs::read(pm_root.join("tasks/sample-unit.toon"))?, before);
     Ok(())
