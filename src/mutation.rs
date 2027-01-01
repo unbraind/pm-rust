@@ -19,6 +19,8 @@ use crate::history::{self, EMPTY_DOCUMENT_HASH, OrderedDocument};
 use crate::item::{ItemDocument, ItemMetadata};
 
 pub(crate) mod claim_activity;
+mod duplicate_mark;
+mod ended_state;
 mod revision;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -264,6 +266,10 @@ pub struct CloseFields {
     /// Approved ownership or repeat-close override.
     #[serde(default)]
     pub force: bool,
+    /// The author comes from the environment or the settings and not from the
+    /// caller, so the recovery commands of a refusal leave it out.
+    #[serde(default)]
+    pub author_resolved: bool,
 }
 
 /// Durable result of a native update, comment, or close transaction.
@@ -1027,28 +1033,34 @@ fn history_append_separator(
             .next()
             .unwrap_or_default(),
     );
-    let tail = tail.trim_matches(|ch: char| ch == '\u{feff}' || ch.is_whitespace());
+    let tail = crate::orientation::trim_control(&tail);
     if tail.is_empty()
         || tail.starts_with('{')
             && serde_json::from_str::<&serde_json::value::RawValue>(tail).is_ok()
     {
         return Ok("\n");
     }
-    let scope = crate::refusal::mutation_recovery_scope(pm_root);
-    let repair = |flags: &[&str]| {
-        let mut args = scope.clone()?;
-        args.extend(["history-repair".to_owned(), id.to_owned()]);
-        args.extend(flags.iter().map(|flag| (*flag).to_owned()));
-        crate::replay_command("pm", &args)
-    };
+    let repairs = crate::refusal::mutation_recovery_scope(pm_root).and_then(|scope| {
+        [
+            &["--salvage-tail", "--dry-run"][..],
+            &["--salvage-tail"],
+            &["--append-only"],
+        ]
+        .into_iter()
+        .map(|flags| {
+            let repair = ["history-repair", id]
+                .into_iter()
+                .chain(flags.iter().copied());
+            let mut args = scope.clone();
+            args.extend(repair.map(str::to_owned));
+            crate::replay_command("pm", &args)
+        })
+        .collect::<Option<Vec<_>>>()
+    });
     let mut detail = format!(
         "The last line of the history of {id} is incomplete because an earlier write was cut off, so {id} was not changed."
     );
-    let next_steps = if let (Some(preview), Some(salvage), Some(repair)) = (
-        repair(&["--salvage-tail", "--dry-run"]),
-        repair(&["--salvage-tail"]),
-        repair(&["--append-only"]),
-    ) {
+    let next_steps = if let Some([preview, salvage, repair]) = repairs.as_deref() {
         use std::fmt::Write as _;
         let _ = write!(
             detail,
@@ -1078,28 +1090,25 @@ fn history_append_separator(
     ))
 }
 
-/// Read history only when a regular stream lacks a final newline.
+/// Reads a history only when it is a file whose last byte is no line break.
 fn read_unterminated_history_tail(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
+    let ends = match fs::metadata(path) {
+        // The durable append handles anything but a file through the existing I/O recovery path.
+        Ok(metadata) if !metadata.is_file() || metadata.len() == 0 => return Ok(None),
+        Ok(_) => File::open(path).and_then(|mut file| {
+            let mut last = [0];
+            file.seek(SeekFrom::End(-1))
+                .and_then(|_| file.read_exact(&mut last))
+                .map(|()| last == [b'\n'])
+        }),
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+        Err(error) => Err(error),
     };
-    // Let the durable append handle non-files through the existing I/O recovery path.
-    if !metadata.is_file() || metadata.len() == 0 {
-        return Ok(None);
+    match ends {
+        Ok(true) => Ok(None),
+        Ok(false) => fs::read(path).map(Some),
+        Err(error) => Err(error),
     }
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::End(-1))?;
-    let mut last = [0];
-    file.read_exact(&mut last)?;
-    if last == [b'\n'] {
-        return Ok(None);
-    }
-    file.rewind()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(Some(bytes))
 }
 
 /// Durably appends one history record, creating the stream when absent.
@@ -1774,9 +1783,6 @@ fn lock_contention_error(source: &std::io::Error) -> bool {
 }
 
 /// Recognizes the two Windows codes for a file that another handle holds.
-///
-/// Diagnostic reads use only these codes. A denied permission does not go away
-/// by waiting, so it stays an I/O error that names the path.
 #[cfg(windows)]
 fn lock_sharing_violation(source: &std::io::Error) -> bool {
     matches!(source.raw_os_error(), Some(32 | 33))
@@ -2994,6 +3000,18 @@ fn active_children_refusal(
     )
 }
 
+/// Options that make a suggested write run as the identity the caller named, with its ownership override.
+fn caller_identity_args(request: &CloseItem) -> Vec<String> {
+    let mut args = Vec::new();
+    if !request.fields.author_resolved {
+        args.push(format!("--author={}", request.author));
+    }
+    if request.fields.force {
+        args.push("--force".to_owned());
+    }
+    args
+}
+
 /// Replays supplied close options with a caller-provided exception reason.
 fn warn_close_command(mut args: Vec<String>, request: &CloseItem, reason: &str) -> Option<String> {
     let fields = &request.fields;
@@ -3005,15 +3023,12 @@ fn warn_close_command(mut args: Vec<String>, request: &CloseItem, reason: &str) 
         ("--actual-result", fields.actual_result.as_deref()),
         ("--completed-at", fields.completed_at.as_deref()),
         ("--message", fields.message.as_deref()),
-        ("--author", Some(request.author.as_str())),
     ] {
         if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
             args.push(format!("{flag}={value}"));
         }
     }
-    if fields.force {
-        args.push("--force".to_owned());
-    }
+    args.extend(caller_identity_args(request));
     args.extend(["--validate-close", "warn"].map(str::to_owned));
     crate::replay_command("pm", &args)
 }
@@ -3128,10 +3143,7 @@ fn close_test_warning(
     let scope = crate::refusal::mutation_recovery_scope(display_root);
     let rerun = scope.clone().and_then(|mut args| {
         args.extend(["test", id, "--run"].map(str::to_owned));
-        args.push(format!("--author={}", request.author));
-        if request.fields.force {
-            args.push("--force".to_owned());
-        }
+        args.extend(caller_identity_args(request));
         crate::replay_command("pm", &args)
     });
     if mode == "warn" {
@@ -3416,11 +3428,30 @@ fn duplicate_examples(id: &str, target: &str) -> Vec<String> {
 /// Validates a duplicate target and follows existing duplicate edges without loops.
 fn close_duplicate(
     pm_root: &Path,
-    id: &str,
-    target: Option<&str>,
+    display_root: &Path,
+    request: &CloseItem,
+    clearable: bool,
 ) -> Result<Option<String>, PmRustError> {
-    let Some(target) = target.map(str::trim).filter(|target| !target.is_empty()) else {
+    let id = request.id.as_str();
+    let target = request.fields.duplicate_of.as_deref().map(str::trim);
+    let Some(target) = target.filter(|target| !target.is_empty()) else {
         return Ok(None);
+    };
+    // The way out where the mark on the target is wrong, unless the tracker forbids it.
+    let steps = |choose: &str| {
+        let scope = crate::refusal::mutation_recovery_scope(display_root).filter(|_| clearable);
+        let unmark = scope.and_then(|mut args| {
+            args.extend(["update", target, "--unset", "duplicate-of"].map(str::to_owned));
+            args.extend(caller_identity_args(request));
+            crate::replay_command("pm", &args)
+        });
+        std::iter::once(choose.to_owned())
+            .chain(unmark.map(|command| {
+                format!(
+                    "If {target} is no duplicate, remove its mark with {command}, then retry this close."
+                )
+            }))
+            .collect::<Vec<_>>()
     };
     if target == id {
         return Err(close_refusal(
@@ -3452,7 +3483,7 @@ fn close_duplicate(
                     "Circular duplicate reference detected. Target \"{target}\" points back to \"{id}\"."
                 ),
                 2,
-                serde_json::json!({"code":"duplicate_target_circular","why":"Circular duplicate relationships create loops for dedupe and status propagation tooling.","next_steps":["Choose the existing canonical item, or clear the target duplicate_of metadata before closing this item as a duplicate."]}),
+                serde_json::json!({"code":"duplicate_target_circular","why":"Circular duplicate relationships create loops for dedupe and status propagation tooling.","next_steps":steps("Choose the existing canonical item as the --duplicate-of target.")}),
             ));
         }
         if !visited.insert(current.clone()) {
@@ -3471,7 +3502,7 @@ fn close_duplicate(
                 initial.trim()
             ),
             2,
-            serde_json::json!({"code":"duplicate_target_is_duplicate","why":"Duplicate closure should point directly at the canonical item, not another duplicate.","examples":duplicate_examples(id, initial.trim()),"next_steps":["Use the canonical item referenced by duplicate_of as the --duplicate-of target."]}),
+            serde_json::json!({"code":"duplicate_target_is_duplicate","why":"Duplicate closure should point directly at the canonical item, not another duplicate.","examples":duplicate_examples(id, initial.trim()),"next_steps":steps("Use the canonical item referenced by duplicate_of as the --duplicate-of target.")}),
         ));
     }
     Ok(Some(target_doc.metadata.id))
@@ -3489,7 +3520,8 @@ pub(crate) fn close_item(
     let (value, lifecycle) = crate::ownership::runtime_settings(pm_root).and_then(|value| {
         crate::list_registry::Lifecycle::load(pm_root).map(|lifecycle| (value, lifecycle))
     })?;
-    let duplicate = close_duplicate(pm_root, &request.id, request.fields.duplicate_of.as_deref())?;
+    let mark = duplicate_mark::schema(pm_root, &value)?;
+    let duplicate = close_duplicate(pm_root, display_root, &request, mark.clearable)?;
     let duplicate_reason = duplicate.as_ref().map(|id| format!("Duplicate of {id}"));
     let reason = [
         Some(request.reason.as_str()),
@@ -3592,6 +3624,13 @@ pub(crate) fn close_item(
         &crate::ownership::caller_principal(&request.author),
     );
     let mut document = before.clone();
+    // GH-1936: the mark of an earlier closure leaves with that closure. Only a schema field
+    // that stores the mark puts one on active work on purpose.
+    let unmarked = if mark.stored_by_field && !lifecycle.terminal(&before.metadata.status) {
+        Vec::new()
+    } else {
+        duplicate_mark::drop_earlier(&mut document)
+    };
     let mut inline = Vec::new();
     for (key, option) in [
         ("resolution", &request.fields.resolution),
@@ -3616,14 +3655,7 @@ pub(crate) fn close_item(
             .metadata
             .extra
             .insert("duplicate_of".to_owned(), Value::String(target.clone()));
-        for (key, text) in [
-            ("resolution", format!("Duplicate of {target}")),
-            (
-                "expected_result",
-                format!("Canonical item {target} tracks the work."),
-            ),
-            ("actual_result", format!("Closed as duplicate of {target}.")),
-        ] {
+        for (key, text) in duplicate_mark::evidence(target) {
             if ownership_text(&document, key).trim().is_empty() {
                 document
                     .metadata
@@ -3701,10 +3733,12 @@ pub(crate) fn close_item(
     // GH-1904: a closure stores its own reason and completion time, so the ones that
     // an earlier terminal status left behind are dropped first. An item already in the
     // close status keeps its closure, so nothing is dropped there.
+    // GH-1931: work that was done before it was closed keeps the time it was done.
     let mut dropped = Vec::new();
     if lifecycle.terminal(&before.metadata.status) && !lifecycle.closes(&before.metadata.status) {
+        let done = lifecycle.role(&before.metadata.status, "terminal_done");
         for key in ["close_reason", "completed_at"] {
-            if document.metadata.extra.remove(key).is_some() {
+            if !(done && key == "completed_at") && document.metadata.extra.remove(key).is_some() {
                 dropped.push(key);
             }
         }
@@ -3780,6 +3814,12 @@ pub(crate) fn close_item(
         ));
     }
     // The receipt also names evidence that was dropped and not written again.
+    dropped.extend(
+        unmarked
+            .into_iter()
+            .filter(|(key, value)| document.metadata.extra.get(*key) != Some(value))
+            .map(|(key, _)| key),
+    );
     for key in dropped {
         if !changed.contains(&key) {
             changed.push(key);
@@ -3905,11 +3945,19 @@ fn lock_entry_stale(entry: &Value, timestamp: &str, ttl_seconds: u64) -> bool {
     }
 }
 
+/// Names a lock whose read the system refused. Windows refuses it while a removal is
+/// still pending, and no error code tells that from another refusal.
+const UNREAD_LOCK: &str = if cfg!(windows) {
+    "lock_info_delete_pending"
+} else {
+    "lock_info_read_failed"
+};
+
 /// Reports a lock receipt that cannot be used for owner identification or garbage collection.
 fn lock_receipt_warning(receipt: &serde_json::Result<Value>) -> Option<&'static str> {
     match receipt {
         #[cfg(unix)]
-        Err(error) if error.is_io() => Some("lock_info_read_failed"),
+        Err(error) if error.is_io() => Some(UNREAD_LOCK),
         Err(_) => Some("lock_info_invalid_json"),
         Ok(value) => {
             if value["id"].is_string()
@@ -3990,17 +4038,20 @@ fn stale_ownership_lock_refusal(
 /// Converts exhausted ownership lock contention to the published conflict.
 fn ownership_lock_refusal(pm_root: &Path, id: &str, waited_ms: u128) -> PmRustError {
     let path = pm_root.join("locks").join(format!("{id}.lock"));
-    let raw = match read_optional(&path) {
-        Ok(raw) => raw.unwrap_or_default(),
-        // The diagnostic read can hit the same exclusive handle that blocked
-        // acquisition. Owner metadata is optional then.
-        #[cfg(windows)]
-        Err(PmRustError::Io { source, .. }) if lock_sharing_violation(&source) => String::new(),
-        Err(error) => return error,
+    let (value, ownerless) = match fs::read(&path) {
+        Ok(bytes) => {
+            let receipt = serde_json::from_str::<Value>(&String::from_utf8_lossy(&bytes));
+            let ownerless = lock_receipt_warning(&receipt);
+            (receipt.unwrap_or_default(), ownerless)
+        }
+        Err(source) if source.kind() == ErrorKind::NotFound => (Value::Null, None),
+        // The refused read says nothing about the owner. The exclusive handle that
+        // blocked the acquisition on Windows refuses this read as well.
+        Err(source) if lock_error_is_contention(&path, &source) => (Value::Null, Some(UNREAD_LOCK)),
+        Err(source) => return PmRustError::Io { path, source },
     };
-    let value: Value = crate::strict_json::from_str(&raw).unwrap_or(Value::Null);
     let owner = value["owner"].as_str().unwrap_or_default();
-    let owner_suffix = if owner.is_empty() {
+    let owner_suffix = if owner.is_empty() || ownerless.is_some() {
         String::new()
     } else {
         format!(
@@ -4014,10 +4065,34 @@ fn ownership_lock_refusal(pm_root: &Path, id: &str, waited_ms: u128) -> PmRustEr
         format!(" after waiting {waited_ms}ms")
     };
     let owner_state = crate::lock_owner::inspect(&value);
+    let (reason, known) = ownerless.map_or_else(
+        || {
+            (
+                format!("lock_owner_{owner_state}"),
+                format!("owner process {owner_state}"),
+            )
+        },
+        |warning| (warning.to_owned(), format!("owner unknown: {warning}")),
+    );
+    let mut required = "Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected.".to_owned();
+    let inspect = crate::refusal::mutation_recovery_scope(pm_root).and_then(|mut args| {
+        args.extend(["gc", "--scope", "locks", "--dry-run"].map(str::to_owned));
+        crate::replay_command("pm", &args)
+    });
+    if let Some(inspect) = inspect {
+        required.push_str(" Inspect stale receipts with ");
+        required.push_str(&inspect);
+        required.push('.');
+    }
+    if ownerless.is_some() {
+        required.push_str(" When no pm command is running any more, remove ");
+        required.push_str(&crate::command_line::path_from_current_directory(&path));
+        required.push('.');
+    }
     owner_conflict(
         Some(owner),
-        format!("Item {id} is locked{owner_suffix} (owner process {owner_state}){waited}"),
-        serde_json::json!({"code":"lock_conflict","item_id":id,"reason":format!("lock_owner_{owner_state}"),"required":"Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected. Inspect stale receipts with pm gc --scope locks --dry-run.","recovery":{"retry_after_ms":250}}),
+        format!("Item {id} is locked{owner_suffix} ({known}){waited}"),
+        serde_json::json!({"code":"lock_conflict","item_id":id,"reason":reason,"required":required,"recovery":{"retry_after_ms":250}}),
     )
 }
 
@@ -4434,8 +4509,10 @@ pub(crate) fn ownership_item_with_options(
         } else {
             crate::lifecycle_admission::Phase::Claim
         };
-        let admission = crate::lifecycle_admission::admit_with_registry(
-            pm_root, request, &document, phase, registry,
+        // A claim that only changes how its holder holds the item takes it from nobody.
+        let takes_item = previous_assignee.is_none() || foreign;
+        let admission = crate::lifecycle_admission::admit_lifecycle_transition(
+            pm_root, request, &document, phase, takes_item, registry,
         )?;
         warnings.extend(admission.warnings);
         if options.start {
@@ -4711,25 +4788,24 @@ pub(crate) fn lifecycle_status(
     } else {
         crate::lifecycle_admission::Phase::Pause
     };
-    let admission =
-        crate::lifecycle_admission::admit_lifecycle_transition(pm_root, request, &before, phase)?;
+    let registry = crate::list_registry::Lifecycle::load(pm_root)?;
+    // The history says what an ended item held while it was active.
+    let ended = if registry.terminal(&before.metadata.status) {
+        let history = crate::orientation::records_at(pm_root, &request.id)?;
+        Some(ended_state::before_end(&history, &registry))
+    } else {
+        None
+    };
+    let mut admission = crate::lifecycle_admission::admit_lifecycle_transition(
+        pm_root, request, &before, phase, false, &registry,
+    )?;
     let status = admission.status.as_str();
     let mut document = before.clone();
     let mut changed = usize::from(document.metadata.status != status);
-    if admission.from_terminal {
-        for key in [
-            "closed_at",
-            "completed_at",
-            "close_reason",
-            "resolution",
-            "expected_result",
-            "actual_result",
-            "fixed_version",
-        ] {
-            if document.metadata.extra.remove(key).is_some() {
-                changed += 1;
-            }
-        }
+    if let Some(earlier) = ended {
+        let returned = ended_state::return_to_work(&mut document, earlier);
+        changed += returned.changed;
+        admission.warnings.extend(returned.warnings);
     }
     status.clone_into(&mut document.metadata.status);
     document.metadata.updated_at.clone_from(&timestamp);
@@ -4804,18 +4880,20 @@ fn session_lock_refusal(
         return error;
     }
     let path = pm_root.join("locks/session-state.lock");
-    let raw = match fs::read_to_string(&path) {
-        Ok(raw) => raw,
+    let receipt = match fs::read(&path) {
+        Ok(bytes) => match crate::strict_json::from_str(&String::from_utf8_lossy(&bytes)) {
+            // Its owner may still be writing it.
+            Err(_) => return error,
+            receipt => receipt,
+        },
         // A missing receipt means acquisition failed while another writer held
         // the cleanup gate before creating the lease. That is contention to wait
         // out, not an expired incumbent, so the original conflict guidance with
         // its wait-and-retry advice survives instead of stale-lock recovery.
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return error,
-        #[cfg(windows)]
-        Err(source) if lock_sharing_violation(&source) => return error,
-        Err(_) => String::new(),
+        // A refused read says nothing about the owner either.
+        Err(source) if lock_error_is_contention(&path, &source) => return error,
+        Err(_) => crate::strict_json::from_str(""),
     };
-    let receipt = crate::strict_json::from_str(&raw);
     let warning = lock_receipt_warning(&receipt);
     let entry = receipt.as_ref().unwrap_or(&Value::Null);
     let ttl = recorded_lock_ttl(&receipt).unwrap_or(ttl_seconds);

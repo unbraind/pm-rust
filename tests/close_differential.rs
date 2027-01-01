@@ -79,6 +79,15 @@ fn edited_by_hand(root: &Path, step: &[&str]) -> Result<bool, Box<dyn std::error
             r#"{"id":"session-state","pid":1,"owner":"fixture","created_at":"2000-01-01T00:00:00Z","ttl_seconds":1800,"token":"fixture"}"#,
         )?,
         "__close_status" => configure_close_status(root, step[1], step[2])?,
+        "__mark" => {
+            let path = root.join("issues/sample-close.toon");
+            let item = fs::read_to_string(&path)?;
+            fs::write(path, format!("{item}duplicate_of: sample-canonical\n"))?;
+        }
+        "__field" => fs::write(
+            root.join("schema/fields.json"),
+            format!(r#"{{"fields":[{}]}}"#, step[1]),
+        )?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -114,11 +123,21 @@ fn configure_close_status(root: &Path, place: &str, status: &str) -> TestResult 
 }
 
 /// Exercises bootstrap scope at the same tracker path in both real CLIs.
+fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -> TestResult {
+    compare_close_as(&["--author", "alpha"], setup, fields, scoped)
+}
+
+/// Closes as the named author, or as the one the environment resolves when none is named.
 #[allow(
     clippy::too_many_lines,
     reason = "Keep setup, snapshot restore and exact output comparisons together"
 )]
-fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -> TestResult {
+fn compare_close_as(
+    author: &[&str],
+    setup: &[Vec<&str>],
+    fields: &[&str],
+    scoped: bool,
+) -> TestResult {
     let Some(published) = published_cli::published_cli_or_skip("Close differential") else {
         return Ok(());
     };
@@ -173,7 +192,8 @@ fn compare_close_bootstrap(setup: &[Vec<&str>], fields: &[&str], scoped: bool) -
     } else {
         vec![]
     };
-    args.extend(["close", "sample-close", "--author", "alpha"]);
+    args.extend(["close", "sample-close"]);
+    args.extend(author);
     args.extend(fields);
     let expected = oracle(&driver, tracker.path(), &args)?;
     let artifacts = tempfile::tempdir()?;
@@ -594,10 +614,9 @@ fn close_existing_evidence_children_and_governance_match_oracle() -> TestResult 
     Ok(())
 }
 
-/// Strict and warning closes use the latest recorded failure when run tracking is enabled.
-#[test]
-fn close_checks_recorded_linked_test_failures() -> TestResult {
-    let setup = [
+/// Records one failing run of a linked test on the item.
+fn failing_linked_test() -> [Vec<&'static str>; 3] {
+    [
         vec![
             "config",
             "set",
@@ -614,7 +633,13 @@ fn close_checks_recorded_linked_test_failures() -> TestResult {
             "alpha",
         ],
         vec!["test", "sample-close", "--run", "--author", "alpha"],
-    ];
+    ]
+}
+
+/// Strict and warning closes use the latest recorded failure when run tracking is enabled.
+#[test]
+fn close_checks_recorded_linked_test_failures() -> TestResult {
+    let setup = failing_linked_test();
     for mode in ["strict", "warn", "off"] {
         compare_close(
             &setup,
@@ -632,7 +657,208 @@ fn close_checks_recorded_linked_test_failures() -> TestResult {
             ],
         )?;
     }
+    // The work of a duplicate is done elsewhere, so its own failure does not count.
+    let mut setup = setup.to_vec();
+    setup.push(canonical_item("sample-canonical"));
+    compare_close(
+        &setup,
+        &[
+            "--duplicate-of",
+            "sample-canonical",
+            "--validate-close",
+            "strict",
+            "--json",
+        ],
+    )
+}
+
+/// A strict close over unfinished work prints the same advice in both wire formats, in and
+/// out of an explicit scope, and names an author only when the caller did.
+#[test]
+fn unfinished_close_refusals_match_oracle_in_both_wire_formats() -> TestResult {
+    let mut child = task_arguments("sample-child");
+    child.extend(["--parent", "sample-close"]);
+    let failing = failing_linked_test();
+    let mut both = failing.to_vec();
+    both.push(child.clone());
+    let strict = [
+        "Done",
+        "--resolution=Fixed",
+        "--expected-result=Expected",
+        "--actual-result=Actual",
+        "--validate-close",
+        "strict",
+        "--completed-at",
+        "2026-08-20",
+        "--message",
+        "Evidence",
+        "--force",
+    ];
+    for setup in [&[child][..], &failing[..], &both[..]] {
+        compare_close_bootstrap(setup, &strict, true)?;
+        compare_close_as(&[], setup, &strict, false)?;
+    }
+    let mut warn = strict;
+    warn[5] = "warn";
+    compare_close_as(&[], &failing, &warn, false)
+}
+
+/// Builds the item that a duplicate names.
+fn canonical_item(id: &str) -> Vec<&str> {
+    vec![
+        "create",
+        "--id",
+        id,
+        "--title",
+        "Canonical",
+        "--type",
+        "Task",
+        "--author",
+        "alpha",
+    ]
+}
+
+/// GH-1936: the mark of an earlier closure leaves with that closure, together with the
+/// reason and the evidence pm wrote for it. Evidence of the caller stays.
+#[test]
+fn earlier_duplicate_mark_leaves_with_its_closure() -> TestResult {
+    let canonical = canonical_item("sample-canonical");
+    let duplicate = vec![
+        "close",
+        "sample-close",
+        "--duplicate-of",
+        "sample-canonical",
+    ];
+    let mut explained = duplicate.clone();
+    explained.extend(["--reason", "Own reason", "--resolution", "Own resolution"]);
+    let cancel = vec![
+        "update",
+        "sample-close",
+        "--status",
+        "canceled",
+        "--author",
+        "alpha",
+    ];
+    for (closure, canceled, fields) in [
+        (&duplicate, true, vec!["Real reason", "--json"]),
+        (&duplicate, false, vec!["Real reason", "--force", "--json"]),
+        (
+            &duplicate,
+            true,
+            vec!["Real reason", "--validate-close", "strict", "--json"],
+        ),
+        (
+            &duplicate,
+            true,
+            vec!["--duplicate-of", "sample-canonical", "--json"],
+        ),
+        (
+            &duplicate,
+            true,
+            vec!["--duplicate-of", "sample-second", "--json"],
+        ),
+        (&explained, true, vec!["Real reason", "--json"]),
+    ] {
+        let mut setup = vec![
+            canonical.clone(),
+            canonical_item("sample-second"),
+            closure.clone(),
+        ];
+        if canceled {
+            setup.push(cancel.clone());
+        }
+        compare_close(&setup, &fields)?;
+    }
     Ok(())
+}
+
+/// A schema field that stores the mark keeps it on active work, and one that owns its name
+/// or forbids unsetting it withdraws the command that removes the mark.
+#[test]
+fn schema_fields_decide_about_the_duplicate_mark() -> TestResult {
+    let circular = vec![
+        "close",
+        "sample-canonical",
+        "--duplicate-of",
+        "sample-close",
+        "--author",
+        "alpha",
+    ];
+    let stores = r#"{"key":"twin_of","metadata_key":"duplicate_of","type":"string"}"#;
+    let keeps = r#"{"key":"twin","cli_flag":"--duplicate-of","commands":["update"]}"#;
+    for field in [None, Some(stores), Some(keeps)] {
+        let mut marked = vec![canonical_item("sample-canonical"), vec!["__mark"]];
+        marked.extend(field.map(|field| vec!["__field", field]));
+        compare_close(&marked, &["Done", "--json"])?;
+    }
+    // The closure that set the mark ends also where a field stores it.
+    compare_close(
+        &[
+            canonical_item("sample-canonical"),
+            vec![
+                "close",
+                "sample-close",
+                "--duplicate-of",
+                "sample-canonical",
+            ],
+            vec!["__field", stores],
+        ],
+        &["Done", "--force", "--json"],
+    )?;
+    for (field, scoped) in [(None, true), (Some(stores), false), (Some(keeps), false)] {
+        let mut target = vec![canonical_item("sample-canonical"), circular.clone()];
+        target.extend(field.map(|field| vec!["__field", field]));
+        compare_close_bootstrap(
+            &target,
+            &["--duplicate-of", "sample-canonical", "--force", "--json"],
+            scoped,
+        )?;
+    }
+    let mut chained = circular;
+    chained[3] = "sample-second";
+    compare_close(
+        &[
+            canonical_item("sample-canonical"),
+            canonical_item("sample-second"),
+            chained,
+        ],
+        &["--duplicate-of", "sample-canonical", "--json"],
+    )
+}
+
+/// GH-1931: work in a done status keeps the time it was done when it is closed.
+#[test]
+fn done_status_keeps_its_completion_time() -> TestResult {
+    let verified = [
+        vec![
+            "schema",
+            "add-status",
+            "verified",
+            "--role",
+            "terminal_done",
+        ],
+        vec![
+            "update",
+            "sample-close",
+            "--status",
+            "verified",
+            "--author",
+            "alpha",
+        ],
+        vec![
+            "update",
+            "sample-close",
+            "--completed-at",
+            "2026-08-19T00:00:00.000Z",
+            "--author",
+            "alpha",
+        ],
+    ];
+    compare_close(&verified, &["Shipped", "--json"])?;
+    compare_close(
+        &verified,
+        &["Shipped", "--completed-at", "2026-08-20", "--json"],
+    )
 }
 
 /// Builds an ordinary task through the oracle's create command.

@@ -286,3 +286,28 @@ fn replay_for_shell_withholds_only_unrepresentable_commands() {
         assert!(replay_for_shell("pm", &["a\0b"], shell).is_none());
     }
 }
+
+/// A path is named from the current directory, and as it is where no relative path exists.
+#[test]
+fn paths_lead_from_the_current_directory() -> Result<(), Box<dyn std::error::Error>> {
+    use std::path::{Path, PathBuf};
+    let root = std::env::current_dir()?;
+    for (from, target, expected) in [
+        ("a", "a", Some(".")),
+        ("a", "a/b/c", Some("b/c")),
+        ("a/b", "a", Some("..")),
+        ("a/b", "c/d", Some("../../c/d")),
+    ] {
+        assert_eq!(
+            relative_path(&root.join(from), &root.join(target)),
+            expected.map(PathBuf::from)
+        );
+    }
+    assert_eq!(relative_path(Path::new("a"), Path::new("b")), None);
+    assert_eq!(
+        path_from_current_directory(&root.join("locks")),
+        Path::new("locks").display().to_string()
+    );
+    assert_eq!(path_from_current_directory(Path::new("")), "");
+    Ok(())
+}

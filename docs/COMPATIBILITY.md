@@ -99,7 +99,11 @@ historical matrix and platform reports above retain their original dates.
 
 Writers hold an empty or partially written lock receipt during its ten-second
 initialization window. An unreadable Unix receipt can be replaced only after
-the tracker TTL has elapsed and the caller requests a forced recovery.
+the tracker TTL has elapsed and the caller requests a forced recovery. The
+ownership refusals name the defect of such a receipt instead of an owner, and
+the file to remove when no pm command is running any more. The host identity
+in a receipt includes a time namespace other than the initial one, and a
+procfs that numbers the processes of an outer PID namespace gives no identity.
 An incomplete final history record refuses a write with
 `history_tail_incomplete`. A complete final JSON object without its newline
 gets a separator before the next record is appended.
@@ -107,7 +111,28 @@ gets a separator before the next record is appended.
 A strict close over open children reports `close_validation_active_children`
 and gives a scoped command to inspect them. When the tracker records linked
 test runs, a latest failed run for a currently linked command reports
-`close_linked_test_failed` in strict mode and a warning in warn mode.
+`close_linked_test_failed` in strict mode and a warning in warn mode. Both
+refusals have the readable form without `--json`, and their commands name an
+author only when the caller did.
+
+A duplicate mark leaves with the closure that set it: a later closure drops
+`duplicate_of` with the reason and the evidence pm wrote for it, and keeps
+evidence of the caller. A schema field that stores the mark keeps it on active
+work. An item in a status with the role `terminal_done` keeps its completion
+time when it is closed.
+
+`start-task` and `pause-task` on a terminal item clear the closure evidence
+including the duplicate mark, and bring back the expected and actual result and
+the plan mode that the history records from the last active state. The receipt
+names both. Taking an item that is in the start status already judges its open
+blockers, and a row of the older kind `depends_on` gets the command that
+removes it. Every keyword search names its `total`.
+
+Two known differences remain. Recovery commands of the published CLI name an
+explicit tracker by its path relative to the current directory, and by nothing
+where that directory selects it; native ones repeat the path as the caller
+typed it. Native `create`, `update`, `comment`, `close` and the status step of
+`start-task` and `pause-task` report a held lock without its owner.
 
 Resumed list, context and keyword search pages retain `has_more` alongside
 the continuation contract. The flag is true when the producer reports more

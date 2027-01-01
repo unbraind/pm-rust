@@ -724,9 +724,11 @@ impl Workspace {
         let total = total_hits;
         let rows: Vec<_>=hits.into_iter().skip(start).take(limit).map(|hit| {let item=hit.document.metadata;json!({"id":item.id,"title":item.title,"status":item.status,"type":item.item_type,"priority":item.priority,"updated_at":item.updated_at,"score":hit.score,"matched_fields":hit.fields})}).collect();
         let count = rows.len();
-        let empty = selected == 0 || options.output.limit.is_some() && limit == 0;
+        let unmatched = options.output.limit.is_some() && limit == 0;
+        let empty = selected == 0 || unmatched;
         let mut result = json!({"query":query.trim_matches(whitespace),"mode":"keyword","items":rows,"count":count});
-        if count < total && !empty {
+        // A limit of 0 matches nothing, so that page alone has no total to name.
+        if !unmatched {
             result["total"] = json!(total);
         }
         if !empty {

@@ -731,6 +731,7 @@ fn run_with_io(
         } => {
             let workspace = discover()?;
             let identity = scalar_identity(&workspace, author.as_deref())?;
+            let author_resolved = author.is_none();
             let author = author.unwrap_or_else(|| identity.author.clone());
             if fields.release_assignment {
                 pm_rust::reject_future_timestamp(timestamp.as_deref().unwrap_or_default())?;
@@ -761,6 +762,7 @@ fn run_with_io(
                         message: fields.message.clone(),
                         validate_close: fields.validate_close,
                         force: fields.force,
+                        author_resolved,
                     },
                     force_stale_lock,
                 },
@@ -2086,6 +2088,14 @@ fn terminal_close_refusal(payload: &serde_json::Value, command: Option<&str>) ->
         )
 }
 
+/// A strict close over work that its own record says is not done yet.
+fn unfinished_close_refusal(payload: &serde_json::Value) -> bool {
+    matches!(
+        payload["code"].as_str(),
+        Some("close_validation_active_children" | "close_linked_test_failed")
+    )
+}
+
 /// Escape untrusted prose without rewriting any executable recovery command.
 fn escape_terminal_text(text: &str) -> String {
     use std::fmt::Write as _;
@@ -2144,6 +2154,7 @@ fn write_command_refusal_to(
         .command
         .map(|index| args[index].as_str());
     let terminal_close = terminal_close_refusal(payload, command);
+    let unfinished_close = unfinished_close_refusal(payload);
     let json = json_requested(args);
     // The published CLI prints the compact form only for the plain uninitialized-tracker
     // refusal; the rewrite that points to a tracker beside the working directory uses
@@ -2154,6 +2165,7 @@ fn write_command_refusal_to(
         || (context["code"] != "close_validation_missing_fields"
             && !unusable_tracker(context)
             && !terminal_close
+            && !unfinished_close
             && !matches!(
                 context["code"].as_str(),
                 Some(
@@ -2193,7 +2205,7 @@ fn write_command_refusal_to(
         write_readable_refusal_to(
             writer,
             &payload,
-            terminal_close,
+            terminal_close || unfinished_close,
             current_orientation_refusal(&source),
         )
     }

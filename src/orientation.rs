@@ -572,7 +572,7 @@ fn rewrite_error(entry: &Value) -> Option<&'static str> {
 }
 
 /// Normalizes only the historical document-root metadata namespace.
-fn history_pointer(pointer: &str) -> String {
+pub(crate) fn history_pointer(pointer: &str) -> String {
     pointer
         .strip_prefix("/front_matter")
         .filter(|suffix| suffix.is_empty() || suffix.starts_with('/'))

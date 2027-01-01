@@ -156,6 +156,41 @@ pub(crate) fn exact_tracker_args(root: &std::path::Path) -> Option<Vec<String>> 
     exact_recovery_arg(root.as_os_str()).map(pm_path_args)
 }
 
+/// Names a path the way a command in the current directory takes it, or as it is
+/// where no relative path leads to it.
+pub(crate) fn path_from_current_directory(target: &std::path::Path) -> String {
+    let absolute = std::env::current_dir()
+        .and_then(|from| std::path::absolute(target).map(|target| (from, target)));
+    absolute
+        .ok()
+        .and_then(|(from, target)| relative_path(&from, &target))
+        .unwrap_or_else(|| target.to_path_buf())
+        .display()
+        .to_string()
+}
+
+/// Leads from one absolute directory to another path on the same volume.
+fn relative_path(from: &std::path::Path, target: &std::path::Path) -> Option<std::path::PathBuf> {
+    let (mut from, mut target) = (from.components(), target.components());
+    let mut shared = false;
+    loop {
+        let rest = (from.clone(), target.clone());
+        match (from.next(), target.next()) {
+            (Some(left), Some(right)) if left == right => shared = true,
+            (None, None) => return Some(".".into()),
+            _ if !shared => return None,
+            _ => {
+                return Some(
+                    rest.0
+                        .map(|_| std::path::Component::ParentDir)
+                        .chain(rest.1)
+                        .collect(),
+                );
+            }
+        }
+    }
+}
+
 /// Renders a complete pm invocation, quoting every supplied argument.
 #[must_use]
 pub fn render_pm_command<I, S>(args: I) -> String
