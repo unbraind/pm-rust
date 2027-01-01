@@ -29,9 +29,6 @@ CHANGELOG_DATE := "2026-08-07"
 
 export PM_SENTRY_DISABLED := "1"
 export PM_TELEMETRY_SOURCE_CONTEXT := "test"
-# The tests expect recovery commands in the quoting of the platform's default shell. A test
-# that needs another shell sets it for its child process.
-export PM_COMMAND_SHELL := ""
 
 export PM_NODE_CLI := env_var_or_default("PM_NODE_CLI", justfile_directory() / "tests/oracle/node_modules/@unbrained/pm-cli")
 
@@ -133,16 +130,19 @@ release-notes:
 # conformance — the same vacuous-pass this repository just fixed in CI. Requiring
 # it here means every path that gates a release enforces the comparison, not only
 # the CI test job.
+#
+# Both test runs clear PM_COMMAND_SHELL, because the tests expect recovery commands in the
+# quoting of the default shell. A test that needs another shell sets it for its child process.
 release-check: oracle-install
     @test -f "$PM_NODE_CLI/dist/cli.js" || test -f "$PM_NODE_CLI" || \
       { echo "release-check needs the locked published pm CLI: run just oracle-install and set PM_NODE_CLI correctly" >&2; exit 1; }
     cargo +1.90.0 fmt --all -- --check
     cargo +1.90.0 clippy --locked --all-targets --all-features -- -D warnings
     RUSTDOCFLAGS='--document-private-items -D missing-docs' cargo +1.90.0 doc --locked --all-features --no-deps
-    PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo +1.90.0 test --locked --all-targets --all-features
+    PM_COMMAND_SHELL= PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo +1.90.0 test --locked --all-targets --all-features
     just crash-check
     test ! -e coverage-branch.json || unlink coverage-branch.json
-    PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo +nightly-2026-08-06 llvm-cov --locked --branch --all-targets --all-features --json --output-path coverage-branch.json
+    PM_COMMAND_SHELL= PM_RUST_REQUIRE_PUBLISHED_CLI=1 cargo +nightly-2026-08-06 llvm-cov --locked --branch --all-targets --all-features --json --output-path coverage-branch.json
     jq '.data[0].totals' coverage-branch.json
     jq -e '.data[0].totals.lines.percent == 100 and .data[0].totals.functions.percent == 100 and .data[0].totals.regions.percent == 100 and .data[0].totals.branches.percent == 100' coverage-branch.json || \
       { cargo +nightly-2026-08-06 llvm-cov report --branch --show-missing-lines; \

@@ -6,15 +6,15 @@ status: closed
 priority: 3
 tags: []
 created_at: "2027-01-01T13:29:22.620Z"
-updated_at: "2027-01-01T14:21:42.663Z"
+updated_at: "2027-01-01T14:26:26.960Z"
 closed_at: "2027-01-01T14:07:07.334Z"
 completed_at: "2027-01-01T14:07:07.334Z"
 author: claude-orchestrator
 acceptance_criteria: "The release gate gives the same result with PM_COMMAND_SHELL=powershell, cmd and without it, and the README says what to do for a single cargo test. cargo run keeps the chosen shell."
 repro_steps: PM_COMMAND_SHELL=powershell cargo test --lib
-resolution: "The justfile clears PM_COMMAND_SHELL for its recipes, and the README tells contributors to unset it before they run single checks. A setting in .cargo/config.toml was dropped, because it also changed cargo run."
+resolution: "just release-check clears PM_COMMAND_SHELL for its two test runs, and the README tells contributors to unset it before they run single checks. Broader settings in .cargo/config.toml and for the whole justfile were dropped, because they also changed cargo run and just oracle."
 expected_result: just release-check gives the same result on every computer.
-actual_result: "just passes an empty PM_COMMAND_SHELL to its recipes, and the tests pass with it."
+actual_result: "Both test runs of the gate start with an empty PM_COMMAND_SHELL, and the tests pass with it."
 files[2]{path,scope}:
   justfile,project
   README.md,project
